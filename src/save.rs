@@ -153,26 +153,54 @@ fn write_new(
     png: &[u8],
     link: impl Fn(&Path, &Path) -> io::Result<()>,
 ) -> io::Result<PathBuf> {
-    static COUNTER: AtomicU32 = AtomicU32::new(0);
     fs::create_dir_all(dir)?;
+    let tmp = write_temp(dir, png)?;
+    let result = naming::claim(dir, time, |final_path| match link(&tmp, final_path) {
+        Err(e) if e.kind() != io::ErrorKind::AlreadyExists => write_direct(final_path, png),
+        other => other,
+    });
+    let _ = fs::remove_file(&tmp);
+    result
+}
+
+/// Writes `bytes` to a new hidden temp file in `dir` and syncs it, so a crash never leaves a final name on a
+/// partial file (about 15 ms for 5 MB on an SSD). The caller gives it a name or removes it.
+fn write_temp(dir: &Path, bytes: &[u8]) -> io::Result<PathBuf> {
+    static COUNTER: AtomicU32 = AtomicU32::new(0);
     let tmp = dir.join(format!(
         ".astrograph-{}-{}.tmp",
         std::process::id(),
         COUNTER.fetch_add(1, Ordering::Relaxed)
     ));
-    let result = (|| {
+    let written = (|| {
         let mut f = OpenOptions::new().write(true).create_new(true).open(&tmp)?;
-        f.write_all(png)?;
-        // On disk before the picture has its name: a crash never leaves a final name on a partial file. About
-        // 15 ms for 5 MB on an SSD.
-        f.sync_all()?;
-        drop(f);
-        naming::claim(dir, time, |final_path| match link(&tmp, final_path) {
-            Err(e) if e.kind() != io::ErrorKind::AlreadyExists => write_direct(final_path, png),
-            other => other,
-        })
+        f.write_all(bytes)?;
+        f.sync_all()
     })();
-    let _ = fs::remove_file(&tmp);
+    match written {
+        Ok(()) => Ok(tmp),
+        Err(e) => {
+            let _ = fs::remove_file(&tmp);
+            Err(e)
+        }
+    }
+}
+
+/// Replaces the file at `path` with `bytes` in one step: readers see the old file or the new one, never a
+/// mix, and on any error the old file is untouched. The new file keeps the old one's permissions.
+pub fn replace(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    let dir = path.parent().filter(|d| !d.as_os_str().is_empty());
+    let dir = dir.unwrap_or_else(|| Path::new("."));
+    let tmp = write_temp(dir, bytes)?;
+    let result = (|| {
+        if let Ok(meta) = fs::metadata(path) {
+            fs::set_permissions(&tmp, meta.permissions())?;
+        }
+        fs::rename(&tmp, path)
+    })();
+    if result.is_err() {
+        let _ = fs::remove_file(&tmp);
+    }
     result
 }
 
