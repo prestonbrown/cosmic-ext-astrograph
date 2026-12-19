@@ -4,8 +4,9 @@ Astrograph (`cosmic-ext-astrograph`) takes screenshots and screen recordings on 
 desktop, and marks them up. It follows the flow of the macOS Screenshot app. The name is the
 telescope built for taking photographs.
 
-Status: draft for review. Nothing is built. Risks 2 and 4 have been tested on one nested screen; the results are folded
-in below. Full numbers are in the `astrograph-spike-overlay` folder, commit `774ca09`, `REPORT.md`.
+Status: draft for review. Nothing is built. Risks 1, 2 and 4 have been tested on one nested screen; the results are
+folded in below. Full numbers are in `REPORT.md` in the `astrograph-spike-record` (`eaa94ec`) and
+`astrograph-spike-overlay` (`774ca09`) folders.
 
 ## Intent
 
@@ -194,9 +195,15 @@ What cosmic-comp offers, read from its source at `c907151` (2026-12-18):
 
 - **Stills** use shared memory: one copy, no GPU setup cost. Each still opens a new capture session, because an
   existing one answers only when the screen changes.
-- **Recordings** use GPU buffers handed straight to the encoder, so frames never pass through
-  the CPU. We ask for a new frame only when the last is done, and cosmic-comp answers when the
-  screen changes.
+- **Recordings** use GPU buffers that stay on the GPU, where they are converted to the encoder's format. Frames never
+  pass through the CPU.
+- **Two capture sessions take turns**, each with its own single buffer. One session got only every second frame when
+  nested. Frames with equal timestamps are dropped, and each request waits 2 to 5 ms. If the live check shows that one
+  session loses nothing on real screens, use one.
+- cosmic-comp writes only the changed areas into a buffer, so rotating several buffers through one session leaves old
+  content in the recording.
+- cosmic-comp answers at every render. "No damage" means the screen didn't change; that answer's timestamp is
+  wrong and is ignored.
 - **Direct capture, not the screencast portal.** The portal shows its own picker every time,
   and the GStreamer PipeWire plugin isn't installed by default here. The portal is the
   fallback if a Flatpak is ever built.
@@ -210,11 +217,17 @@ GStreamer, already used by Previewer. The first that works on the GPU showing th
 
 1. NVIDIA: `nvh264enc`, through OpenGL or CUDA memory.
 2. AMD and Intel: `vah264enc`, GPU buffers directly.
-3. Software: `openh264enc`, capped at 30 fps, with a note in Options that the GPU encoder isn't available.
+3. Either of those fed from shared memory, if GPU buffers can't be imported.
+4. Software: `openh264enc`, capped at 30 fps, with a note in Options that the GPU encoder isn't available.
 
-The GPU encoders are in `plugins-bad` and `plugins-extra` on this system; the .deb recommends
-them. At startup of a recording each candidate encodes one test frame, since a listed encoder
-may still fail.
+The GPU encoders are in `plugins-bad` and `plugins-extra` on this system; the .deb recommends them. A listed encoder may
+still fail or be too slow, so each candidate is timed at the recording's size and the frame rate is capped to match. The
+integrated AMD GPU here manages about 30 fps at 3440×1440, and 60 at 1600×900.
+
+- The encoder starts during the countdown, because its first 0.2 s loses frames.
+- Stopping repeats the last picture. Otherwise a recording of a still screen comes out too short.
+- The input's color range is set explicitly (AMD shifts grays without it), and the H.264 High profile is requested.
+- The screen's rotation is applied as a separate step from cropping.
 
 ## Structure
 
@@ -266,6 +279,7 @@ Budgets, each checked by a script:
 | Service idle memory / CPU | 50 MB / 0% |
 | Recording 3440×1440 at 60 fps, GPU encoder: CPU | under 25% of one core |
 | Same: late or dropped frames | under 0.5% |
+| Recorder process memory, NVIDIA | 500 MB |
 | Same: sound and picture apart after 10 minutes | under 40 ms |
 
 Test sizes: 5120×2160 at 120 Hz, scale 1.25, and 3440×1440 at 60 Hz.
@@ -277,6 +291,16 @@ frame, not that the monitor shows it.
 |---|---|---|
 | 5120×2160, 120 Hz | 52 ms | 16 ms |
 | 3440×1440, 60 Hz | 63 ms | 32 ms, all of it the compositor |
+
+Measured for recording, 60 s runs of full-screen moving content in the same kind of nested compositor. "Missing" leaves
+out the first second.
+
+| | Missing frames | CPU, one core | Memory |
+|---|---|---|---|
+| NVIDIA, 3440×1440 at 60 fps | 0 | 8% | 451 MB |
+| AMD integrated, 1600×900 at 60 fps | 0 | 1.4% | 90 MB |
+| Shared memory into the NVIDIA encoder | 0 | 20% | 640 MB |
+| Software, 3440×1440 at 60 fps | 0 | 121% | 194 MB |
 
 The other budgets are still targets.
 
@@ -311,8 +335,8 @@ The other budgets are still targets.
 
 ## Risks, in the order to prove them
 
-1. **GPU recording path.** cosmic-comp buffer → encoder with no CPU copy, on NVIDIA first and
-   AMD second. If NVIDIA can't import the buffers, a GPU copy through OpenGL is the fallback.
+1. **GPU recording path: done on one nested screen**, on NVIDIA and AMD. Still to check: real screens, 10-minute runs,
+   sound, recording a single window, and whether a buffer can be reused before the GPU has finished reading it.
 2. **The frozen overlay within 100 ms: done on one screen**, drawn without libcosmic. Two screens and the real desktop
    are still to check. Early runs had 4 opens of about 150 that took 0.8 to 1.5 s; 589 later ones had none over 200 ms,
    and the cause wasn't found.
