@@ -3,7 +3,8 @@
 //!   serve                       the resident service (started on demand or at login)
 //!   region | window             open the selection; the same command again closes it
 //!   screen [NAME]               capture a whole screen
-//!   cancel | status
+//!   cancel | status | quit
+//!   --version | --help
 //!   keys install [--replace] [--mac] | remove | status
 
 use std::process::ExitCode;
@@ -11,7 +12,7 @@ use std::process::ExitCode;
 use cosmic_ext_astrograph::service::protocol::Request;
 use cosmic_ext_astrograph::{client, keys, serve};
 
-const USAGE: &str = "usage: cosmic-ext-astrograph serve | region | window | screen [NAME] | cancel | status | keys install [--replace] [--mac] | keys remove | keys status";
+const USAGE: &str = "usage: cosmic-ext-astrograph serve | region | window | screen [NAME] | cancel | status | quit | keys install [--replace] [--mac] | keys remove | keys status | --version | --help";
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -22,6 +23,15 @@ fn main() -> ExitCode {
         ["window"] => client::run(Request::Window),
         ["screen"] => client::run(Request::Screen(None)),
         ["screen", name] => client::run(Request::Screen(Some((*name).to_owned()))),
+        ["--version" | "-V"] => {
+            println!("{} {}", env!("CARGO_PKG_NAME"), env!("CARGO_PKG_VERSION"));
+            0
+        }
+        ["--help" | "-h"] => {
+            println!("{USAGE}");
+            0
+        }
+        ["quit"] => client::run(Request::Quit),
         ["cancel"] => client::run(Request::Cancel),
         ["status"] => client::run(Request::Status),
         ["keys", rest @ ..] => keys::run(rest),

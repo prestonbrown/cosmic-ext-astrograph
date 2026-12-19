@@ -381,3 +381,43 @@ fn keys_install_exits_1_when_a_key_is_taken_and_does_not_replace_it() {
     );
     assert_eq!(fs::read_to_string(&custom).unwrap(), other);
 }
+
+#[test]
+fn version_and_help_print_and_exit_0_without_a_service() {
+    let env = Env::new();
+    let out = env.run(&["--version"]);
+    assert_eq!(out.status.code(), Some(0));
+    assert_eq!(text(&out.stdout), "cosmic-ext-astrograph 0.1.0\n");
+    let out = env.run(&["--help"]);
+    assert_eq!(out.status.code(), Some(0));
+    assert!(text(&out.stdout).starts_with("usage:"));
+    assert!(!env.socket().exists());
+}
+
+#[test]
+fn quit_stops_the_service_and_returns_after_the_socket_is_gone() {
+    let mut env = Env::new();
+    let mut child = env.serve();
+    let out = env.run(&["quit"]);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    assert!(!env.socket().exists());
+    assert!(child.wait().unwrap().success());
+}
+
+#[test]
+fn quit_without_a_service_does_nothing_and_starts_none() {
+    let env = Env::new();
+    assert_eq!(env.run(&["quit"]).status.code(), Some(0));
+    assert!(!env.socket().exists());
+    assert!(env.logged_pids().is_empty());
+}
+
+#[test]
+fn the_first_region_starts_the_service() {
+    let env = Env::new();
+    assert!(!env.socket().exists());
+    let out = env.run(&["region"]);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    assert_eq!(env.logged_pids().len(), 1, "{}", env.log());
+    assert_eq!(env.run(&["quit"]).status.code(), Some(0));
+}

@@ -125,6 +125,7 @@ impl Service {
             let mut phase = self.shared.phase.lock().unwrap();
             match &request {
                 Request::Status => return Reply::Ok(phase.word().into()),
+                Request::Quit => return Reply::Ok("stopping".into()),
                 Request::Cancel => {
                     return if *phase == Phase::Selecting {
                         self.abort_locked();
@@ -167,7 +168,7 @@ impl Service {
                     }
                     wait
                 }
-                Request::Cancel | Request::Status => unreachable!("answered above"),
+                Request::Cancel | Request::Status | Request::Quit => unreachable!("answered above"),
             }
         };
         screen_reply

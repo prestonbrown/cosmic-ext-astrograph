@@ -1,6 +1,6 @@
 //! The control protocol: one request line, one reply line, then the connection closes.
 //!
-//! Requests: `region`, `window`, `screen`, `screen NAME`, `cancel`, `status`. Replies start with `ok` or `error`
+//! Requests: `region`, `window`, `screen`, `screen NAME`, `cancel`, `status`, `quit`. Replies start with `ok` or `error`
 //! followed by a plain sentence. A request line is at most [`MAX_LINE`] bytes and must arrive within
 //! [`READ_TIME`] in total, however slowly it is sent.
 
@@ -22,6 +22,8 @@ pub enum Request {
     Screen(Option<String>),
     Cancel,
     Status,
+    /// Stop the service after answering.
+    Quit,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -67,6 +69,7 @@ pub fn parse(line: &str) -> Result<Request, ParseError> {
         "window" => no_arg(Request::Window),
         "cancel" => no_arg(Request::Cancel),
         "status" => no_arg(Request::Status),
+        "quit" => no_arg(Request::Quit),
         "screen" => match arg {
             None => Ok(Request::Screen(None)),
             Some(n) if valid_name(n) => Ok(Request::Screen(Some(n.to_owned()))),
@@ -85,6 +88,7 @@ impl Request {
             Request::Screen(Some(n)) => format!("screen {n}\n"),
             Request::Cancel => "cancel\n".into(),
             Request::Status => "status\n".into(),
+            Request::Quit => "quit\n".into(),
         }
     }
 }
@@ -189,6 +193,8 @@ mod tests {
         );
         assert_eq!(parse("  cancel  "), Ok(Request::Cancel));
         assert_eq!(parse("status"), Ok(Request::Status));
+        assert_eq!(parse("quit"), Ok(Request::Quit));
+        assert_eq!(parse("quit now"), Err(ParseError::ExtraWords));
     }
 
     #[test]
