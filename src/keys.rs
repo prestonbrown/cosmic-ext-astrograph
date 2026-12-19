@@ -263,6 +263,23 @@ pub fn status(setup: &Setup, mac: bool) -> Result<Vec<String>, String> {
     Ok(lines)
 }
 
+/// Whether Super + Shift + S and the Print Screen action already start Astrograph.
+pub fn is_set_up(setup: &Setup) -> bool {
+    let ours = setup.command("region");
+    let Ok(binding) = Binding::parse(wanted(false)[0].key) else {
+        return false;
+    };
+    let key_ok = matches!(
+        cosmic_shortcuts::lookup(&setup.paths, &binding),
+        Ok(Lookup::Bound { action, .. }) if action.contains(&ours)
+    );
+    let action_ok = matches!(
+        cosmic_shortcuts::system_action(&setup.paths, SCREENSHOT_ACTION),
+        Ok(Some(c)) if c == ours
+    );
+    key_ok && action_ok
+}
+
 /// The `keys` subcommand. Returns the exit code.
 pub fn run(args: &[&str]) -> i32 {
     let setup = match Setup::from_env() {

@@ -235,6 +235,27 @@ impl Selection {
         self.outcome.as_ref()
     }
 
+    /// Switches between region and window selection, as Space does. Does nothing during a drag or a press.
+    pub fn set_mode(&mut self, mode: Mode) {
+        if self.outcome.is_some() || self.drag.is_some() || self.window_press || self.mode == mode {
+            return;
+        }
+        self.mode = mode;
+        self.picked = None;
+    }
+
+    /// Takes the whole screen under the pointer, as Enter does with no region drawn, whatever is drawn.
+    /// Does nothing during a drag.
+    pub fn take_screen(&mut self) {
+        if self.outcome.is_some() || self.drag.is_some() || self.screens.is_empty() {
+            return;
+        }
+        self.finish(Outcome::Screen {
+            screen: self.screen,
+            copy_only: self.mods.ctrl,
+        });
+    }
+
     /// Applies one event. Returns the outcome on the event that ends selection, then ignores all later events.
     pub fn handle(&mut self, event: Event) -> Option<Outcome> {
         if self.outcome.is_some() {
@@ -1218,5 +1239,69 @@ mod tests {
         let mut st = setup();
         st.pointer = (9, p(10.0, 10.0));
         assert_eq!(Selection::new(st).view().pointer_screen, 0);
+    }
+
+    #[test]
+    fn set_mode_switches_like_space_and_clears_the_picked_window() {
+        let mut s = sel();
+        s.set_mode(Mode::Window);
+        assert_eq!(s.view().mode, Mode::Window);
+        s.set_mode(Mode::Window);
+        assert_eq!(s.view().mode, Mode::Window);
+        s.set_mode(Mode::Region);
+        assert_eq!(s.view().mode, Mode::Region);
+    }
+
+    #[test]
+    fn set_mode_is_ignored_during_a_drag_and_during_a_window_press() {
+        let mut s = sel();
+        s.handle(Event::Enter {
+            screen: 0,
+            pos: p(100.0, 100.0),
+        });
+        s.handle(Event::Press);
+        s.set_mode(Mode::Window);
+        assert_eq!(s.view().mode, Mode::Region);
+        s.handle(Event::Release);
+        s.set_mode(Mode::Window);
+        s.handle(Event::Press);
+        s.set_mode(Mode::Region);
+        assert_eq!(s.view().mode, Mode::Window);
+    }
+
+    #[test]
+    fn take_screen_takes_the_pointer_screen_even_with_a_region_on_show() {
+        let mut s = remembered(1, r(10.0, 10.0, 100.0, 100.0));
+        s.handle(Event::Enter {
+            screen: 1,
+            pos: p(50.0, 50.0),
+        });
+        s.take_screen();
+        assert_eq!(
+            s.outcome(),
+            Some(&Outcome::Screen {
+                screen: 1,
+                copy_only: false
+            })
+        );
+    }
+
+    #[test]
+    fn take_screen_copies_only_with_control_and_waits_for_a_drag_to_end() {
+        let mut s = sel();
+        s.handle(Event::Modifiers(CTRL));
+        s.take_screen();
+        assert_eq!(
+            s.outcome(),
+            Some(&Outcome::Screen {
+                screen: 0,
+                copy_only: true
+            })
+        );
+        let mut s = sel();
+        s.handle(Event::Press);
+        s.handle(Event::Motion(p(300.0, 300.0)));
+        s.take_screen();
+        assert_eq!(s.outcome(), None);
     }
 }

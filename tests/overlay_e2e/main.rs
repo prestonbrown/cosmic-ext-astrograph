@@ -16,7 +16,7 @@ use client::{Options, TestWindow, pattern};
 use cosmic_ext_astrograph::capture::{self, to_rgb};
 use cosmic_ext_astrograph::geometry::{PixelRect, Rect};
 use cosmic_ext_astrograph::overlay::{
-    AbortHandle, Config, Ended, Error, Finished, Overlay, Request,
+    AbortHandle, Config, Ended, Error, Finished, Overlay, Remembered, Request,
 };
 use cosmic_ext_astrograph::select::{Mode, Outcome, View};
 use input::Input;
@@ -264,7 +264,11 @@ fn with_remembered(
     keys: &[&str],
 ) -> (Overlay, Finished) {
     let request = Request {
-        remembered: Some((name.to_string(), region)),
+        remembered: Some(Remembered {
+            screen: name.to_string(),
+            rect: region,
+            size: (1920, 1080),
+        }),
         ..Request::default()
     };
     let mut run = Run::start(overlay, request);

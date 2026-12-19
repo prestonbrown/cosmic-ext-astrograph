@@ -30,9 +30,14 @@
 //! [`Update::view`]'s `dragging` is true. Our subsurfaces have empty input regions, so only the main surface
 //! of each screen takes pointer input.
 
+mod bar_layout;
+mod bar_paint;
 mod buffers;
+pub mod canvas;
+mod countdown;
 mod cursor;
 mod error;
+mod icons;
 mod keys;
 mod layout;
 mod loupe;
@@ -42,15 +47,22 @@ mod state;
 mod surfaces;
 mod text;
 mod theme;
+mod toolbar;
 
+pub use bar_layout::Item;
 pub use error::Error;
+pub use layout::IRect;
 pub use selector::OverlaySelector;
 pub use state::Timings;
+pub use toolbar::Options;
 
 use crate::capture::{self, Capturer, WindowId, WindowInfo};
 use crate::geometry::{Point, Rect};
 use crate::select::{self, Event, Key, Mode, Outcome, Selection, Setup, View};
+use crate::settings::{SaveTo, Timer};
+use bar_paint::{Painter, Widths};
 use cursor::{Fallback, Kind};
+use icons::Icons;
 use state::{Frame, Input, State};
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
 use std::path::PathBuf;
@@ -60,6 +72,7 @@ use std::time::{Duration, Instant};
 use surfaces::{Colors, Pending, Screen};
 use text::Text;
 use theme::Theme;
+use toolbar::{Effect, Toolbar};
 use wayland_client::backend::WaylandError;
 use wayland_client::{Connection, EventQueue};
 
@@ -87,6 +100,26 @@ impl Default for Config {
     }
 }
 
+/// A region from an earlier capture, with the screen it was drawn on.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Remembered {
+    pub screen: String,
+    pub rect: Rect,
+    /// That screen's logical size then.
+    pub size: (i32, i32),
+}
+
+impl Remembered {
+    /// The index of the shown screen the region still fits, and the region. A screen that is gone, or whose
+    /// size changed since, gives nothing, so a stale rectangle is never drawn.
+    pub fn place(&self, screens: &[ScreenInfo]) -> Option<(usize, Rect)> {
+        let i = screens
+            .iter()
+            .position(|s| s.name == self.screen && s.logical == self.size)?;
+        Some((i, self.rect))
+    }
+}
+
 /// What to select.
 #[derive(Clone, Debug)]
 pub struct Request {
@@ -94,8 +127,23 @@ pub struct Request {
     pub mode: Mode,
     /// Whether captured pictures include the pointer.
     pub pointer: bool,
-    /// The last capture's region, drawn ready to take: screen name and logical rectangle.
-    pub remembered: Option<(String, Rect)>,
+    /// The last capture's region, drawn ready to take.
+    pub remembered: Option<Remembered>,
+    /// The choices the options panel starts from.
+    pub options: Options,
+    /// Show the first-run line that offers to set up the keys.
+    pub offer_keys: bool,
+}
+
+impl Default for Options {
+    fn default() -> Options {
+        Options {
+            save_to: SaveTo::Screenshots,
+            timer: Timer::None,
+            show_pointer: false,
+            remember: false,
+        }
+    }
 }
 
 impl Default for Request {
@@ -104,7 +152,39 @@ impl Default for Request {
             mode: Mode::Region,
             pointer: false,
             remembered: None,
+            options: Options::default(),
+            offer_keys: false,
         }
+    }
+}
+
+/// Something the toolbar asks of the caller.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Action {
+    /// An option changed; keep it.
+    Options(Options),
+    /// Set up the keys; the answer is the lines to show.
+    InstallKeys,
+    /// The user declined the offer.
+    DismissOffer,
+}
+
+/// What `select_with` tells and asks the caller while the selection is open.
+pub trait Host {
+    /// Something on show changed.
+    fn update(&mut self, _: &Update) {}
+    /// The toolbar wants something done. `InstallKeys` returns the text to show; the rest return nothing.
+    fn act(&mut self, _: Action) -> Option<Vec<String>> {
+        None
+    }
+}
+
+/// A host that only listens to updates.
+struct Listener<'a>(&'a mut dyn FnMut(&Update));
+
+impl Host for Listener<'_> {
+    fn update(&mut self, u: &Update) {
+        (self.0)(u);
     }
 }
 
@@ -136,6 +216,26 @@ pub enum Ended {
     ScreensChanged,
     /// The compositor closed a layer surface.
     SurfaceClosed,
+    /// The user chose "other folder": the selection ended so a folder chooser can open.
+    ChooseFolder,
+}
+
+/// Where the toolbar's buttons are on a screen of `screen` logical pixels at `scale`, with the default theme, for
+/// tests that click on them.
+pub fn toolbar_rects(
+    screen: (i32, i32),
+    scale: f64,
+    panel_open: bool,
+    offer: bool,
+) -> Vec<(Item, IRect)> {
+    let text = Text::load(None).expect("a system font");
+    let mut bar = Toolbar::new(Options::default(), Mode::Region, offer, false);
+    if panel_open {
+        bar.key(toolbar::Nav::Options);
+    }
+    let w = Widths::new(&text, scale);
+    bar.relayout(screen, &|s| w.body(s), &|s| w.small(s));
+    bar.layout().items.clone()
 }
 
 /// The result of one selection.
@@ -156,6 +256,8 @@ pub struct Finished {
     pub timings: Timings,
     /// Magnifier or label updates skipped because the compositor held every buffer of the ring.
     pub skipped_updates: u32,
+    /// The options as the user left them.
+    pub options: Options,
 }
 
 struct AbortInner {
@@ -206,6 +308,51 @@ struct Session {
     screens: Vec<Screen>,
     colors: Option<Colors>,
     fallback: Option<Fallback>,
+    /// The options as they stand now.
+    options: Option<Options>,
+}
+
+/// The toolbar and what the overlay keeps about it while a selection runs.
+struct Bar {
+    toolbar: Toolbar,
+    icons: Icons,
+    /// The pointer's position on its screen.
+    pos: Point,
+    /// The screen that shows the toolbar.
+    screen: usize,
+    /// It must be drawn again.
+    dirty: bool,
+}
+
+/// Acts on what the toolbar asked for.
+fn apply_effects(
+    effects: Vec<Effect>,
+    selection: &mut Selection,
+    bar: &mut Bar,
+    host: &mut dyn Host,
+    options: &mut Option<Options>,
+    choose_folder: &mut bool,
+) {
+    for effect in effects {
+        match effect {
+            Effect::Mode(mode) => selection.set_mode(mode),
+            Effect::TakeScreen => selection.take_screen(),
+            Effect::Changed(o) => {
+                *options = Some(o.clone());
+                host.act(Action::Options(o));
+            }
+            Effect::ChooseFolder => *choose_folder = true,
+            Effect::InstallKeys => {
+                let lines = host
+                    .act(Action::InstallKeys)
+                    .unwrap_or_else(|| vec!["Could not set up the keys.".to_owned()]);
+                bar.toolbar.offer_result(lines);
+            }
+            Effect::DismissOffer => {
+                host.act(Action::DismissOffer);
+            }
+        }
+    }
 }
 
 struct Repeat {
@@ -303,14 +450,25 @@ impl Overlay {
         request: &Request,
         on_update: &mut dyn FnMut(&Update),
     ) -> Result<Finished, Error> {
+        self.select_with(request, &mut Listener(on_update))
+    }
+
+    /// Like [`select`](Overlay::select), and answers the toolbar's requests through `host`.
+    pub fn select_with(
+        &mut self,
+        request: &Request,
+        host: &mut dyn Host,
+    ) -> Result<Finished, Error> {
         let mut session = Session::default();
-        let result = self.run(&mut session, request, on_update);
+        let result = self.run(&mut session, request, host);
+        let options = session.options.take();
         let screens = self.close(session);
         self.settle();
         self.abort.clear();
         result.map(|mut done| {
             done.screens = screens;
             done.timings = std::mem::take(&mut self.state.timings);
+            done.options = options.unwrap_or_else(|| request.options.clone());
             done
         })
     }
@@ -319,7 +477,7 @@ impl Overlay {
         &mut self,
         session: &mut Session,
         request: &Request,
-        on_update: &mut dyn FnMut(&Update),
+        host: &mut dyn Host,
     ) -> Result<Finished, Error> {
         let started = Instant::now();
         self.state.request_at = Some(started);
@@ -464,9 +622,10 @@ impl Overlay {
                     f64::from(session.screens[0].logical.1) / 2.0,
                 ),
             ),
-            remembered: request.remembered.as_ref().and_then(|(name, rect)| {
-                Some((session.screens.iter().position(|s| s.name == *name)?, *rect))
-            }),
+            remembered: request
+                .remembered
+                .as_ref()
+                .and_then(|r| r.place(&screen_infos)),
         };
         let mut selection = Selection::new(setup);
         if request.mode == Mode::Window {
@@ -487,10 +646,27 @@ impl Overlay {
             screen.commit(&qh, self.config.timings.then_some(Frame::Open));
         }
         let _ = self.conn.flush();
-        on_update(&Update {
+        host.update(&Update {
             view: &view,
             screens: &screen_infos,
         });
+
+        // The toolbar follows the first picture instead of delaying it.
+        session.options = Some(request.options.clone());
+        let mut bar = Bar {
+            toolbar: Toolbar::new(
+                request.options.clone(),
+                request.mode,
+                request.offer_keys,
+                self.theme.compact,
+            ),
+            icons: Icons::default(),
+            pos: Point::default(),
+            screen: view.pointer_screen,
+            dirty: true,
+        };
+        let mut choose_folder = false;
+        self.sync_bar(session, &mut bar);
 
         let mut repeat: Option<Repeat> = None;
         let mut cursor_serial: Option<u32> = None;
@@ -515,25 +691,72 @@ impl Overlay {
                         inside = true;
                         cursor_serial = Some(serial);
                         cursor_kind = None;
-                        selection.handle(Event::Enter {
-                            screen,
-                            pos: Point::new(x, y),
-                        });
+                        let pos = Point::new(x, y);
+                        selection.handle(Event::Enter { screen, pos });
+                        // A drag keeps the screen it began on; the toolbar stays with the selection's screen.
+                        bar.screen = selection.view().pointer_screen;
+                        bar.pos = pos;
+                        self.relayout_bar(session, &mut bar);
+                        bar.toolbar.pointer(Some(pos));
+                        bar.dirty = true;
                     }
-                    Input::Leave => inside = false,
+                    Input::Leave => {
+                        inside = false;
+                        bar.dirty |= bar.toolbar.pointer(None);
+                    }
                     Input::Motion { x, y } => {
-                        selection.handle(Event::Motion(Point::new(x, y)));
+                        let pos = Point::new(x, y);
+                        selection.handle(Event::Motion(pos));
+                        bar.pos = pos;
+                        bar.dirty |= bar.toolbar.pointer(Some(pos));
                     }
                     Input::Button { pressed } => {
-                        selection.handle(if pressed {
-                            Event::Press
+                        let handled = if pressed {
+                            bar.toolbar.press(bar.pos)
                         } else {
-                            Event::Release
-                        });
+                            bar.toolbar.release(bar.pos)
+                        };
+                        bar.dirty |= handled.redraw;
+                        self.relayout_bar(session, &mut bar);
+                        apply_effects(
+                            handled.effects,
+                            &mut selection,
+                            &mut bar,
+                            host,
+                            &mut session.options,
+                            &mut choose_folder,
+                        );
+                        if !handled.used {
+                            selection.handle(if pressed {
+                                Event::Press
+                            } else {
+                                Event::Release
+                            });
+                        }
                     }
-                    Input::Key { key, code, pressed } => {
+                    Input::Key {
+                        key,
+                        sym,
+                        code,
+                        pressed,
+                    } => {
                         if pressed {
-                            if let Some(key) = key {
+                            let handled = keys::nav_from_keysym(sym)
+                                .map(|n| bar.toolbar.key(n))
+                                .unwrap_or_default();
+                            bar.dirty |= handled.redraw;
+                            self.relayout_bar(session, &mut bar);
+                            apply_effects(
+                                handled.effects,
+                                &mut selection,
+                                &mut bar,
+                                host,
+                                &mut session.options,
+                                &mut choose_folder,
+                            );
+                            if handled.used {
+                                repeat = None;
+                            } else if let Some(key) = key {
                                 selection.handle(Event::KeyDown(key));
                                 repeat = self.state.repeat.filter(|_| keys::repeats(key)).map(
                                     |(_, delay)| Repeat {
@@ -558,7 +781,7 @@ impl Overlay {
                     Input::KeyboardLeave => repeat = None,
                 }
                 changed = true;
-                if selection.outcome().is_some() {
+                if selection.outcome().is_some() || choose_folder {
                     break;
                 }
             }
@@ -573,6 +796,9 @@ impl Overlay {
                 }
             }
 
+            if choose_folder {
+                return Ok(ended(Ended::ChooseFolder, windows, failed));
+            }
             if let Some(outcome) = selection.outcome().cloned() {
                 let motion_at = self.state.timing.take();
                 self.draw(session, &selection.view(), inside, motion_at);
@@ -604,21 +830,40 @@ impl Overlay {
             }
 
             let now_view = selection.view();
-            if changed || now_view != view {
+            bar.dirty |= bar.toolbar.set_hidden(now_view.dragging);
+            bar.dirty |= bar.toolbar.set_mode(now_view.mode);
+            if bar.screen != now_view.pointer_screen && !now_view.dragging {
+                bar.screen = now_view.pointer_screen;
+                bar.dirty = true;
+            }
+            let covered = bar.toolbar.covers(bar.pos);
+            let inside_now = inside && !covered;
+            if changed || now_view != view || bar.dirty {
                 let motion_at = self.state.timing.take();
-                self.draw(session, &now_view, inside, motion_at);
-                let differs = now_view != view || inside != shown_inside;
+                self.draw(session, &now_view, inside_now, motion_at);
+                let differs = now_view != view || inside_now != shown_inside;
                 view = now_view;
-                shown_inside = inside;
+                shown_inside = inside_now;
                 if differs {
-                    on_update(&Update {
+                    host.update(&Update {
                         view: &view,
                         screens: &screen_infos,
                     });
                 }
-                let kind = match view.mode {
-                    Mode::Region => Kind::Crosshair,
-                    Mode::Window => Kind::Pointer,
+                if bar.dirty {
+                    self.sync_bar(session, &mut bar);
+                }
+                let kind = if covered {
+                    if bar.toolbar.hover().is_some() {
+                        Kind::Pointer
+                    } else {
+                        Kind::Arrow
+                    }
+                } else {
+                    match view.mode {
+                        Mode::Region => Kind::Crosshair,
+                        Mode::Window => Kind::Pointer,
+                    }
                 };
                 if let (Some(serial), true) = (cursor_serial, cursor_kind != Some(kind)) {
                     self.set_cursor(session, serial, kind);
@@ -633,6 +878,42 @@ impl Overlay {
                 })
                 .min(Duration::from_millis(500));
             self.turn(timeout)?;
+        }
+    }
+
+    /// Computes the toolbar's layout for the screen it is on.
+    fn relayout_bar(&self, session: &Session, bar: &mut Bar) {
+        let Some(screen) = session.screens.get(bar.screen) else {
+            return;
+        };
+        let w = Widths::new(&self.text, screen.scale);
+        bar.toolbar
+            .relayout(screen.logical, &|s| w.body(s), &|s| w.small(s));
+    }
+
+    /// Draws the toolbar on the screen it is on and hides it on the others, then commits what changed.
+    fn sync_bar(&mut self, session: &mut Session, bar: &mut Bar) {
+        bar.dirty = false;
+        self.relayout_bar(session, bar);
+        let qh = self.queue.handle();
+        let Some(shm) = self.state.shm.clone() else {
+            return;
+        };
+        let mut any = false;
+        for (i, screen) in session.screens.iter_mut().enumerate() {
+            let painter = Painter {
+                theme: &self.theme,
+                text: &self.text,
+                scale: screen.scale,
+            };
+            let shown = (i == bar.screen).then_some(&bar.toolbar);
+            if screen.draw_toolbar(&qh, &shm, shown, &painter, &mut bar.icons) {
+                screen.commit(&qh, None);
+                any = true;
+            }
+        }
+        if any {
+            let _ = self.conn.flush();
         }
     }
 
@@ -696,6 +977,7 @@ impl Overlay {
             screens,
             colors,
             fallback,
+            options: _,
         } = session;
         for p in pending {
             p.destroy(&mut self.state);
@@ -711,6 +993,75 @@ impl Overlay {
             f.destroy();
         }
         pictures
+    }
+
+    /// Shows a countdown on the live screen named `screen` and returns when it reaches zero (`true`) or an abort
+    /// ends it (`false`). The countdown's surface is gone, and the compositor has handled that, before this
+    /// returns, so a capture that follows has none of it.
+    pub fn countdown(&mut self, screen: &str, scale: f64, seconds: u32) -> Result<bool, Error> {
+        self.state.inbox.clear();
+        self.pump()?;
+        if self.abort.is_set() {
+            self.abort.clear();
+            return Ok(false);
+        }
+        let Some(index) = self
+            .state
+            .outputs
+            .iter()
+            .position(|o| o.name.as_deref() == Some(screen))
+        else {
+            return Err(Error::NoScreens(vec![(
+                screen.to_owned(),
+                capture::Error::ScreenNotReady,
+            )]));
+        };
+        let shm = self
+            .state
+            .shm
+            .clone()
+            .ok_or(Error::MissingProtocol("wl_shm"))?;
+        let qh = self.queue.handle();
+        self.next_id += 1;
+        let mut surface =
+            countdown::Surface::open(&mut self.state, &qh, &shm, self.next_id, index, scale)?;
+        let plan = countdown::Countdown::new(seconds);
+        let started = Instant::now();
+        let mut completed = true;
+        let deadline = Instant::now() + TIME_LIMIT;
+        let result = (|| -> Result<(), Error> {
+            // The surface may not be drawn before the compositor has configured it.
+            while self
+                .state
+                .layers
+                .get(&surface.id)
+                .is_some_and(|l| l.size.is_none() && !l.closed)
+                && Instant::now() < deadline
+            {
+                self.turn(deadline.saturating_duration_since(Instant::now()))?;
+            }
+            loop {
+                let elapsed = started.elapsed();
+                let Some(number) = plan.shown(elapsed) else {
+                    return Ok(());
+                };
+                if surface.show(&qh, number, &self.theme, &self.text) {
+                    let _ = self.conn.flush();
+                }
+                if self.abort.is_set() {
+                    completed = false;
+                    return Ok(());
+                }
+                if self.state.layers.get(&surface.id).is_none_or(|l| l.closed) {
+                    return Ok(());
+                }
+                self.turn(plan.until_change(elapsed).min(Duration::from_millis(100)))?;
+            }
+        })();
+        surface.destroy(&mut self.state);
+        self.settle();
+        self.abort.clear();
+        result.map(|()| completed)
     }
 
     /// Sends everything and waits until the compositor has handled it, so the keyboard is back with its owner
@@ -818,6 +1169,7 @@ fn ended(
         failed,
         timings: Timings::default(),
         skipped_updates: 0,
+        options: Options::default(),
     }
 }
 

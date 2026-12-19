@@ -52,6 +52,10 @@ pub struct RememberedRegion {
     pub y: f64,
     pub w: f64,
     pub h: f64,
+    /// The screen's logical size when this was taken; a screen of another size no longer fits the rectangle.
+    /// `(0, 0)` means unknown, which never matches.
+    #[serde(default)]
+    pub screen_size: (i32, i32),
 }
 
 impl RememberedRegion {
@@ -62,7 +66,14 @@ impl RememberedRegion {
             y: rect.y,
             w: rect.w,
             h: rect.h,
+            screen_size: (0, 0),
         }
+    }
+
+    /// The region with the logical size of the screen it was drawn on.
+    pub fn on_screen_of_size(mut self, size: (i32, i32)) -> Self {
+        self.screen_size = size;
+        self
     }
 
     pub fn rect(&self) -> Rect {
@@ -81,6 +92,8 @@ pub struct Settings {
     pub copy_to_clipboard: bool,
     /// Super + Shift + 3, 4 and 5 as on a Mac.
     pub mac_keys: bool,
+    /// The first-run offer to set up the keys was answered (set up or declined).
+    pub keys_offer_answered: bool,
 }
 
 impl Default for Settings {
@@ -94,6 +107,7 @@ impl Default for Settings {
             show_thumbnail: true,
             copy_to_clipboard: true,
             mac_keys: false,
+            keys_offer_answered: false,
         }
     }
 }
@@ -178,6 +192,7 @@ impl Settings {
         read!(show_thumbnail);
         read!(copy_to_clipboard);
         read!(mac_keys);
+        read!(keys_offer_answered);
         (s, problems)
     }
 
@@ -206,6 +221,13 @@ impl Settings {
         }
         result
     }
+}
+
+/// Reads the settings, applies `change` and writes them back, so a change to one field never loses the others.
+pub fn update(path: &Path, change: impl FnOnce(&mut Settings)) -> io::Result<()> {
+    let mut settings = Settings::load(path).settings;
+    change(&mut settings);
+    settings.save(path)
 }
 
 /// Moves `path` to `<path>.broken`, or `.broken-2` and so on, never replacing an earlier one.
@@ -332,13 +354,14 @@ mod tests {
             timer: Timer::Secs10,
             show_pointer: true,
             remember_selection: true,
-            last_region: Some(RememberedRegion::new(
-                "DP-1",
-                Rect::new(10.5, 20.0, 300.0, 200.25),
-            )),
+            last_region: Some(
+                RememberedRegion::new("DP-1", Rect::new(10.5, 20.0, 300.0, 200.25))
+                    .on_screen_of_size((3440, 1440)),
+            ),
             show_thumbnail: false,
             copy_to_clipboard: false,
             mac_keys: true,
+            keys_offer_answered: true,
         }
     }
 
@@ -351,6 +374,7 @@ mod tests {
         assert!(!s.remember_selection);
         assert_eq!(s.last_region, None);
         assert!(s.show_thumbnail);
+        assert!(!s.keys_offer_answered);
         assert!(s.copy_to_clipboard);
         assert!(!s.mac_keys);
     }

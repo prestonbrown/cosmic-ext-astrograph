@@ -45,7 +45,10 @@ pub fn run() -> i32 {
     }
     crate::log!("service starting, pid {}", std::process::id());
     let service = Service::new(Deps {
-        selector: Some(Arc::new(OverlaySelector::start(OverlayConfig::default()))),
+        selector: Some(Arc::new(OverlaySelector::start(
+            OverlayConfig::default(),
+            Deps::default_settings_path(&dirs),
+        ))),
         screens: Box::new(LiveScreens::default()),
         clipboard: Arc::new(Clipboard {
             only: std::env::var("ASTROGRAPH_DATA_CONTROL")

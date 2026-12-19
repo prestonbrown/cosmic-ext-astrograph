@@ -1,6 +1,7 @@
 //! Keyboard input through xkbcommon: the compositor's keymap turns key codes into keysyms, so every layout and
 //! modifier state works, and the selection sees only the keys it knows.
 
+use super::toolbar::Nav;
 use crate::select::{Key, Modifiers};
 use std::os::fd::OwnedFd;
 use xkbcommon::xkb::{self, Keycode, Keysym, keysyms};
@@ -17,6 +18,24 @@ pub fn key_from_keysym(sym: Keysym) -> Option<Key> {
         keysyms::KEY_Right | keysyms::KEY_KP_Right => Key::Right,
         keysyms::KEY_Up | keysyms::KEY_KP_Up => Key::Up,
         keysyms::KEY_Down | keysyms::KEY_KP_Down => Key::Down,
+        _ => return None,
+    })
+}
+
+/// The toolbar's key for a keysym. Shift + Tab is its own keysym.
+pub fn nav_from_keysym(sym: u32) -> Option<Nav> {
+    Some(match sym {
+        keysyms::KEY_Tab => Nav::Tab,
+        keysyms::KEY_ISO_Left_Tab => Nav::BackTab,
+        keysyms::KEY_Left | keysyms::KEY_KP_Left => Nav::Left,
+        keysyms::KEY_Right | keysyms::KEY_KP_Right => Nav::Right,
+        keysyms::KEY_Up | keysyms::KEY_KP_Up => Nav::Up,
+        keysyms::KEY_Down | keysyms::KEY_KP_Down => Nav::Down,
+        keysyms::KEY_Return | keysyms::KEY_KP_Enter => Nav::Enter,
+        keysyms::KEY_space => Nav::Space,
+        keysyms::KEY_Escape => Nav::Escape,
+        keysyms::KEY_F6 => Nav::Focus,
+        keysyms::KEY_o | keysyms::KEY_O => Nav::Options,
         _ => return None,
     })
 }
@@ -90,6 +109,13 @@ impl Keyboard {
     pub fn key(&self, evdev_code: u32) -> Option<Key> {
         let state = self.state.as_ref()?;
         key_from_keysym(state.key_get_one_sym(Keycode::new(evdev_code + 8)))
+    }
+
+    /// The raw keysym for a Linux input code, 0 when there is no keymap.
+    pub fn sym(&self, evdev_code: u32) -> u32 {
+        self.state
+            .as_ref()
+            .map_or(0, |s| s.key_get_one_sym(Keycode::new(evdev_code + 8)).raw())
     }
 
     /// Applies the compositor's modifier state and returns the modifiers now held.

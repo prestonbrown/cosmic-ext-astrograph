@@ -9,6 +9,7 @@ pub mod log;
 pub mod naming;
 pub mod notify;
 pub mod overlay;
+pub mod portal;
 pub mod save;
 pub mod select;
 pub mod serve;

@@ -2,13 +2,17 @@
 //! move of the selection changes subsurface positions and sizes, never the picture.
 
 use super::Error;
+use super::bar_paint::Painter;
 use super::buffers::{self, Busy, Ring};
+use super::canvas::Canvas;
+use super::icons::Icons;
 use super::layout::{IRect, Ring as Rects};
 use super::loupe::{self, Geometry};
 use super::plan::Plan;
 use super::state::{Frame, State};
 use super::text::{LabelSize, Text};
 use super::theme::{DIM_ALPHA, Theme};
+use super::toolbar::Toolbar;
 use crate::capture::{self, Transform, upright_pixel};
 use std::os::fd::AsFd;
 use std::os::fd::AsRawFd;
@@ -242,6 +246,9 @@ pub struct Screen {
     loupe_ring: Ring,
     loupe_geometry: Geometry,
     loupe_center: Option<(i64, i64)>,
+    /// The toolbar's picture: one subsurface above everything else, with a ring made on first use.
+    bar: Sub,
+    bar_ring: Option<(Ring, usize)>,
     /// Slots the compositor had not released when a new magnifier or label was due.
     pub skipped_updates: u32,
 }
@@ -301,6 +308,7 @@ impl Screen {
         let accent = subs::<4>(state, qh, &parent)?;
         let label = Sub::new(state, qh, &parent)?;
         let loupe = Sub::new(state, qh, &parent)?;
+        let bar = Sub::new(state, qh, &parent)?;
         let label_ring = Ring::new(&shm, qh, label_slot, 4)?;
         let loupe_ring = Ring::new(&shm, qh, loupe_slot, 3)?;
 
@@ -333,6 +341,8 @@ impl Screen {
             loupe_ring,
             loupe_geometry,
             loupe_center: None,
+            bar,
+            bar_ring: None,
             skipped_updates: 0,
         })
     }
@@ -446,6 +456,62 @@ impl Screen {
         true
     }
 
+    /// Draws the toolbar, or hides it when `toolbar` is `None` or hidden. True when something was sent and the
+    /// caller must commit.
+    pub fn draw_toolbar(
+        &mut self,
+        qh: &QueueHandle<State>,
+        shm: &wayland_client::protocol::wl_shm::WlShm,
+        toolbar: Option<&Toolbar>,
+        painter: &Painter,
+        icons: &mut Icons,
+    ) -> bool {
+        let Some(tb) = toolbar.filter(|t| !t.hidden()) else {
+            if self.bar.shown.is_some() {
+                self.bar.surface.attach(None, 0, 0);
+                self.bar.surface.commit();
+                self.bar.shown = None;
+                return true;
+            }
+            return false;
+        };
+        let b = tb.layout().bounds;
+        let real = (
+            (f64::from(b.w) * self.scale).round() as i32,
+            (f64::from(b.h) * self.scale).round() as i32,
+        );
+        if real.0 <= 0 || real.1 <= 0 {
+            return false;
+        }
+        let need = (real.0 * real.1 * 4) as usize;
+        if self.bar_ring.as_ref().is_none_or(|(_, slot)| *slot < need) {
+            if let Some((old, _)) = self.bar_ring.take() {
+                old.destroy();
+            }
+            match Ring::new(shm, qh, need, 2) {
+                Ok(r) => self.bar_ring = Some((r, need)),
+                Err(_) => return false,
+            }
+        }
+        let (ring, _) = self.bar_ring.as_mut().expect("just made");
+        let Some(slot) = ring.acquire(qh, real.0, real.1) else {
+            self.skipped_updates += 1;
+            return false;
+        };
+        painter.paint(
+            &mut Canvas::new(
+                ring.pixels(slot, real.0, real.1),
+                real.0 as usize,
+                real.1 as usize,
+            ),
+            tb,
+            icons,
+        );
+        let buffer = ring.take_buffer(slot).clone();
+        self.bar.set_picture(b, &buffer, real);
+        true
+    }
+
     /// Requests a frame callback and commits.
     pub fn commit(&self, qh: &QueueHandle<State>, frame: Option<Frame>) {
         if let Some(frame) = frame {
@@ -469,6 +535,10 @@ impl Screen {
         }
         self.label.destroy();
         self.loupe.destroy();
+        self.bar.destroy();
+        if let Some((ring, _)) = self.bar_ring {
+            ring.destroy();
+        }
         self.label_ring.destroy();
         self.loupe_ring.destroy();
         self.viewport.destroy();

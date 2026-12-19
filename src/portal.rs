@@ -1,0 +1,118 @@
+//! The folder chooser of the desktop portal (`org.freedesktop.portal.FileChooser`). The portal's window cannot
+//! open above our selection screen, so callers close the selection first.
+
+use std::collections::HashMap;
+use std::path::PathBuf;
+use zbus::blocking::{Connection, Proxy};
+use zbus::zvariant::{OwnedObjectPath, OwnedValue, Value};
+
+const DESTINATION: &str = "org.freedesktop.portal.Desktop";
+const PATH: &str = "/org/freedesktop/portal/desktop";
+
+/// Asks the user for a folder. `Ok(None)` when they cancel.
+pub fn choose_folder(title: &str) -> Result<Option<PathBuf>, String> {
+    let conn = Connection::session().map_err(|e| format!("no session bus: {e}"))?;
+    choose_folder_on(&conn, title)
+}
+
+pub fn choose_folder_on(conn: &Connection, title: &str) -> Result<Option<PathBuf>, String> {
+    let sender = conn
+        .unique_name()
+        .map(|n| n.as_str().trim_start_matches(':').replace('.', "_"))
+        .ok_or("the bus gave no name")?;
+    let token = format!("astrograph{}", std::process::id());
+    // The answer comes as a signal on a path both sides can work out, so listen before asking.
+    let request_path = format!("/org/freedesktop/portal/desktop/request/{sender}/{token}");
+    let request = Proxy::new(
+        conn,
+        DESTINATION,
+        request_path,
+        "org.freedesktop.portal.Request",
+    )
+    .map_err(|e| e.to_string())?;
+    let mut responses = request
+        .receive_signal("Response")
+        .map_err(|e| e.to_string())?;
+    let chooser = Proxy::new(
+        conn,
+        DESTINATION,
+        PATH,
+        "org.freedesktop.portal.FileChooser",
+    )
+    .map_err(|e| e.to_string())?;
+    let mut options: HashMap<&str, Value> = HashMap::new();
+    options.insert("handle_token", Value::from(token));
+    options.insert("directory", Value::from(true));
+    options.insert("modal", Value::from(false));
+    let _handle: OwnedObjectPath = chooser
+        .call("OpenFile", &("", title, options))
+        .map_err(|e| format!("the folder chooser is not available: {e}"))?;
+    let message = responses
+        .next()
+        .ok_or("the chooser closed without an answer")?;
+    let (code, results): (u32, HashMap<String, OwnedValue>) = message
+        .body()
+        .deserialize()
+        .map_err(|e| format!("unreadable answer: {e}"))?;
+    if code != 0 {
+        return Ok(None);
+    }
+    let uris: Vec<String> = results
+        .get("uris")
+        .and_then(|v| v.try_clone().ok())
+        .and_then(|v| Vec::<String>::try_from(v).ok())
+        .unwrap_or_default();
+    Ok(uris.first().and_then(|u| path_from_uri(u)))
+}
+
+/// The path in a `file://` URI, with percent escapes decoded. Other kinds of URI give nothing.
+pub fn path_from_uri(uri: &str) -> Option<PathBuf> {
+    let rest = uri.strip_prefix("file://")?;
+    // An optional host (empty or localhost) comes before the path.
+    let path = rest.find('/').map(|i| &rest[i..])?;
+    let bytes = path.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%' {
+            let hex = std::str::from_utf8(bytes.get(i + 1..i + 3)?).ok()?;
+            out.push(u8::from_str_radix(hex, 16).ok()?);
+            i += 3;
+        } else {
+            out.push(bytes[i]);
+            i += 1;
+        }
+    }
+    let path = PathBuf::from(String::from_utf8(out).ok()?);
+    (path.is_absolute()).then_some(path)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_file_uri_becomes_its_path_with_escapes_decoded() {
+        assert_eq!(
+            path_from_uri("file:///home/me/My%20Shots"),
+            Some(PathBuf::from("/home/me/My Shots"))
+        );
+        assert_eq!(
+            path_from_uri("file://localhost/tmp/a%2Fb"),
+            Some(PathBuf::from("/tmp/a/b"))
+        );
+        assert_eq!(
+            path_from_uri("file:///caf%C3%A9"),
+            Some(PathBuf::from("/café"))
+        );
+    }
+
+    #[test]
+    fn anything_else_gives_nothing() {
+        assert_eq!(path_from_uri("https://example.org/x"), None);
+        assert_eq!(path_from_uri("file://nopath"), None);
+        assert_eq!(path_from_uri("file:///bad%zz"), None);
+        assert_eq!(path_from_uri("file:///cut%2"), None);
+        assert_eq!(path_from_uri(""), None);
+    }
+}

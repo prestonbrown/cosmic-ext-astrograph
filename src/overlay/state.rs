@@ -66,6 +66,8 @@ pub enum Input {
     Key {
         /// The key the selection knows, if this is one.
         key: Option<Key>,
+        /// The keysym the keymap gives this key, for keys the toolbar uses.
+        sym: u32,
         code: u32,
         pressed: bool,
     },
@@ -320,6 +322,7 @@ impl Dispatch<WlKeyboard, ()> for State {
                 let pressed = key_state == wl_keyboard::KeyState::Pressed;
                 state.inbox.push(Input::Key {
                     key: state.keys.key(key),
+                    sym: state.keys.sym(key),
                     code: key,
                     pressed,
                 });

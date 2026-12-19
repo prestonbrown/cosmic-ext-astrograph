@@ -72,7 +72,11 @@ fn main() {
                 if v.len() != 4 {
                     refuse("--remember X,Y,W,H");
                 }
-                request.remembered = Some((String::new(), Rect::new(v[0], v[1], v[2], v[3])));
+                request.remembered = Some(cosmic_ext_astrograph::overlay::Remembered {
+                    screen: String::new(),
+                    rect: Rect::new(v[0], v[1], v[2], v[3]),
+                    size: (0, 0),
+                });
             }
             other => refuse(&format!("unknown argument {other}")),
         }
@@ -82,14 +86,20 @@ fn main() {
     // The compositor describes its windows to a new connection a moment after it connects; the service keeps
     // one connection for hours, so only a one-off program like this one has to wait.
     std::thread::sleep(Duration::from_millis(400));
-    if let Some((name, _)) = &mut request.remembered {
+    if let Some(r) = &mut request.remembered {
         // The remembered region goes on the first screen the overlay shows.
-        *name = overlay
+        if let Some((name, Ok(screen))) = overlay
             .capturer()
             .screens(false)
             .ok()
-            .and_then(|s| s.into_iter().next().map(|(n, _)| n))
-            .unwrap_or_default();
+            .and_then(|s| s.into_iter().next())
+        {
+            r.screen = name;
+            r.size = (
+                screen.logical.w.round() as i32,
+                screen.logical.h.round() as i32,
+            );
+        }
     }
     for open in 0..opens {
         let abort = overlay.abort_handle();
@@ -163,6 +173,7 @@ fn main() {
                         Ended::Aborted => "aborted",
                         Ended::ScreensChanged => "screens-changed",
                         Ended::SurfaceClosed => "closed",
+                        Ended::ChooseFolder => "choose-folder",
                     },
                     begun.elapsed().as_millis()
                 );

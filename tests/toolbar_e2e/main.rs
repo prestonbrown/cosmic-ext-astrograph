@@ -121,18 +121,30 @@ impl Rig {
         }
     }
 
+    /// Drags with the pointer. The compositor sends the pointer's `enter` some time after the first move, and a
+    /// press before it is lost, so a drag that left the selection open is made again.
     fn drag(&mut self, from: (f64, f64), to: (f64, f64)) {
-        self.input.send(&format!("move {} {}", from.0, from.1));
-        // The compositor sends the pointer's `enter` after the move; a press that races it is lost.
-        self.input.send("wait 0.15");
-        self.input.send("down");
-        self.input.send(&format!(
-            "move {} {}",
-            (from.0 + to.0) / 2.0,
-            (from.1 + to.1) / 2.0
-        ));
-        self.input.send(&format!("move {} {}", to.0, to.1));
-        self.input.send("up");
+        for attempt in 0..4 {
+            self.input.send(&format!("move {} {}", from.0, from.1));
+            self.input
+                .send(&format!("wait {}", 0.15 + 0.2 * f64::from(attempt)));
+            self.input.send("down");
+            self.input.send(&format!(
+                "move {} {}",
+                (from.0 + to.0) / 2.0,
+                (from.1 + to.1) / 2.0
+            ));
+            self.input.send(&format!("move {} {}", to.0, to.1));
+            self.input.send("up");
+            let deadline = Instant::now() + Duration::from_millis(1500);
+            while Instant::now() < deadline {
+                if self.status() != "selecting" {
+                    return;
+                }
+                std::thread::sleep(Duration::from_millis(30));
+            }
+        }
+        panic!("the drag never ended the selection:\n{}", self.s.log());
     }
 
     fn newest(&self) -> Vec<u8> {
