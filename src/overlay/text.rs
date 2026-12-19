@@ -1,0 +1,254 @@
+//! The size label: text drawn into a premultiplied ARGB buffer at the screen's real resolution, so it is sharp at
+//! any scale. The font is found once, through fontconfig.
+
+use super::layout::snap_logical;
+use super::theme::{PANEL_ALPHA, Rgb};
+use ab_glyph::{Font, FontArc, PxScale, ScaleFont, point};
+use std::process::Command;
+
+/// Text height, and the space between the text and the label's edge, in logical pixels.
+const FONT_SIZE: f32 = 14.0;
+const PAD_X: f32 = 8.0;
+const PAD_Y: f32 = 4.0;
+const RADIUS: f32 = 5.0;
+
+/// Fonts to try when fontconfig is not installed or names nothing usable.
+const FALLBACK_FILES: [&str; 3] = [
+    "/usr/share/fonts/truetype/noto/NotoSans-Regular.ttf",
+    "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+    "/usr/share/fonts/TTF/DejaVuSans.ttf",
+];
+
+#[derive(Clone)]
+pub struct Text {
+    font: FontArc,
+}
+
+/// How big a label is, in logical pixels (the surface) and real pixels (the buffer).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct LabelSize {
+    pub logical: (i32, i32),
+    pub real: (i32, i32),
+}
+
+impl Text {
+    /// Finds the font for `family` (fontconfig's default sans when `None`) and loads it.
+    pub fn load(family: Option<&str>) -> Result<Text, String> {
+        let pattern = family.unwrap_or("sans");
+        let from_fontconfig = Command::new("fc-match")
+            .args(["-f", "%{file}", pattern])
+            .output()
+            .ok()
+            .filter(|o| o.status.success())
+            .and_then(|o| String::from_utf8(o.stdout).ok());
+        let candidates = from_fontconfig
+            .into_iter()
+            .chain(FALLBACK_FILES.iter().map(|s| s.to_string()));
+        let mut last = "no font file found".to_string();
+        for path in candidates {
+            match std::fs::read(&path) {
+                Ok(bytes) => match Text::from_bytes(bytes) {
+                    Ok(text) => return Ok(text),
+                    Err(e) => last = format!("{path}: {e}"),
+                },
+                Err(e) => last = format!("{path}: {e}"),
+            }
+        }
+        Err(last)
+    }
+
+    pub fn from_bytes(bytes: Vec<u8>) -> Result<Text, String> {
+        FontArc::try_from_vec(bytes)
+            .map(|font| Text { font })
+            .map_err(|e| e.to_string())
+    }
+
+    fn scaled(&self, scale: f64) -> ab_glyph::PxScaleFont<&FontArc> {
+        self.font.as_scaled(PxScale::from(FONT_SIZE * scale as f32))
+    }
+
+    /// Width of `text` in real pixels at `scale`.
+    fn width(&self, text: &str, scale: f64) -> f32 {
+        let font = self.scaled(scale);
+        let mut x = 0.0;
+        let mut previous = None;
+        for c in text.chars() {
+            let id = font.glyph_id(c);
+            if let Some(p) = previous {
+                x += font.kern(p, id);
+            }
+            x += font.h_advance(id);
+            previous = Some(id);
+        }
+        x
+    }
+
+    /// The label's size for `text`: whole logical pixels that are also whole real pixels where the scale allows.
+    pub fn label_size(&self, text: &str, scale: f64) -> LabelSize {
+        let font = self.scaled(scale);
+        let w = (self.width(text, scale) as f64 / scale).ceil() as i32 + (2.0 * PAD_X) as i32;
+        let h =
+            ((font.ascent() - font.descent()) as f64 / scale).ceil() as i32 + (2.0 * PAD_Y) as i32;
+        let logical = (snap_logical(w, scale), snap_logical(h, scale));
+        let real = (
+            (f64::from(logical.0) * scale).round() as i32,
+            (f64::from(logical.1) * scale).round() as i32,
+        );
+        LabelSize { logical, real }
+    }
+
+    /// Draws `text` centered on a rounded panel into `out`: `size.real` pixels of premultiplied ARGB8888 (bytes
+    /// blue, green, red, alpha), no padding between rows.
+    pub fn draw(
+        &self,
+        out: &mut [u8],
+        size: &LabelSize,
+        text: &str,
+        scale: f64,
+        panel: Rgb,
+        ink: Rgb,
+    ) {
+        let (w, h) = (size.real.0 as usize, size.real.1 as usize);
+        assert!(out.len() >= w * h * 4, "buffer too small");
+        let radius = RADIUS * scale as f32;
+        let alpha = f32::from(PANEL_ALPHA) / 255.0;
+        for y in 0..h {
+            for x in 0..w {
+                let cover =
+                    corner_cover(x as f32 + 0.5, y as f32 + 0.5, w as f32, h as f32, radius)
+                        * alpha;
+                let at = (y * w + x) * 4;
+                out[at] = (f32::from(panel[2]) * cover).round() as u8;
+                out[at + 1] = (f32::from(panel[1]) * cover).round() as u8;
+                out[at + 2] = (f32::from(panel[0]) * cover).round() as u8;
+                out[at + 3] = (255.0 * cover).round() as u8;
+            }
+        }
+        let font = self.scaled(scale);
+        let ink_w = self.width(text, scale);
+        let mut x = (w as f32 - ink_w) / 2.0;
+        let baseline = (h as f32 + font.ascent() + font.descent()) / 2.0;
+        let mut previous = None;
+        for c in text.chars() {
+            let id = font.glyph_id(c);
+            if let Some(p) = previous {
+                x += font.kern(p, id);
+            }
+            let glyph = id.with_scale_and_position(font.scale(), point(x, baseline));
+            x += font.h_advance(id);
+            previous = Some(id);
+            let Some(outline) = self.font.outline_glyph(glyph) else {
+                continue;
+            };
+            let bounds = outline.px_bounds();
+            outline.draw(|gx, gy, coverage| {
+                let (px, py) = (
+                    bounds.min.x as i32 + gx as i32,
+                    bounds.min.y as i32 + gy as i32,
+                );
+                if px < 0 || py < 0 || px as usize >= w || py as usize >= h {
+                    return;
+                }
+                let at = (py as usize * w + px as usize) * 4;
+                let keep = 1.0 - coverage;
+                for (i, channel) in [ink[2], ink[1], ink[0]].into_iter().enumerate() {
+                    out[at + i] = (f32::from(channel) * coverage + f32::from(out[at + i]) * keep)
+                        .round() as u8;
+                }
+                out[at + 3] = (255.0 * coverage + f32::from(out[at + 3]) * keep).round() as u8;
+            });
+        }
+    }
+}
+
+/// How much of the pixel centered at (x, y) is inside a `w` x `h` rectangle with rounded corners of `radius`.
+fn corner_cover(x: f32, y: f32, w: f32, h: f32, radius: f32) -> f32 {
+    let dx = (radius - x).max(x - (w - radius)).max(0.0);
+    let dy = (radius - y).max(y - (h - radius)).max(0.0);
+    (radius - (dx * dx + dy * dy).sqrt() + 0.5).clamp(0.0, 1.0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn font() -> Text {
+        Text::load(None).expect("a system font (fontconfig or DejaVu or Noto)")
+    }
+
+    fn alpha(buf: &[u8], w: usize, x: usize, y: usize) -> u8 {
+        buf[(y * w + x) * 4 + 3]
+    }
+
+    #[test]
+    fn corner_cover_is_full_inside_and_clear_outside_the_curve() {
+        // 20 x 10 rectangle, radius 4
+        assert_eq!(corner_cover(10.0, 5.0, 20.0, 10.0, 4.0), 1.0);
+        assert_eq!(corner_cover(0.5, 0.5, 20.0, 10.0, 4.0), 0.0);
+        assert_eq!(corner_cover(4.0, 0.5, 20.0, 10.0, 4.0), 1.0);
+        // on the curve exactly: dx = dy = 4 * (1 - 1/sqrt 2) away from the corner point
+        let half = 4.0 - 4.0 * std::f32::consts::FRAC_1_SQRT_2;
+        let on_curve = corner_cover(half, half, 20.0, 10.0, 4.0);
+        assert!((on_curve - 0.5).abs() < 1e-5, "{on_curve}");
+    }
+
+    #[test]
+    fn longer_text_is_a_wider_label() {
+        let t = font();
+        let short = t.label_size("5 × 5", 1.0);
+        let long = t.label_size("5120 × 2160", 1.0);
+        assert!(long.logical.0 > short.logical.0 + 20, "{short:?} {long:?}");
+        assert_eq!(short.logical.1, long.logical.1);
+        assert_eq!(short.real, short.logical);
+    }
+
+    #[test]
+    fn label_pixels_are_whole_at_a_fractional_scale() {
+        let t = font();
+        for scale in [1.25, 1.5, 2.0] {
+            let s = t.label_size("1280 × 720", scale);
+            for (l, r) in [(s.logical.0, s.real.0), (s.logical.1, s.real.1)] {
+                assert_eq!(f64::from(l) * scale, f64::from(r), "scale {scale}: {s:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn the_panel_is_rounded_and_the_text_is_inked_inside_it() {
+        let t = font();
+        let size = t.label_size("1280 × 720", 1.0);
+        let (w, h) = (size.real.0 as usize, size.real.1 as usize);
+        let mut buf = vec![0u8; w * h * 4];
+        t.draw(
+            &mut buf,
+            &size,
+            "1280 × 720",
+            1.0,
+            [0x20, 0x20, 0x20],
+            [255, 255, 255],
+        );
+        // corner clear, edge midpoint at the panel opacity
+        assert_eq!(alpha(&buf, w, 0, 0), 0);
+        assert_eq!(alpha(&buf, w, 0, h / 2), 235);
+        // some pixel is much brighter than the panel, and none is outside premultiplied range
+        let mut inked = 0;
+        for px in buf.chunks_exact(4) {
+            assert!(px[0] <= px[3] && px[1] <= px[3] && px[2] <= px[3], "{px:?}");
+            if px[1] > 0x80 {
+                inked += 1;
+            }
+        }
+        assert!(inked > 40, "only {inked} inked pixels");
+        // the first and last column are free of ink
+        for y in 0..h {
+            assert!(buf[(y * w) * 4 + 1] < 0x40);
+            assert!(buf[(y * w + w - 1) * 4 + 1] < 0x40);
+        }
+    }
+
+    #[test]
+    fn a_missing_font_family_still_loads_a_font() {
+        assert!(Text::load(Some("No Such Family Anywhere")).is_ok());
+        assert!(Text::from_bytes(vec![1, 2, 3]).is_err());
+    }
+}
