@@ -9,8 +9,8 @@ checks need a real session. Each line says what to do and what should happen.
 2. Unplug one of two screens during a selection. The selection closes or continues on the
    remaining screen, the service stays alive (`cosmic-ext-astrograph status` prints `idle`), and
    the next key press works.
-3. Press Super+Shift+S, then run `keys install` first if needed: the key opens the selection. A
-   key COSMIC already uses is reported as taken and left alone.
+3. After `keys install`, Super+Shift+S opens the selection. A key that is already bound is reported
+   as taken and left alone.
 4. Press Print Screen after `keys install`: it opens the Astrograph selection, not COSMIC's.
    After `keys remove` it does what it did before.
 5. Options, Other folder: the selection closes, the folder chooser opens in front, and a picture
