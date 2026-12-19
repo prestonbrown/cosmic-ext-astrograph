@@ -68,16 +68,30 @@ impl Env {
         child
     }
 
+    /// Waits until a client gets an answer. A socket that merely accepts is not enough: a stale one can still
+    /// accept for a moment while a forked test process holds its descriptor.
     fn wait_for_socket(&self) {
         let deadline = Instant::now() + Duration::from_secs(10);
-        while std::os::unix::net::UnixStream::connect(self.socket()).is_err() {
-            assert!(Instant::now() < deadline, "no socket appeared");
+        while text(&self.run(&["status"]).stdout) != "idle\n" {
+            assert!(Instant::now() < deadline, "the service never answered");
             std::thread::sleep(Duration::from_millis(10));
         }
     }
 
     fn log(&self) -> String {
         fs::read_to_string(self.p("state/cosmic-ext-astrograph/log")).unwrap_or_default()
+    }
+
+    /// Whether `pid` is a process started for this environment's socket (the number may have been reused).
+    fn is_ours(&self, pid: i32) -> bool {
+        let needle = format!("ASTROGRAPH_SOCKET={}", self.socket().display());
+        fs::read(format!("/proc/{pid}/environ"))
+            .map(|env| {
+                String::from_utf8_lossy(&env)
+                    .split('\0')
+                    .any(|v| v == needle)
+            })
+            .unwrap_or(false)
     }
 
     /// Process ids the service wrote to its log when it started.
@@ -93,7 +107,9 @@ impl Env {
 impl Drop for Env {
     fn drop(&mut self) {
         for pid in self.logged_pids() {
-            unsafe { libc::kill(pid, libc::SIGKILL) };
+            if self.is_ours(pid) {
+                unsafe { libc::kill(pid, libc::SIGKILL) };
+            }
         }
         for c in &mut self.children {
             let _ = c.kill();
@@ -159,7 +175,8 @@ fn a_stale_socket_is_replaced_by_the_next_service() {
     drop(std::os::unix::net::UnixListener::bind(env.socket()).unwrap());
     assert!(env.socket().exists());
     let mut child = env.serve();
-    assert_eq!(text(&env.run(&["status"]).stdout), "idle\n");
+    let out = env.run(&["status"]);
+    assert_eq!(text(&out.stdout), "idle\n", "stderr: {}", text(&out.stderr));
     terminate(&mut child);
 }
 

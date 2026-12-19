@@ -150,6 +150,20 @@ mod tests {
     }
 
     #[test]
+    fn a_line_that_fills_the_file_exactly_does_not_rotate_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("log");
+        let mut log = Log::open(&path, 22).unwrap();
+        log.write_line("0123456789\n").unwrap();
+        log.write_line("abcdefghij\n").unwrap();
+        assert!(!dir.path().join("log.1").exists());
+        assert_eq!(
+            fs::read_to_string(&path).unwrap(),
+            "0123456789\nabcdefghij\n"
+        );
+    }
+
+    #[test]
     fn rotation_keeps_only_one_older_file() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("log");

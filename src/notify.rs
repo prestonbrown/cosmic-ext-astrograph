@@ -17,6 +17,17 @@ const MAX_IN_FLIGHT: usize = 3;
 const SERVICE: &str = "org.freedesktop.Notifications";
 const PATH: &str = "/org/freedesktop/Notifications";
 
+/// A short word for the log. The error's own text can carry the bus address, which is a path.
+fn error_code(e: &zbus::Error) -> String {
+    match e {
+        zbus::Error::InputOutput(io) => format!("io {:?}", io.kind()),
+        zbus::Error::Address(_) => "bad bus address".into(),
+        zbus::Error::MethodError(name, _, _) => format!("method error {}", name.as_str()),
+        zbus::Error::Failure(_) => "failure".into(),
+        _ => "other".into(),
+    }
+}
+
 /// Shows the user a plain sentence. Never blocks the caller.
 pub trait Notifier: Send + Sync {
     fn failure(&self, summary: &str, body: &str);
@@ -93,9 +104,8 @@ impl Notifier for DBusNotifier {
             .spawn({
                 let in_flight = in_flight.clone();
                 move || {
-                    match send(&address, &summary, &body) {
-                        Ok(_) => {}
-                        Err(e) => crate::log!("notification failed: {e}"),
+                    if let Err(e) = send(&address, &summary, &body) {
+                        crate::log!("notification failed: {}", error_code(&e));
                     }
                     in_flight.fetch_sub(1, Ordering::SeqCst);
                 }

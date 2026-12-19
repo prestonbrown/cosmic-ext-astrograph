@@ -135,21 +135,29 @@ pub fn peer_uid(stream: &UnixStream) -> io::Result<u32> {
 
 /// Reads one request from `stream`, answers it and closes. Every failure of the client's own making gets an
 /// `error` reply when there is still someone to hear it.
-pub fn serve_connection(mut stream: UnixStream, service: &Service, read_time: Duration) {
+pub fn serve_connection(stream: UnixStream, service: &Service, read_time: Duration) {
+    serve_connection_for(stream, service, read_time, unsafe { libc::geteuid() });
+}
+
+/// [`serve_connection`] for clients of user `owner` only.
+fn serve_connection_for(
+    mut stream: UnixStream,
+    service: &Service,
+    read_time: Duration,
+    owner: u32,
+) {
     let _ = stream.set_write_timeout(Some(WRITE_TIME));
     let reply = match peer_uid(&stream) {
-        Ok(uid) if uid == unsafe { libc::geteuid() } => {
-            match protocol::read_line(&mut stream, read_time) {
-                Ok(line) => match protocol::parse(&line) {
-                    Ok(request) => service.handle(request),
-                    Err(e) => Reply::Error(e.to_string()),
-                },
-                Err(ReadError::TooLong) => Reply::Error("request too long".into()),
-                Err(ReadError::TooSlow) => Reply::Error("request too slow".into()),
-                Err(ReadError::Closed) => return,
-                Err(ReadError::Io(_)) => Reply::Error("unreadable request".into()),
-            }
-        }
+        Ok(uid) if uid == owner => match protocol::read_line(&mut stream, read_time) {
+            Ok(line) => match protocol::parse(&line) {
+                Ok(request) => service.handle(request),
+                Err(e) => Reply::Error(e.to_string()),
+            },
+            Err(ReadError::TooLong) => Reply::Error("request too long".into()),
+            Err(ReadError::TooSlow) => Reply::Error("request too slow".into()),
+            Err(ReadError::Closed) => return,
+            Err(ReadError::Io(_)) => Reply::Error("unreadable request".into()),
+        },
         _ => Reply::Error("not your service".into()),
     };
     // A client that left or reads too slowly is not the service's problem.

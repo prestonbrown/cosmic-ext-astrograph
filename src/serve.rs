@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use crate::clipboard::Clipboard;
+use crate::clipboard::{Clipboard, Protocol};
 use crate::naming::Dirs;
 use crate::notify::DBusNotifier;
 use crate::service::live::LiveScreens;
@@ -37,11 +37,20 @@ pub fn run() -> i32 {
             return 1;
         }
     };
+    // Pictures are tens of megabytes: always map them fresh, so freeing one gives the memory back at once.
+    unsafe {
+        libc::mallopt(libc::M_MMAP_THRESHOLD, 256 * 1024);
+        libc::mallopt(libc::M_TRIM_THRESHOLD, 1024 * 1024);
+    }
     crate::log!("service starting, pid {}", std::process::id());
     let service = Service::new(Deps {
         selector: None,
         screens: Box::new(LiveScreens::default()),
-        clipboard: Arc::new(Clipboard),
+        clipboard: Arc::new(Clipboard {
+            only: std::env::var("ASTROGRAPH_DATA_CONTROL")
+                .ok()
+                .and_then(|w| Protocol::parse(&w)),
+        }),
         notifier: Arc::new(DBusNotifier::session()),
         settings_path: Deps::default_settings_path(&dirs),
         dirs,

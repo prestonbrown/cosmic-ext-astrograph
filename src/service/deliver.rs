@@ -57,22 +57,20 @@ pub fn deliver(
         });
     };
     let png = save::encode_png(pixels, rect)?;
-    let copy = plan.copy;
-    // `save_encoded` consumes the bytes; keep a copy for the clipboard only when they are needed after a failure.
-    match save::save_encoded(png.clone(), folder, time) {
-        Ok(saved) => Ok(Delivered {
-            file: saved.path,
-            png: saved.png,
-            copy,
+    Ok(match save::save_encoded(&png, folder, time) {
+        Ok(path) => Delivered {
+            file: Some(path),
+            png,
+            copy: plan.copy,
             save_error: None,
-        }),
-        Err(e) => Ok(Delivered {
+        },
+        Err(e) => Delivered {
             file: None,
             png,
             copy: true,
             save_error: Some(e),
-        }),
-    }
+        },
+    })
 }
 
 /// A sentence saying why a write failed, without folders or file names.

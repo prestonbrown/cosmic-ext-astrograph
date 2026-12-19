@@ -29,15 +29,45 @@ pub trait ClipboardSink: Send + Sync {
     fn set_png(&self, png: Arc<Vec<u8>>) -> Result<(), String>;
 }
 
-pub struct Clipboard;
+/// The two protocols that let a client own the clipboard.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Protocol {
+    Ext,
+    Wlr,
+}
+
+impl Protocol {
+    pub fn name(self) -> &'static str {
+        match self {
+            Protocol::Ext => "ext-data-control-v1",
+            Protocol::Wlr => "zwlr-data-control-v1",
+        }
+    }
+
+    /// `ext` or `wlr`, as `ASTROGRAPH_DATA_CONTROL` spells it.
+    pub fn parse(word: &str) -> Option<Protocol> {
+        match word {
+            "ext" => Some(Protocol::Ext),
+            "wlr" => Some(Protocol::Wlr),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Default)]
+pub struct Clipboard {
+    /// Use only this protocol. Normally unset: `ext` when the compositor has it, else `wlr`.
+    pub only: Option<Protocol>,
+}
 
 impl ClipboardSink for Clipboard {
     fn set_png(&self, png: Arc<Vec<u8>>) -> Result<(), String> {
         let (tx, rx) = mpsc::channel();
+        let only = self.only;
         std::thread::Builder::new()
             .name("clipboard".into())
             .stack_size(512 * 1024)
-            .spawn(move || serve(png, tx))
+            .spawn(move || serve(png, only, tx))
             .map_err(|e| format!("cannot start the clipboard thread: {e}"))?;
         match rx.recv_timeout(READY_TIME) {
             Ok(result) => result,
@@ -244,9 +274,15 @@ impl Drop for Held {
     }
 }
 
-fn setup(
-    png: Arc<Vec<u8>>,
-) -> Result<(Connection, wayland_client::EventQueue<State>, State, Held), String> {
+type Setup = (
+    Connection,
+    wayland_client::EventQueue<State>,
+    State,
+    Held,
+    Protocol,
+);
+
+fn setup(png: Arc<Vec<u8>>, only: Option<Protocol>) -> Result<Setup, String> {
     let conn = Connection::connect_to_env().map_err(|e| format!("no compositor: {e}"))?;
     let mut queue = conn.new_event_queue();
     let qh = queue.handle();
@@ -259,7 +295,9 @@ fn setup(
         .roundtrip(&mut state)
         .map_err(|e| format!("compositor connection: {e}"))?;
     let seat = state.seat.clone().ok_or("the compositor has no seat")?;
-    let manager = match (state.ext.clone(), state.wlr.clone()) {
+    let ext = state.ext.clone().filter(|_| only != Some(Protocol::Wlr));
+    let wlr = state.wlr.clone().filter(|_| only != Some(Protocol::Ext));
+    let manager = match (ext, wlr) {
         (Some(m), _) => Manager::Ext(m),
         (None, Some(m)) => Manager::Wlr(m),
         (None, None) => {
@@ -268,6 +306,10 @@ fn setup(
             );
         }
     };
+    let used = match manager {
+        Manager::Ext(_) => Protocol::Ext,
+        Manager::Wlr(_) => Protocol::Wlr,
+    };
     let held = match &manager {
         Manager::Ext(m) => Held::Ext(ext::offer(m, &seat, MIME, &qh)),
         Manager::Wlr(m) => Held::Wlr(wlr::offer(m, &seat, MIME, &qh)),
@@ -275,17 +317,18 @@ fn setup(
     queue
         .roundtrip(&mut state)
         .map_err(|e| format!("the compositor refused the clipboard: {e}"))?;
-    Ok((conn, queue, state, held))
+    Ok((conn, queue, state, held, used))
 }
 
-fn serve(png: Arc<Vec<u8>>, ready: mpsc::Sender<Result<(), String>>) {
-    let (conn, mut queue, mut state, _held) = match setup(png) {
+fn serve(png: Arc<Vec<u8>>, only: Option<Protocol>, ready: mpsc::Sender<Result<(), String>>) {
+    let (conn, mut queue, mut state, _held, used) = match setup(png, only) {
         Ok(parts) => parts,
         Err(e) => {
             let _ = ready.send(Err(e));
             return;
         }
     };
+    crate::log!("clipboard offered through {}", used.name());
     let _ = ready.send(Ok(()));
     drop(ready);
     while !state.cancelled {
@@ -323,4 +366,17 @@ fn serve(png: Arc<Vec<u8>>, ready: mpsc::Sender<Result<(), String>>) {
         }
     }
     drop(conn);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_protocol_override_knows_two_words() {
+        assert_eq!(Protocol::parse("ext"), Some(Protocol::Ext));
+        assert_eq!(Protocol::parse("wlr"), Some(Protocol::Wlr));
+        assert_eq!(Protocol::parse("x11"), None);
+        assert_eq!(Protocol::parse(""), None);
+    }
 }

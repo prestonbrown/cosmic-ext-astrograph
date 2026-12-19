@@ -236,3 +236,22 @@ fn clients_at_the_same_time_are_all_answered() {
     }
     s.stop();
 }
+
+#[test]
+fn a_client_of_another_user_is_turned_away_before_its_request_is_read() {
+    let r = rig(Setup::default());
+    let (server, mut client) = UnixStream::pair().unwrap();
+    client.write_all(b"screen\n").unwrap();
+    let other = unsafe { libc::geteuid() } + 1;
+    serve_connection_for(server, &r.service, READ_TIME, other);
+    let mut out = String::new();
+    client
+        .set_read_timeout(Some(Duration::from_secs(5)))
+        .unwrap();
+    client.read_to_string(&mut out).unwrap();
+    assert_eq!(out, "error not your service\n");
+    assert_eq!(
+        r.service.handle(Request::Status),
+        protocol::Reply::Ok("idle".into())
+    );
+}

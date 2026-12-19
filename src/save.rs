@@ -124,16 +124,16 @@ pub fn save_png<'a>(
     time: &NaiveDateTime,
 ) -> io::Result<Saved> {
     let png = encode_png(img, rect)?;
-    save_encoded(png, dir, time)
-}
-
-/// Gives already encoded PNG bytes their file in `dir`; see [`save_png`].
-pub fn save_encoded(png: Vec<u8>, dir: &Path, time: &NaiveDateTime) -> io::Result<Saved> {
-    let path = write_new(dir, time, &png, |from, to| fs::hard_link(from, to))?;
+    let path = save_encoded(&png, dir, time)?;
     Ok(Saved {
         path: Some(path),
         png,
     })
+}
+
+/// Gives already encoded PNG bytes their file in `dir`; see [`save_png`].
+pub fn save_encoded(png: &[u8], dir: &Path, time: &NaiveDateTime) -> io::Result<PathBuf> {
+    write_new(dir, time, png, |from, to| fs::hard_link(from, to))
 }
 
 /// Encodes for the clipboard only.
@@ -425,5 +425,77 @@ mod tests {
         let saved = png_only(img(), PixelRect::new(0, 0, 2, 2)).unwrap();
         assert_eq!(saved.path, None);
         assert_eq!(decode(&saved.png).0, 2);
+    }
+
+    /// 3 x 2 RGBA: pixel (c, r) is (c, r, 50, 200 + 10c + r), written out.
+    const RGBA3X2: [u8; 24] = [
+        0, 0, 50, 200, 1, 0, 50, 210, 2, 0, 50, 220, //
+        0, 1, 50, 201, 1, 1, 50, 211, 2, 1, 50, 221,
+    ];
+
+    fn rgba() -> Pixels<'static> {
+        Pixels {
+            width: 3,
+            height: 2,
+            channels: 4,
+            data: &RGBA3X2,
+        }
+    }
+
+    #[test]
+    fn an_rgba_crop_keeps_four_channels_and_straight_alpha() {
+        let png = encode_png(rgba(), PixelRect::new(1, 0, 2, 2)).unwrap();
+        let mut reader = png::Decoder::new(io::Cursor::new(&png))
+            .read_info()
+            .unwrap();
+        let mut buf = vec![0; reader.output_buffer_size().unwrap()];
+        let info = reader.next_frame(&mut buf).unwrap();
+        assert_eq!(
+            (info.width, info.height, info.color_type, info.bit_depth),
+            (2, 2, png::ColorType::Rgba, png::BitDepth::Eight)
+        );
+        assert_eq!(
+            buf[..info.buffer_size()].to_vec(),
+            vec![1, 0, 50, 210, 2, 0, 50, 220, 1, 1, 50, 211, 2, 1, 50, 221]
+        );
+        assert_eq!(chunk_types(&png), vec!["IHDR", "IDAT", "IEND"]);
+    }
+
+    #[test]
+    fn a_full_width_rgba_crop_takes_whole_rows() {
+        let (_, _, color, _, pixels) =
+            decode(&encode_png(rgba(), PixelRect::new(0, 1, 3, 1)).unwrap());
+        assert_eq!(color, png::ColorType::Rgba);
+        assert_eq!(pixels, RGBA3X2[12..].to_vec());
+    }
+
+    #[test]
+    fn rgba_pixels_of_the_wrong_length_or_channel_count_are_refused() {
+        let short = Pixels {
+            data: &RGBA3X2[..23],
+            ..rgba()
+        };
+        assert!(encode_png(short, PixelRect::new(0, 0, 1, 1)).is_err());
+        let five = Pixels {
+            channels: 5,
+            data: &[0; 30],
+            ..rgba()
+        };
+        assert!(encode_png(five, PixelRect::new(0, 0, 1, 1)).is_err());
+        // An RGBA buffer described as RGB does not fit its own size.
+        let lying = Pixels {
+            channels: 3,
+            ..rgba()
+        };
+        assert!(encode_png(lying, PixelRect::new(0, 0, 1, 1)).is_err());
+    }
+
+    #[test]
+    fn an_rgba_picture_saves_to_its_file() {
+        let tmp = tempfile::tempdir().unwrap();
+        let saved = save_png(rgba(), PixelRect::new(0, 0, 3, 2), tmp.path(), &time()).unwrap();
+        let (_, _, color, _, pixels) = decode(&fs::read(saved.path.unwrap()).unwrap());
+        assert_eq!(color, png::ColorType::Rgba);
+        assert_eq!(pixels, RGBA3X2.to_vec());
     }
 }
