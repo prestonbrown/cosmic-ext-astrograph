@@ -87,4 +87,4 @@ jobs:
         run: |
           gh release create "$GITHUB_REF_NAME" dist/* \
             --repo "$GITHUB_REPOSITORY" \
-            --title "Astrograph ${GITHUB_REF_NAME#v}" --generate-notes
+            --title "Astrograph ${GITHUB_REF_NAME#v}" --generate-notes --prerelease
