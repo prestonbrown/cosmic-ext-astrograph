@@ -123,7 +123,14 @@ fn style_controls(s: &Session) -> Element<'_, Message> {
                 "Thickness  {:.0}",
                 s.style.thickness
             )))
-            .push(widget::slider(1.0..=24.0, s.style.thickness, Message::Thickness).step(1.0));
+            .push(
+                widget::slider(
+                    1.0..=(24.0 * s.unit()).round(),
+                    s.style.thickness,
+                    Message::Thickness,
+                )
+                .step(1.0),
+            );
     }
     if rel.text_size {
         col = col
@@ -131,7 +138,14 @@ fn style_controls(s: &Session) -> Element<'_, Message> {
                 "Text size  {:.0}",
                 s.style.text_size
             )))
-            .push(widget::slider(10.0..=120.0, s.style.text_size, Message::TextSize).step(1.0));
+            .push(
+                widget::slider(
+                    10.0..=(120.0 * s.unit()).round(),
+                    s.style.text_size,
+                    Message::TextSize,
+                )
+                .step(1.0),
+            );
     }
     if rel.redact {
         let pick = |label: &'static str, r: RedactStyle| {

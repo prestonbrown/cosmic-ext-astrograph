@@ -2,7 +2,7 @@
 
 use super::textedit::Motion;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Tool {
     Select,
     Arrow,

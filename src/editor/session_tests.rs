@@ -358,7 +358,37 @@ fn style_changes_apply_to_the_selected_mark_and_to_what_comes_next() {
     assert_ne!(s.doc.marks[0].style.color, [1, 2, 3]);
     s.set_tool(Tool::Line);
     drag(&mut s, (5.0, 5.0), (50.0, 5.0), NONE);
-    assert_eq!(s.doc.marks[1].style.color, [1, 2, 3]);
+    assert_eq!(s.doc.marks[1].style.color, crate::editor::marks::RED);
+}
+
+#[test]
+fn each_tool_starts_with_its_own_color_and_keeps_the_last_choice() {
+    use crate::editor::marks::{BLACK, RED, YELLOW};
+    let mut s = session();
+    let color_of = |s: &mut Session, t: Tool| {
+        s.set_tool(t);
+        s.style.color
+    };
+    assert_eq!(color_of(&mut s, Tool::Redact), BLACK);
+    assert_eq!(color_of(&mut s, Tool::Highlighter), YELLOW);
+    assert_eq!(color_of(&mut s, Tool::Rect), RED);
+    s.restyle(|st| st.color = [1, 2, 3]);
+    s.set_tool(Tool::Redact);
+    assert_eq!(s.style.color, BLACK);
+    s.set_tool(Tool::Rect);
+    assert_eq!(s.style.color, [1, 2, 3]);
+    assert_eq!(color_of(&mut s, Tool::Arrow), RED);
+}
+
+#[test]
+fn starting_sizes_follow_the_pictures_long_side() {
+    use crate::editor::marks::Style;
+    let small = Style::starting(Tool::Arrow, 1200, 800);
+    assert_eq!((small.thickness, small.text_size), (4.0, 28.0));
+    let big = Style::starting(Tool::Arrow, 5120, 2160);
+    assert_eq!((big.thickness, big.text_size), (17.0, 119.0));
+    let tiny = Style::starting(Tool::Arrow, 100, 50);
+    assert_eq!((tiny.thickness, tiny.text_size), (1.0, 10.0));
 }
 
 #[test]

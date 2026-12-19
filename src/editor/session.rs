@@ -1,6 +1,7 @@
 //! One editing session: the picture, the marks, and what pointer and key input do to them. No windows: the
 //! interface hands in positions in window pixels and shows the frame it gets back.
 
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
@@ -75,7 +76,10 @@ pub struct Session {
     history: History,
     saved: Doc,
     pub tool: Tool,
+    /// The current tool's style.
     pub style: Style,
+    /// What each tool used last, restored when it is picked again.
+    styles: HashMap<Tool, Style>,
     pub selected: Option<u32>,
     drag: Option<Drag>,
     editing: Option<Editing>,
@@ -89,6 +93,7 @@ pub struct Session {
 
 impl Session {
     pub fn new(pic: Picture, path: PathBuf, font: Text) -> Session {
+        let style = Style::starting(Tool::Arrow, pic.width, pic.height);
         Session {
             path,
             viewport: Viewport::new(pic.width, pic.height),
@@ -97,7 +102,8 @@ impl Session {
             history: History::default(),
             saved: Doc::default(),
             tool: Tool::Arrow,
-            style: Style::default(),
+            style,
+            styles: HashMap::new(),
             selected: None,
             drag: None,
             editing: None,
@@ -148,9 +154,20 @@ impl Session {
 
     // ---- tools and style ----
 
+    /// Picture pixels per "looks right on a 1200 px picture" pixel; the style sliders scale by it.
+    pub fn unit(&self) -> f32 {
+        Style::unit(self.pic.width, self.pic.height)
+    }
+
     pub fn set_tool(&mut self, tool: Tool) {
         self.finish_text();
+        self.styles.insert(self.tool, self.style);
         self.tool = tool;
+        self.style = self
+            .styles
+            .get(&tool)
+            .copied()
+            .unwrap_or_else(|| Style::starting(tool, self.pic.width, self.pic.height));
         if tool != Tool::Select {
             self.selected = None;
         }

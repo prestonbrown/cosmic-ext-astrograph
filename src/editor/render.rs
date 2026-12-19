@@ -54,6 +54,8 @@ impl View {
 /// Side of one block of a block redaction, in picture pixels.
 pub const BLOCK: i32 = 8;
 const HEAD_ANGLE: f32 = 0.5;
+/// The arrow head's length in line widths.
+const ARROW_HEAD_FACTOR: f32 = 6.0;
 const HIGHLIGHT_ALPHA: u8 = 100;
 
 fn paint(color: [u8; 3], alpha: u8, aa: bool) -> Paint<'static> {
@@ -214,7 +216,7 @@ fn draw_arrow(layer: &mut Pixmap, mark: &Mark, from: Pt, to: Pt, tf: Transform) 
         return;
     }
     let (ux, uy) = ((to.x - from.x) / len, (to.y - from.y) / len);
-    let head = (mark.stroke_width() * 4.5).max(14.0).min(len * 0.8);
+    let head = (mark.stroke_width() * ARROW_HEAD_FACTOR).min(len * 0.8);
     let base = Pt::new(to.x - ux * head * 0.9, to.y - uy * head * 0.9);
     let color = mark.style.color;
     let shaft = Stroke {

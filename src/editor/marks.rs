@@ -1,5 +1,7 @@
 //! The mark list: every mark the user has drawn, in drawing order, plus the crop.
 
+use super::keys::Tool;
+
 /// A point in picture pixels.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Pt {
@@ -107,10 +109,41 @@ pub struct Style {
     pub redact: RedactStyle,
 }
 
+/// The picture's long side, in pixels, at which line width 4 and text size 28 look right.
+const REFERENCE_SIDE: f32 = 1200.0;
+
+pub const RED: Color = [0xe5, 0x39, 0x35];
+pub const YELLOW: Color = [0xff, 0xe0, 0x00];
+pub const BLACK: Color = [0, 0, 0];
+
+impl Style {
+    /// How many picture pixels one "looks right on a 1200 px picture" pixel is.
+    pub fn unit(width: u32, height: u32) -> f32 {
+        width.max(height) as f32 / REFERENCE_SIDE
+    }
+
+    /// The style a tool starts with on a picture of this size: sizes follow the picture so marks look the
+    /// same on a small crop and on a large screen; redaction starts black and the highlighter yellow.
+    pub fn starting(tool: Tool, width: u32, height: u32) -> Style {
+        let u = Style::unit(width, height);
+        let base = Style::default();
+        Style {
+            color: match tool {
+                Tool::Redact => BLACK,
+                Tool::Highlighter => YELLOW,
+                _ => RED,
+            },
+            thickness: (base.thickness * u).round().max(1.0),
+            text_size: (base.text_size * u).round().max(10.0),
+            ..base
+        }
+    }
+}
+
 impl Default for Style {
     fn default() -> Style {
         Style {
-            color: [0xe5, 0x39, 0x35],
+            color: RED,
             thickness: 4.0,
             text_size: 28.0,
             redact: RedactStyle::Solid,
