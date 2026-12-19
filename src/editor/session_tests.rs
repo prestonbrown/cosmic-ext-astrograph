@@ -35,6 +35,7 @@ fn session() -> Session {
         PathBuf::from("/nonexistent/a.png"),
         Text::load(None).expect("font"),
     );
+    s.fit_margin = 0.0;
     s.resize(200.0, 100.0);
     s
 }
@@ -403,6 +404,7 @@ fn saving_writes_flat_pixels_over_the_original_and_keeps_no_marks() {
         path.clone(),
         Text::load(None).expect("font"),
     );
+    s.fit_margin = 0.0;
     s.resize(20.0, 10.0);
     s.set_tool(Tool::Redact);
     s.style.color = [1, 2, 3];
@@ -607,4 +609,18 @@ fn at_a_fractional_scale_the_frame_has_device_pixels_and_input_stays_logical() {
         panic!("{:?}", s.doc.marks)
     };
     assert_eq!((a.x, a.y, b.x, b.y), (25.0, 20.0, 100.0, 65.0));
+}
+
+#[test]
+fn a_fitted_picture_keeps_a_margin_to_the_window_edge() {
+    let mut s = session();
+    s.fit_margin = 24.0;
+    s.resize(200.0, 100.0);
+    // 152 x 52 is free; the 200 x 100 picture is shrunk to the tighter 0.52, so it is 104 x 52 and starts at x 48.
+    let (w, h, f) = s.frame();
+    let at = |x: u32, y: u32| f[((y * w + x) * 4) as usize..][..3].to_vec();
+    assert_eq!((w, h), (200, 100));
+    assert_eq!(at(10, 50), s.background.to_vec());
+    assert_eq!(at(100, 50), vec![255, 255, 255]);
+    assert_eq!(at(100, 10), s.background.to_vec());
 }

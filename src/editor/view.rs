@@ -18,6 +18,8 @@ pub struct Viewport {
     pub zoom: f32,
     /// The picture pixel at the middle of the window.
     pub center: Pt,
+    /// Space kept free on every side while the picture is fitted to the window.
+    pub margin: f32,
 }
 
 impl Viewport {
@@ -27,14 +29,16 @@ impl Viewport {
             height: 1.0,
             zoom: 1.0,
             center: Pt::new(pic_w as f32 / 2.0, pic_h as f32 / 2.0),
+            margin: 0.0,
         }
     }
 
     /// Window pixels per picture pixel.
     pub fn scale(&self, pic_w: u32, pic_h: u32) -> f32 {
-        let fit = (self.width / pic_w as f32)
-            .min(self.height / pic_h as f32)
-            .min(1.0);
+        let fit = ((self.width - 2.0 * self.margin) / pic_w as f32)
+            .min((self.height - 2.0 * self.margin) / pic_h as f32)
+            .min(1.0)
+            .max(0.01);
         (fit * self.zoom).clamp(0.01, MAX_SCALE)
     }
 
@@ -228,6 +232,22 @@ mod tests {
         assert_eq!(vp(500.0, 400.0).scale(1000, 500), 0.5);
         assert_eq!(vp(2000.0, 2000.0).scale(1000, 500), 1.0);
         assert_eq!(vp(300.0, 400.0).scale(1000, 500), 0.3);
+    }
+
+    #[test]
+    fn the_margin_keeps_a_fitted_picture_off_the_window_edge() {
+        let mut v = vp(500.0, 400.0);
+        v.margin = 20.0;
+        // 460 / 1000 wide is the tighter fit.
+        assert_eq!(v.scale(1000, 500), 0.46);
+        // A picture that fits at actual size is not shrunk to make room.
+        v.width = 2000.0;
+        v.height = 2000.0;
+        assert_eq!(v.scale(1000, 500), 1.0);
+        // A window smaller than the margins still shows the picture.
+        v.width = 30.0;
+        v.height = 30.0;
+        assert_eq!(v.scale(1000, 500), 0.01);
     }
 
     #[test]

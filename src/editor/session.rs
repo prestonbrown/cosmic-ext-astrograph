@@ -25,6 +25,8 @@ const MIN_DRAG: f32 = 3.0;
 /// Pen points closer than this, in window pixels, are dropped.
 /// Two presses this close in time and place are a double click.
 const DOUBLE_CLICK: Duration = Duration::from_millis(450);
+/// Logical pixels kept free around a fitted picture.
+pub const FIT_MARGIN: f32 = 24.0;
 const PEN_STEP: f32 = 1.5;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -87,6 +89,8 @@ pub struct Session {
     pub viewport: Viewport,
     logical: (f32, f32),
     dpr: f32,
+    /// Logical pixels kept free around a fitted picture.
+    pub fit_margin: f32,
     display: Display,
     font: Text,
     /// Color around the picture.
@@ -101,6 +105,7 @@ impl Session {
             viewport: Viewport::new(pic.width, pic.height),
             logical: (1.0, 1.0),
             dpr: 1.0,
+            fit_margin: FIT_MARGIN,
             pic,
             doc: Doc::default(),
             history: History::default(),
@@ -141,6 +146,7 @@ impl Session {
     fn apply_size(&mut self) {
         self.viewport.width = (self.logical.0 * self.dpr).round().max(1.0);
         self.viewport.height = (self.logical.1 * self.dpr).round().max(1.0);
+        self.viewport.margin = (self.fit_margin * self.dpr).round();
     }
 
     fn view(&self) -> View {

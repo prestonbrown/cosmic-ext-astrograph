@@ -210,10 +210,8 @@ fn toolbar<'a>(app: &'a App, s: &'a Session) -> Element<'a, Message> {
             base
         });
     }
-    let named = |name: &'static str, tip: &'static str, m: Option<Message>| {
-        let b = widget::button::icon(widget::icon::from_name(name).symbolic(true))
-            .padding(pad)
-            .on_press_maybe(m);
+    let named = |glyph: widget::icon::Handle, tip: &'static str, m: Option<Message>| {
+        let b = widget::button::icon(glyph).padding(pad).on_press_maybe(m);
         widget::tooltip(
             b,
             widget::text::body(tip),
@@ -222,27 +220,29 @@ fn toolbar<'a>(app: &'a App, s: &'a Session) -> Element<'a, Message> {
     };
     row = row
         .push(named(
-            "edit-undo-symbolic",
+            widget::icon::from_name("edit-undo-symbolic")
+                .symbolic(true)
+                .into(),
             "Undo  (Ctrl+Z)",
             s.can_undo().then_some(Message::Undo),
         ))
         .push(named(
-            "edit-redo-symbolic",
+            widget::icon::from_name("edit-redo-symbolic")
+                .symbolic(true)
+                .into(),
             "Redo  (Ctrl+Shift+Z)",
             s.can_redo().then_some(Message::Redo),
         ))
         .push(named(
-            "edit-copy-symbolic",
+            widget::icon::from_name("edit-copy-symbolic")
+                .symbolic(true)
+                .into(),
             "Copy  (Ctrl+C)",
             Some(Message::Copy),
         ))
+        .push(named(icons::save(), "Save  (Ctrl+S)", Some(Message::Save)))
         .push(named(
-            "document-save-symbolic",
-            "Save  (Ctrl+S)",
-            Some(Message::Save),
-        ))
-        .push(named(
-            "document-save-as-symbolic",
+            icons::save_as(),
             "Save as  (Ctrl+Shift+S)",
             Some(Message::SaveAsOpen),
         ));

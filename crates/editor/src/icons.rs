@@ -59,3 +59,19 @@ pub fn name(t: Tool) -> &'static str {
         Tool::Crop => "Crop",
     }
 }
+
+/// A floppy disk: Save.
+pub fn save() -> icon::Handle {
+    let s = STROKE;
+    svg(&format!(
+        r##"<path {s} d="M5 4 H16.5 L20 7.5 V19 a1 1 0 0 1 -1 1 H5 a1 1 0 0 1 -1 -1 V5 a1 1 0 0 1 1 -1 Z"/><path {s} d="M8 4 V9 H15 V4 M8 20 V14 H16 V20"/>"##
+    ))
+}
+
+/// A page with a pencil crossing it: Save as, a different shape from the floppy disk.
+pub fn save_as() -> icon::Handle {
+    let s = STROKE;
+    svg(&format!(
+        r##"<path {s} d="M13 4 H6 a1 1 0 0 0 -1 1 V19 a1 1 0 0 0 1 1 H12 M13 4 L18 9 V11 M13 4 V9 H18"/><path {s} d="M20.5 13 L22 14.5 L16.5 20 L14 20.5 L14.5 18 Z"/>"##
+    ))
+}
