@@ -11,8 +11,9 @@
 //! for the label and the magnifier). Every batch of pointer events ends in one commit; nothing waits for a frame
 //! callback.
 //!
-//! Order of events: the layer surfaces open without the keyboard, the screens are captured, and only then does
-//! the first picture commit take it. Taking the keyboard closes open menus, which must stay in the picture.
+//! Order of events: the layer surfaces open with no buffer, the screens are captured, and only then does the
+//! first picture commit map them. A surface with no buffer takes no keyboard focus, and taking it closes open
+//! menus, which must stay in the picture.
 //! The keyboard is exclusive while selecting and given back on every way out: a choice, Esc, an abort, a
 //! screen that appears or vanishes, an error. [`Overlay::select`] does not return before the compositor has
 //! processed the release.

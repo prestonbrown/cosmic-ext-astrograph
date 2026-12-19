@@ -79,6 +79,9 @@ fn main() {
     }
 
     let mut overlay = Overlay::connect(config).unwrap_or_else(|e| refuse(&format!("{e}")));
+    // The compositor describes its windows to a new connection a moment after it connects; the service keeps
+    // one connection for hours, so only a one-off program like this one has to wait.
+    std::thread::sleep(Duration::from_millis(400));
     if let Some((name, _)) = &mut request.remembered {
         // The remembered region goes on the first screen the overlay shows.
         *name = overlay

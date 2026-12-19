@@ -307,11 +307,11 @@ impl Dispatch<WlKeyboard, ()> for State {
         _: &QueueHandle<Self>,
     ) {
         match event {
-            wl_keyboard::Event::Keymap { format, fd, size } => {
-                if format == WEnum::Value(wl_keyboard::KeymapFormat::XkbV1) {
-                    set_keymap(state, fd, size as usize);
-                }
-            }
+            wl_keyboard::Event::Keymap {
+                format: WEnum::Value(wl_keyboard::KeymapFormat::XkbV1),
+                fd,
+                size,
+            } => set_keymap(state, fd, size as usize),
             wl_keyboard::Event::Key {
                 key,
                 state: WEnum::Value(key_state),

@@ -161,8 +161,9 @@ pub struct Pending {
 }
 
 impl Pending {
-    /// Opens a layer surface on `output` without taking the keyboard: taking it closes the open menus the
-    /// picture is about to show.
+    /// Opens a layer surface on `output`, with no buffer yet. It asks for the keyboard now because the
+    /// compositor decides focus when a surface is created, not when a request changes later; a surface without
+    /// a buffer takes nothing, so open menus survive until the picture is committed.
     pub fn open(
         state: &mut State,
         qh: &QueueHandle<State>,
@@ -194,7 +195,7 @@ impl Pending {
         layer.set_anchor(Anchor::Top | Anchor::Bottom | Anchor::Left | Anchor::Right);
         layer.set_exclusive_zone(-1);
         layer.set_size(0, 0);
-        layer.set_keyboard_interactivity(KeyboardInteractivity::None);
+        layer.set_keyboard_interactivity(KeyboardInteractivity::Exclusive);
         let viewport = viewporter.get_viewport(&surface, qh, ());
         surface.commit();
         state.layers.insert(id, Default::default());
@@ -249,7 +250,7 @@ pub struct Screen {
 const WIDEST_LABEL: &str = "99999 \u{d7} 99999";
 
 impl Screen {
-    /// Gives a pending surface its picture and asks for the keyboard. Nothing is sent to the screen until the
+    /// Gives a pending surface its picture. Nothing is sent to the screen until the
     /// caller commits, so the first frame can already carry the dimming.
     pub fn show(
         state: &mut State,
@@ -307,9 +308,6 @@ impl Screen {
             .surface
             .set_buffer_transform(wl_transform(picture.transform()));
         pending.viewport.set_destination(size.0, size.1);
-        pending
-            .layer
-            .set_keyboard_interactivity(KeyboardInteractivity::Exclusive);
         pending.surface.attach(Some(&buffer), 0, 0);
         pending.surface.damage_buffer(0, 0, pw, ph);
 

@@ -1,9 +1,14 @@
 """Synthetic input for the nested cosmic-comp, sent to the OUTER virtual desktop (vdesk's sway), never the live one.
 
-usage: vinput.py OUTER_SOCKET W H     W and H: the outer output's size, the extent of absolute pointer moves
-Commands, one per stdin line; each is answered with "done" once it has been sent:
+usage: vinput.py OUTER_SOCKET W H [--listen PATH]
+  W and H: the outer output's size, the extent of absolute pointer moves.
+  Without --listen, commands come from stdin. With it, they come from clients of the Unix socket PATH, one at a
+  time. Start it in listen mode BEFORE the nested compositor: the nested compositor reads the keymap when it
+  first sees a keyboard, so the virtual keyboard and its keymap must already exist.
+Commands, one per line; each is answered with "done" once it has been sent:
   move X Y            absolute pointer position in outer pixels
   down | up           left button
+  rightclick          press and release the right button
   press KEY | release KEY | key KEY | chord K+K   keys by name (see KEYS)
   text abc            letters and digits as key presses
   wait SECONDS
@@ -11,6 +16,7 @@ Commands, one per stdin line; each is answered with "done" once it has been sent
 import ctypes, os, socket, struct, sys, time
 
 path, W, H = sys.argv[1], int(sys.argv[2]), int(sys.argv[3])
+listen = sys.argv[5] if len(sys.argv) > 5 and sys.argv[4] == "--listen" else None
 live = f"/run/user/{os.getuid()}/{os.environ.get('LIVE_WAYLAND', 'wayland-1')}"
 assert os.path.realpath(path) != os.path.realpath(live), "refusing the live session"
 
@@ -106,8 +112,7 @@ def key(name, down):
     time.sleep(0.012)
 
 
-time.sleep(0.3)
-for line in sys.stdin:
+def handle(line, out):
     cmd, _, arg = line.strip().partition(" ")
     if cmd == "wait":
         time.sleep(float(arg))
@@ -117,6 +122,12 @@ for line in sys.stdin:
         req(8, 4)
     elif cmd in ("down", "up"):
         req(8, 2, struct.pack("<III", ms(), 0x110, 1 if cmd == "down" else 0))
+        req(8, 4)
+    elif cmd == "rightclick":
+        req(8, 2, struct.pack("<III", ms(), 0x111, 1))
+        req(8, 4)
+        time.sleep(0.06)
+        req(8, 2, struct.pack("<III", ms(), 0x111, 0))
         req(8, 4)
     elif cmd == "press":
         key(arg, True)
@@ -135,4 +146,22 @@ for line in sys.stdin:
         for c in arg:
             key(c, True)
             key(c, False)
-    print("done", flush=True)
+    out.write("done\n")
+    out.flush()
+
+
+time.sleep(0.3)
+if listen:
+    if os.path.exists(listen):
+        os.unlink(listen)
+    server = socket.socket(socket.AF_UNIX)
+    server.bind(listen)
+    server.listen(1)
+    while True:
+        conn, _ = server.accept()
+        with conn, conn.makefile("rw") as f:
+            for line in f:
+                handle(line, f)
+else:
+    for line in sys.stdin:
+        handle(line, sys.stdout)
