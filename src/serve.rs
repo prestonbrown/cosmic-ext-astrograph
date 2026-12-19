@@ -5,6 +5,7 @@ use std::sync::Arc;
 use crate::clipboard::{Clipboard, Protocol};
 use crate::naming::Dirs;
 use crate::notify::DBusNotifier;
+use crate::overlay::{Config as OverlayConfig, OverlaySelector};
 use crate::service::live::LiveScreens;
 use crate::service::server::{self, ClaimError};
 use crate::service::{Deps, Service};
@@ -44,7 +45,7 @@ pub fn run() -> i32 {
     }
     crate::log!("service starting, pid {}", std::process::id());
     let service = Service::new(Deps {
-        selector: None,
+        selector: Some(Arc::new(OverlaySelector::start(OverlayConfig::default()))),
         screens: Box::new(LiveScreens::default()),
         clipboard: Arc::new(Clipboard {
             only: std::env::var("ASTROGRAPH_DATA_CONTROL")

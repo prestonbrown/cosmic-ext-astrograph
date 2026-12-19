@@ -37,12 +37,14 @@ mod keys;
 mod layout;
 mod loupe;
 mod plan;
+mod selector;
 mod state;
 mod surfaces;
 mod text;
 mod theme;
 
 pub use error::Error;
+pub use selector::OverlaySelector;
 pub use state::Timings;
 
 use crate::capture::{self, Capturer, WindowId, WindowInfo};
@@ -273,6 +275,20 @@ impl Overlay {
 
     pub fn abort_handle(&self) -> AbortHandle {
         self.abort.clone()
+    }
+
+    /// Learns the windows now, so the first selection after a start already has them.
+    pub fn warm(&mut self) {
+        if let Err(e) = self.capturer.windows() {
+            log(&format!("warm-up: {e}"));
+        }
+    }
+
+    /// Handles what the compositor sent while no selection ran. Call it now and then on a long-lived overlay.
+    pub fn idle(&mut self) -> Result<(), Error> {
+        self.pump()?;
+        self.capturer.idle()?;
+        Ok(())
     }
 
     /// The capturer on this connection, for whole-screen and window captures that skip the selection.
