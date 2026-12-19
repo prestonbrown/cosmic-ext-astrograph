@@ -82,16 +82,23 @@ impl Env {
         fs::read_to_string(self.p("state/cosmic-ext-astrograph/log")).unwrap_or_default()
     }
 
-    /// Whether `pid` is a process started for this environment's socket (the number may have been reused).
-    fn is_ours(&self, pid: i32) -> bool {
+    /// Every process of this user started for this environment's socket, found by its environment (a service a
+    /// client started has no handle here, and a number written in a log may have been reused).
+    fn ours(&self) -> Vec<i32> {
         let needle = format!("ASTROGRAPH_SOCKET={}", self.socket().display());
-        fs::read(format!("/proc/{pid}/environ"))
-            .map(|env| {
-                String::from_utf8_lossy(&env)
-                    .split('\0')
-                    .any(|v| v == needle)
+        fs::read_dir("/proc")
+            .unwrap()
+            .filter_map(|e| e.ok()?.file_name().to_str()?.parse::<i32>().ok())
+            .filter(|pid| {
+                fs::read(format!("/proc/{pid}/environ"))
+                    .map(|env| {
+                        String::from_utf8_lossy(&env)
+                            .split('\0')
+                            .any(|v| v == needle)
+                    })
+                    .unwrap_or(false)
             })
-            .unwrap_or(false)
+            .collect()
     }
 
     /// Process ids the service wrote to its log when it started.
@@ -106,10 +113,8 @@ impl Env {
 
 impl Drop for Env {
     fn drop(&mut self) {
-        for pid in self.logged_pids() {
-            if self.is_ours(pid) {
-                unsafe { libc::kill(pid, libc::SIGKILL) };
-            }
+        for pid in self.ours() {
+            unsafe { libc::kill(pid, libc::SIGKILL) };
         }
         for c in &mut self.children {
             let _ = c.kill();
