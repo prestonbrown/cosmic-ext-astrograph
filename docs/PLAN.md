@@ -8,11 +8,12 @@ screen is saved to Pictures/Screenshots and copied to the clipboard.
 | Item | Contents | Needs | State |
 |---|---|---|---|
 | 1a Core | `geometry`, `select`, `naming`, `save`, `settings` | – | done, merged |
-| 1b Capture | `capture`: screens, windows, pointer, window positions | – | in progress |
+| 1b Capture | `capture`: screens, windows, pointer, window positions | – | done, merged |
 | 1c Shortcuts | `crates/cosmic-shortcuts` | – | done, merged |
-| 1d Overlay | Frozen screen, selection, label, magnifier, window highlight | 1a, 1b | |
-| 1e Service | Socket, client, clipboard, toolbar and options, timer, first-run offer. Keeps the shortcuts `Receipt` and merges later ones into it | 1c, 1d | |
-| 1f Package | .deb, autostart, icon, speed gate, COSMIC checklist | 1e | |
+| 1d Overlay | `overlay`: frozen screen, selection, label, magnifier, window highlight | 1a, 1b | in progress |
+| 1e Service | `service`, `client`, `clipboard`, `main`: socket, whole-screen and window captures end to end, RGBA saving, key set-up and removal. Keeps the shortcuts `Receipt` and merges later ones into it | 1a–1c | in progress |
+| 1g Toolbar | Toolbar, Options and timer over the overlay; joins overlay and service; first-run offer | 1d, 1e | |
+| 1f Package | .deb, autostart, icon, speed gate, COSMIC checklist | 1g | |
 | Review | One review of the whole milestone, then fixes | 1f | |
 
 An item edits only its own modules. A change to a type in `geometry` made by another item is agreed first.
@@ -27,7 +28,11 @@ An item edits only its own modules. A change to a type in `geometry` made by ano
   It holds no Wayland types.
 - **`capture`** returns each screen's picture as a shared-memory file plus size, format and transform, so the
   overlay can hand it to the compositor without copying. A separate function turns it into upright RGB for saving.
-- **`save`** takes upright RGB pixels and a `PixelRect`.
+- **`save`** takes upright RGB pixels and a `PixelRect`. Windows with rounded corners need RGBA as well (1e).
+- **`overlay`** has one long-lived connection and one blocking call that opens on every screen, captures, runs the
+  selection and returns the outcome with the pictures it captured. It runs on its own thread; another thread can abort it.
+  It knows nothing about files, the clipboard or the socket.
+- **`service`** calls the overlay through a small trait, so each can be tested alone.
 
 ## Test values, worked out by hand
 
