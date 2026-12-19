@@ -8,6 +8,7 @@ export NEST=${NEST:-astrocap}
 export VDESK_NAME=$NEST
 V=${TMPDIR:-/tmp}/$NEST
 unset WAYLAND_DISPLAY DISPLAY DBUS_SESSION_BUS_ADDRESS
+CARGO_TEST_FLAGS=${CARGO_TEST_FLAGS:-}   # e.g. --release for timings without debug overhead
 
 fail() { echo "capture-check: FAIL: $*" >&2; exit 1; }
 for tool in vdesk cosmic-randr python3 cargo; do command -v $tool > /dev/null || fail "$tool is not installed"; done
@@ -18,7 +19,7 @@ export COMP
 cleanup() { "$ROOT/tools/nest.sh" stop > /dev/null 2>&1; }
 trap cleanup EXIT
 
-BIN=$(cargo test --test capture_e2e --no-run --message-format=json 2> /dev/null | python3 -I -c '
+BIN=$(cargo test $CARGO_TEST_FLAGS --test capture_e2e --no-run --message-format=json 2> /dev/null | python3 -I -c '
 import json, sys
 for line in sys.stdin:
     d = json.loads(line)

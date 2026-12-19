@@ -215,6 +215,8 @@ fn windows_come_with_rectangles_and_most_recently_used_first() {
     // Tiled windows differ in size from one another after the third opens; every rectangle is inside the screen.
     for w in &windows {
         assert_eq!(w.screen, screen.name);
+        // The windows draw 400x300 and are not resized.
+        assert_eq!((w.rect.w, w.rect.h), (400.0, 300.0), "{w:?}");
         assert!(w.rect.x >= 0.0 && w.rect.y >= 0.0, "{w:?}");
         assert!(
             w.rect.x + w.rect.w <= screen.logical.w && w.rect.y + w.rect.h <= screen.logical.h,
@@ -276,6 +278,38 @@ fn wait_for_windows(capturer: &mut Capturer, count: usize) -> Vec<WindowInfo> {
         );
         std::thread::sleep(Duration::from_millis(50));
     }
+}
+
+#[test]
+#[ignore = "needs a nested cosmic-comp: tools/capture-check.sh"]
+fn a_window_that_changes_size_is_listed_with_its_new_rectangle_and_captured_at_the_new_size() {
+    let mut capturer = capturer();
+    let window = TestWindow::open(Options {
+        seed: 81,
+        fullscreen: false,
+        alpha: false,
+    });
+    window.wait_drawn(None);
+    let id = wait_for_windows(&mut capturer, 1)[0].id.clone();
+    window.set_fullscreen(true);
+    window.wait_drawn(Some(OUTPUT_PIXELS));
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        let list = capturer.windows().unwrap();
+        if (list[0].rect.w, list[0].rect.h) == (1920.0, 1080.0) {
+            assert_eq!(list[0].id, id, "the id stays the same through a resize");
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "rectangle stayed {:?}",
+            list[0].rect
+        );
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let picture = capturer.window(&id, false).unwrap();
+    assert_eq!(rgb_mismatches(&picture, |x, y| pattern(81, x, y)).0, 0);
+    assert_eq!(picture.upright_size(), OUTPUT_PIXELS);
 }
 
 #[test]

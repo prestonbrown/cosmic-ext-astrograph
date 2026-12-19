@@ -103,7 +103,7 @@ impl Capturer {
     /// protocols are unusable.
     pub fn screens(&mut self, pointer: bool) -> Result<Vec<ScreenResult>, Error> {
         let begun = Instant::now();
-        self.settle()?;
+        self.refresh()?;
         self.state.require_screens()?;
         let qh = self.queue.handle();
 
@@ -171,7 +171,7 @@ impl Capturer {
     /// The windows visible on the current workspaces, most recently used first. Windows never seen active
     /// follow in the order they opened.
     pub fn windows(&mut self) -> Result<Vec<WindowInfo>, Error> {
-        self.settle()?;
+        self.refresh()?;
         self.state.require_windows()?;
         let mut windows: Vec<(usize, WindowInfo)> = Vec::new();
         for toplevel in &self.state.toplevels {
@@ -212,7 +212,7 @@ impl Capturer {
     /// alpha (see the module comment).
     pub fn window(&mut self, id: &WindowId, pointer: bool) -> Result<Picture, Error> {
         let begun = Instant::now();
-        self.settle()?;
+        self.refresh()?;
         self.state.require_windows()?;
         let handle = self
             .state
@@ -241,8 +241,27 @@ impl Capturer {
         outcome
     }
 
-    /// Reads whatever the compositor sent while idle and makes sure every object it announced has described
-    /// itself: round trips until one brings nothing new.
+    /// Handles what the compositor sent while idle. Round trips are only for objects that appeared meanwhile,
+    /// which need a moment to describe themselves.
+    fn refresh(&mut self) -> Result<(), Error> {
+        if let Some(e) = &self.broken {
+            return Err(e.clone());
+        }
+        let before = self.state.generation;
+        // A bounded loop: a compositor that never stops sending still gets its captures served.
+        for _ in 0..100 {
+            if self.turn(Duration::ZERO)? == 0 {
+                break;
+            }
+        }
+        if self.state.generation != before {
+            self.settle()
+        } else {
+            Ok(())
+        }
+    }
+
+    /// Round trips until one brings no new outputs, windows or workspaces.
     fn settle(&mut self) -> Result<(), Error> {
         if let Some(e) = &self.broken {
             return Err(e.clone());
@@ -295,11 +314,10 @@ impl Capturer {
         }
     }
 
-    /// One pass: send our requests, read what is waiting (for up to `timeout`), and run the handlers.
-    fn turn(&mut self, timeout: Duration) -> Result<(), Error> {
-        self.queue
-            .dispatch_pending(&mut self.state)
-            .map_err(|e| self.break_with(Error::Connection(e.to_string())))?;
+    /// One pass: send our requests, read what is waiting (for up to `timeout`), and run the handlers. Returns
+    /// how many events were handled.
+    fn turn(&mut self, timeout: Duration) -> Result<usize, Error> {
+        let mut handled = self.dispatch()?;
         match self.queue.flush() {
             Ok(()) => {}
             Err(WaylandError::Io(e)) if e.kind() == std::io::ErrorKind::WouldBlock => {}
@@ -307,7 +325,7 @@ impl Capturer {
         }
         // `None`: events are already queued and the next dispatch handles them.
         let Some(guard) = self.queue.prepare_read() else {
-            return Ok(());
+            return Ok(handled);
         };
         let mut poll = libc::pollfd {
             fd: guard.connection_fd().as_raw_fd(),
@@ -325,10 +343,14 @@ impl Capturer {
         } else {
             drop(guard);
         }
+        handled += self.dispatch()?;
+        Ok(handled)
+    }
+
+    fn dispatch(&mut self) -> Result<usize, Error> {
         self.queue
             .dispatch_pending(&mut self.state)
-            .map_err(|e| self.break_with(Error::Connection(e.to_string())))?;
-        Ok(())
+            .map_err(|e| self.break_with(Error::Connection(e.to_string())))
     }
 
     fn flush(&mut self) {
