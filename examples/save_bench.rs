@@ -64,7 +64,7 @@ fn main() {
             for _ in 0..8 {
                 let t = Instant::now();
                 let saved =
-                    save_png(&img, PixelRect::new(0, 0, w as u32, h as u32), &dir, &time).unwrap();
+                    save_png(img, PixelRect::new(0, 0, w as u32, h as u32), &dir, &time).unwrap();
                 ms.push(t.elapsed().as_secs_f64() * 1000.0);
                 bytes = saved.png.len();
             }

@@ -1,0 +1,326 @@
+//! Offers a PNG on the Wayland clipboard through `ext-data-control-v1`, or `zwlr-data-control` when that is all
+//! the compositor has.
+//!
+//! Each copy gets its own thread and its own connection. The thread serves every paste of that picture until the
+//! compositor says another client took the clipboard, then ends and frees the picture. Nothing is held while
+//! nothing has been copied. Pastes are served with non-blocking writes (see [`transfer`]), so a slow or dead
+//! reader never delays the service or another reader.
+
+mod transfer;
+
+use std::os::fd::AsRawFd;
+use std::sync::Arc;
+use std::sync::mpsc;
+use std::time::{Duration, Instant};
+
+use wayland_client::protocol::{wl_registry, wl_seat};
+use wayland_client::{Connection, Dispatch, QueueHandle};
+
+use transfer::Transfers;
+
+pub const MIME: &str = "image/png";
+
+/// How long a copy may take to be accepted by the compositor.
+const READY_TIME: Duration = Duration::from_secs(3);
+
+/// Where the service puts pictures.
+pub trait ClipboardSink: Send + Sync {
+    /// Makes `png` the clipboard's content. Returns once the compositor has it, or says why not.
+    fn set_png(&self, png: Arc<Vec<u8>>) -> Result<(), String>;
+}
+
+pub struct Clipboard;
+
+impl ClipboardSink for Clipboard {
+    fn set_png(&self, png: Arc<Vec<u8>>) -> Result<(), String> {
+        let (tx, rx) = mpsc::channel();
+        std::thread::Builder::new()
+            .name("clipboard".into())
+            .stack_size(512 * 1024)
+            .spawn(move || serve(png, tx))
+            .map_err(|e| format!("cannot start the clipboard thread: {e}"))?;
+        match rx.recv_timeout(READY_TIME) {
+            Ok(result) => result,
+            Err(_) => Err("the compositor did not accept the clipboard in time".into()),
+        }
+    }
+}
+
+enum Manager {
+    Ext(ext::Manager),
+    Wlr(wlr::Manager),
+}
+
+#[derive(Default)]
+struct State {
+    seat: Option<wl_seat::WlSeat>,
+    ext: Option<ext::Manager>,
+    wlr: Option<wlr::Manager>,
+    transfers: Option<Transfers>,
+    cancelled: bool,
+}
+
+impl Dispatch<wl_registry::WlRegistry, ()> for State {
+    fn event(
+        state: &mut Self,
+        registry: &wl_registry::WlRegistry,
+        event: wl_registry::Event,
+        _: &(),
+        _: &Connection,
+        qh: &QueueHandle<Self>,
+    ) {
+        if let wl_registry::Event::Global {
+            name, interface, ..
+        } = event
+        {
+            match interface.as_str() {
+                "wl_seat" if state.seat.is_none() => {
+                    state.seat = Some(registry.bind(name, 1, qh, ()));
+                }
+                "ext_data_control_manager_v1" => state.ext = Some(registry.bind(name, 1, qh, ())),
+                "zwlr_data_control_manager_v1" => state.wlr = Some(registry.bind(name, 1, qh, ())),
+                _ => {}
+            }
+        }
+    }
+}
+
+impl Dispatch<wl_seat::WlSeat, ()> for State {
+    fn event(
+        _: &mut Self,
+        _: &wl_seat::WlSeat,
+        _: wl_seat::Event,
+        _: &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+    }
+}
+
+/// The two protocols have the same requests and events under different names. This writes the handlers once.
+macro_rules! protocol {
+    ($m:ident, $client:path, $mgr:ident, $dev:ident, $src:ident, $off:ident, $Mgr:ident, $Dev:ident, $Src:ident, $Off:ident) => {
+        mod $m {
+            use super::State;
+            use std::time::Instant;
+            use wayland_client::{Connection, Dispatch, QueueHandle, event_created_child};
+            use $client::{$dev, $mgr, $off, $src};
+
+            pub type Manager = $mgr::$Mgr;
+            pub type Device = $dev::$Dev;
+            pub type Source = $src::$Src;
+            pub type Offer = $off::$Off;
+
+            pub struct Offered {
+                pub device: Device,
+                pub source: Source,
+            }
+
+            /// Creates the source for `State.transfers`' bytes and makes it the clipboard.
+            pub fn offer(
+                manager: &Manager,
+                seat: &wayland_client::protocol::wl_seat::WlSeat,
+                mime: &str,
+                qh: &QueueHandle<State>,
+            ) -> Offered {
+                let device = manager.get_data_device(seat, qh, ());
+                let source = manager.create_data_source(qh, ());
+                source.offer(mime.to_owned());
+                device.set_selection(Some(&source));
+                Offered { device, source }
+            }
+
+            impl Dispatch<Manager, ()> for State {
+                fn event(
+                    _: &mut Self,
+                    _: &Manager,
+                    _: $mgr::Event,
+                    _: &(),
+                    _: &Connection,
+                    _: &QueueHandle<Self>,
+                ) {
+                }
+            }
+
+            impl Dispatch<Device, ()> for State {
+                fn event(
+                    _: &mut Self,
+                    _: &Device,
+                    event: $dev::Event,
+                    _: &(),
+                    _: &Connection,
+                    _: &QueueHandle<Self>,
+                ) {
+                    // Offers other clients make are never read; freeing them keeps the compositor's list short.
+                    if let $dev::Event::DataOffer { id } = event {
+                        id.destroy();
+                    }
+                }
+
+                event_created_child!(State, Device, [
+                    $dev::EVT_DATA_OFFER_OPCODE => (Offer, ()),
+                ]);
+            }
+
+            impl Dispatch<Offer, ()> for State {
+                fn event(
+                    _: &mut Self,
+                    _: &Offer,
+                    _: $off::Event,
+                    _: &(),
+                    _: &Connection,
+                    _: &QueueHandle<Self>,
+                ) {
+                }
+            }
+
+            impl Dispatch<Source, ()> for State {
+                fn event(
+                    state: &mut Self,
+                    _: &Source,
+                    event: $src::Event,
+                    _: &(),
+                    _: &Connection,
+                    _: &QueueHandle<Self>,
+                ) {
+                    match event {
+                        $src::Event::Send { mime_type, fd } if mime_type == super::MIME => {
+                            if let Some(t) = state.transfers.as_mut() {
+                                t.add(fd, Instant::now());
+                            }
+                        }
+                        $src::Event::Cancelled => state.cancelled = true,
+                        _ => {}
+                    }
+                }
+            }
+        }
+    };
+}
+
+protocol!(
+    ext,
+    wayland_protocols::ext::data_control::v1::client,
+    ext_data_control_manager_v1,
+    ext_data_control_device_v1,
+    ext_data_control_source_v1,
+    ext_data_control_offer_v1,
+    ExtDataControlManagerV1,
+    ExtDataControlDeviceV1,
+    ExtDataControlSourceV1,
+    ExtDataControlOfferV1
+);
+protocol!(
+    wlr,
+    wayland_protocols_wlr::data_control::v1::client,
+    zwlr_data_control_manager_v1,
+    zwlr_data_control_device_v1,
+    zwlr_data_control_source_v1,
+    zwlr_data_control_offer_v1,
+    ZwlrDataControlManagerV1,
+    ZwlrDataControlDeviceV1,
+    ZwlrDataControlSourceV1,
+    ZwlrDataControlOfferV1
+);
+
+/// Keeps the objects alive while the thread runs.
+enum Held {
+    Ext(ext::Offered),
+    Wlr(wlr::Offered),
+}
+
+impl Drop for Held {
+    fn drop(&mut self) {
+        match self {
+            Held::Ext(o) => {
+                o.source.destroy();
+                o.device.destroy();
+            }
+            Held::Wlr(o) => {
+                o.source.destroy();
+                o.device.destroy();
+            }
+        }
+    }
+}
+
+fn setup(
+    png: Arc<Vec<u8>>,
+) -> Result<(Connection, wayland_client::EventQueue<State>, State, Held), String> {
+    let conn = Connection::connect_to_env().map_err(|e| format!("no compositor: {e}"))?;
+    let mut queue = conn.new_event_queue();
+    let qh = queue.handle();
+    conn.display().get_registry(&qh, ());
+    let mut state = State {
+        transfers: Some(Transfers::new(png)),
+        ..State::default()
+    };
+    queue
+        .roundtrip(&mut state)
+        .map_err(|e| format!("compositor connection: {e}"))?;
+    let seat = state.seat.clone().ok_or("the compositor has no seat")?;
+    let manager = match (state.ext.clone(), state.wlr.clone()) {
+        (Some(m), _) => Manager::Ext(m),
+        (None, Some(m)) => Manager::Wlr(m),
+        (None, None) => {
+            return Err(
+                "the compositor offers neither ext-data-control nor wlr-data-control".into(),
+            );
+        }
+    };
+    let held = match &manager {
+        Manager::Ext(m) => Held::Ext(ext::offer(m, &seat, MIME, &qh)),
+        Manager::Wlr(m) => Held::Wlr(wlr::offer(m, &seat, MIME, &qh)),
+    };
+    queue
+        .roundtrip(&mut state)
+        .map_err(|e| format!("the compositor refused the clipboard: {e}"))?;
+    Ok((conn, queue, state, held))
+}
+
+fn serve(png: Arc<Vec<u8>>, ready: mpsc::Sender<Result<(), String>>) {
+    let (conn, mut queue, mut state, _held) = match setup(png) {
+        Ok(parts) => parts,
+        Err(e) => {
+            let _ = ready.send(Err(e));
+            return;
+        }
+    };
+    let _ = ready.send(Ok(()));
+    drop(ready);
+    while !state.cancelled {
+        if queue.dispatch_pending(&mut state).is_err() || queue.flush().is_err() {
+            return;
+        }
+        if state.cancelled {
+            break;
+        }
+        let Some(guard) = queue.prepare_read() else {
+            continue;
+        };
+        let transfers = state.transfers.as_ref().expect("set at setup");
+        let mut fds = vec![libc::pollfd {
+            fd: guard.connection_fd().as_raw_fd(),
+            events: libc::POLLIN,
+            revents: 0,
+        }];
+        fds.extend(transfers.waiting().into_iter().map(|fd| libc::pollfd {
+            fd,
+            events: libc::POLLOUT,
+            revents: 0,
+        }));
+        let timeout = if transfers.is_empty() { -1 } else { 200 };
+        let n = unsafe { libc::poll(fds.as_mut_ptr(), fds.len() as libc::nfds_t, timeout) };
+        if n > 0 && fds[0].revents & libc::POLLIN != 0 {
+            if guard.read().is_err() {
+                return;
+            }
+        } else {
+            drop(guard);
+        }
+        if let Some(t) = state.transfers.as_mut() {
+            t.pump(Instant::now());
+        }
+    }
+    drop(conn);
+}
