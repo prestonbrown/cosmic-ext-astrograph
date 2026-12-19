@@ -200,11 +200,16 @@ mod tests {
 
     #[test]
     fn decimal_fractions_do_not_round_up_a_pixel() {
-        // 0.3 * 10 is 3.0000000000000004 in floating point
+        // 0.1 + 0.2 is 0.30000000000000004, which times 10 is just over 3
         assert_eq!(
-            px(Rect::new(0.3, 0.3, 0.3, 0.3), 10.0, 100, 100),
-            (3, 3, 3, 3)
+            px(Rect::new(0.1, 0.1, 0.2, 0.2), 10.0, 100, 100),
+            (1, 1, 2, 2)
         );
+    }
+
+    #[test]
+    fn left_and_top_round_down_not_to_nearest() {
+        assert_eq!(px(Rect::new(0.6, 0.6, 1.0, 1.0), 1.0, 10, 10), (0, 0, 2, 2));
     }
 
     #[test]

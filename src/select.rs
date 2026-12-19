@@ -743,6 +743,7 @@ mod tests {
             screen: 1,
             pos: p(5.0, 5.0),
         });
+        assert_eq!(s.view().pointer_screen, 0);
         s.handle(Event::Motion(p(995.0, 480.0)));
         assert_eq!(
             s.handle(Event::Release),
@@ -867,7 +868,6 @@ mod tests {
         let mut s = sel();
         s.handle(Event::KeyDown(Key::Space));
         assert_eq!(s.view().mode, Mode::Window);
-        s.handle(Event::KeyDown(Key::Space));
         s.handle(Event::KeyDown(Key::Space));
         assert_eq!(s.view().mode, Mode::Window);
         s.handle(Event::KeyUp(Key::Space));
