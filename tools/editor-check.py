@@ -17,7 +17,7 @@ import time
 import zlib
 
 BIN, WORK, SHOTS = sys.argv[1], sys.argv[2], sys.argv[3]
-SCENARIOS = sys.argv[4:] or ["marks", "close", "narrow", "perf", "scale"]
+SCENARIOS = sys.argv[4:] or ["marks", "close", "narrow", "perf", "scale", "text"]
 HERE = os.path.dirname(os.path.abspath(__file__))
 NAME = os.environ.get("VDESK_NAME", "astroedit")
 RUN = f"/run/user/{os.getuid()}/vdesk-{NAME}"
@@ -171,7 +171,7 @@ class Rig:
 
     def to_screen(self, p, pic):
         sw, sh_ = self.surface
-        s = min(sw / pic[0], sh_ / pic[1], 1.0)
+        s = min((sw - 48) / pic[0], (sh_ - 48) / pic[1], 1.0)  # a 24 px margin around a fitted picture
         return (self.origin[0] + sw / 2 + (p[0] - pic[0] / 2) * s, self.origin[1] + sh_ / 2 + (p[1] - pic[1] / 2) * s)
 
     def drag(self, a, b, pic, steps=4, mods=()):
@@ -216,6 +216,8 @@ def px(rows, ch, x, y):
 
 
 RED = (0xe5, 0x39, 0x35)
+BLACK = (0, 0, 0)
+YELLOW = (0xff, 0xe0, 0x00)
 
 
 def scenario_marks():
@@ -267,7 +269,7 @@ def scenario_marks():
         orig = lambda x, y: fixture.pixel(x + ox, y + oy, pw, ph)
         # Solid redaction (picture 200..500 x 300..400): interior exactly the redaction color.
         inner = [px(rows, ch, x - ox, y - oy) for x in range(210, 490, 7) for y in range(310, 390, 7)]
-        check(all(p == RED for p in inner), "solid redaction interior is exactly its color")
+        check(all(p == BLACK for p in inner), "solid redaction interior is exactly its color")
         # Blocks (900..1100 x 100..250): gray, and varied.
         g = [px(rows, ch, x - ox, y - oy) for x in range(910, 1090, 5) for y in range(110, 240, 5)]
         check(all(p[0] == p[1] == p[2] for p in g) and len({p[0] for p in g}) >= 8,
@@ -288,10 +290,10 @@ def scenario_marks():
         check(has_red(675, 600, 4) and not has_red(675, 500, 4), "Select moved the rectangle")
         check(has_red(650, 700, 4), "undo brought back the deleted rectangle")
         check(has_red(1050, 625, 5), "pen stroke is drawn")
-        # Highlighter: background mixed with red at alpha 100/255.
+        # Highlighter: background mixed with its own yellow at alpha 100/255.
         hx, hy = 1100, 800
         bg = orig(hx - ox, hy - oy)
-        want = tuple(round(b * (155 / 255) + c * (100 / 255)) for b, c in zip(bg, RED))
+        want = tuple(round(b * (155 / 255) + c * (100 / 255)) for b, c in zip(bg, YELLOW))
         check(near(px(rows, ch, hx - ox, hy - oy), want, 6), f"highlighter blends: {px(rows, ch, hx-ox, hy-oy)} vs {want}")
         # Steps: two red circles of radius 21, numbers inside.
         check(has_red(1300, 400 - 18, 2) and has_red(1400, 400 - 18, 2), "step circles are drawn")
@@ -427,6 +429,47 @@ def scenario_perf():
             print(f"measured: pointer event to redraw on 5120x2160, {n} events: p50 {p50} ms, p95 {p95} ms, max {mx} ms",
                   flush=True)
             check(p95 <= 16.0, f"p95 {p95} ms is within 16 ms")
+    finally:
+        rig.stop()
+
+
+def scenario_text():
+    print("== text", flush=True)
+    d = os.path.join(WORK, "text")
+    shutil.rmtree(d, ignore_errors=True)
+    os.makedirs(d)
+    path = os.path.join(d, "a.png")
+    pic = (1000, 600)
+    sh("python3", "-I", os.path.join(HERE, "editor-fixture.py"), path, str(pic[0]), str(pic[1]))
+    rig = Rig((1200, 800))
+    try:
+        r = rig
+        r.launch(path)
+        # A: "cd" at y 100 (edited again later). C: "cd" at y 250. B: "abcd" at y 400, then Home and two Deletes.
+        r.send("key t")
+        r.click((100, 100), pic); r.send("text cd", "key esc", settle=0.3)
+        r.click((100, 250), pic); r.send("text cd", "key esc", settle=0.3)
+        r.click((100, 400), pic); r.send("text abcd", "key home", "key delete", "key delete", "key esc", settle=0.3)
+        # A double click on A with the Select tool edits it again: End, then one more letter.
+        r.send("key s")
+        x, y = r.to_screen((110, 115), pic)
+        r.send(f"move {x:.0f} {y:.0f}", "down", "up", "wait 0.1", "down", "up", settle=0.3)
+        r.send("key end", "text e", "key esc", settle=0.3)
+        r.send("chord ctrl+s", settle=1.0)
+        check(r.wait_log("saved \\d+x\\d+"), "Ctrl+S saved")
+        w, h, ch, rows = read_png(path)
+
+        def extent(y0, y1):
+            xs = [x for x in range(0, 500) for y in range(y0, y1)
+                  if near(px(rows, ch, x, y), RED, 40)]
+            return (min(xs), max(xs)) if xs else None
+        a_, c_, b_ = extent(95, 175), extent(245, 325), extent(395, 475)
+        print(f"text extents: A {a_}, C {c_}, B {b_}", flush=True)
+        check(None not in (a_, c_, b_), "all three texts have ink")
+        if None not in (a_, c_, b_):
+            wd = lambda e: e[1] - e[0]
+            check(abs(wd(b_) - wd(c_)) <= 2, "Home and Delete removed the first two letters")
+            check(wd(a_) - wd(c_) >= 10, "the double click edited A again and End put the letter after it")
     finally:
         rig.stop()
 

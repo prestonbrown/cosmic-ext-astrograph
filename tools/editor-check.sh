@@ -1,7 +1,7 @@
 #!/bin/bash
 # editor-check.sh [scenario ...]: drives the real editor window in a vdesk virtual desktop with pointer and key events
 # (tools/vinput.py) and checks the saved pixels against hand-written expectations. Scenarios: marks, close, narrow,
-# perf, scale. Screenshots go to target/shots/editor/. Never touches the live desktop; the editor runs with scratch config
+# perf, scale, text. Screenshots go to target/shots/editor/. Never touches the live desktop; the editor runs with scratch config
 # and state folders.
 set -u
 cd "$(dirname "$0")/.." || exit 1
