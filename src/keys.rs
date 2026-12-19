@@ -155,9 +155,9 @@ struct Ours {
 fn build_command(program: &str, verb: &str, fallback: Option<&str>) -> String {
     match fallback {
         None => format!("{program} {verb}"),
-        Some(f) => format!(
-            "if command -v {program} >/dev/null; then exec {program} {verb}; else {f}\nfi"
-        ),
+        Some(f) => {
+            format!("if command -v {program} >/dev/null; then exec {program} {verb}; else {f}\nfi")
+        }
     }
 }
 
@@ -211,8 +211,8 @@ fn plan(setup: &Setup, stored: &Receipt, mac: bool) -> Result<Plan, String> {
         let name = binding.to_string();
         let mut owned = stored.key_commands(&name);
         let mut fallback = None;
-        if let Lookup::Bound { action, .. } = cosmic_shortcuts::lookup(&setup.paths, &binding)
-            .map_err(|e| e.to_string())?
+        if let Lookup::Bound { action, .. } =
+            cosmic_shortcuts::lookup(&setup.paths, &binding).map_err(|e| e.to_string())?
             && let Some(current) = cosmic_shortcuts::spawn_command(&action)
         {
             if is_ours(&current, &owned) {
@@ -274,6 +274,24 @@ fn store_receipt(path: &Path, receipt: Option<&Receipt>) -> io::Result<()> {
 /// change. When a write fails, the files are put back and the record with them; if that fails
 /// too, the record still lists every change and the error says so.
 pub fn install(setup: &Setup, replace: bool, mac: bool) -> Result<Report, String> {
+    install_with(setup, replace, mac, &mut |_| Ok(()))
+}
+
+/// The points of an install after which the hook runs; an `Err` from it ends the install on
+/// the spot, as a crash would, so tests can look at the files and the record there.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Step {
+    RecordStored,
+    KeysWritten,
+    ActionWritten,
+}
+
+fn install_with(
+    setup: &Setup,
+    replace: bool,
+    mac: bool,
+    hook: &mut dyn FnMut(Step) -> Result<(), String>,
+) -> Result<Report, String> {
     let stored = read_receipt(&setup.receipt)?;
     let before = stored.clone().unwrap_or_default();
     let plan = plan(setup, &before, mac)?;
@@ -316,6 +334,7 @@ pub fn install(setup: &Setup, replace: bool, mac: bool) -> Result<Report, String
         write_receipt(&setup.receipt, &merged)
             .map_err(|e| format!("cannot store the undo record, nothing was changed: {e}"))?;
     }
+    hook(Step::RecordStored)?;
     let put_record_back = |why: String| -> String {
         match store_receipt(&setup.receipt, stored.as_ref()) {
             Ok(()) => why,
@@ -331,6 +350,7 @@ pub fn install(setup: &Setup, replace: bool, mac: bool) -> Result<Report, String
         cosmic_shortcuts::bind_set(&setup.paths, &requests, replace)
             .map_err(|e| put_record_back(e.to_string()))?
     };
+    hook(Step::KeysWritten)?;
     let done_action = match cosmic_shortcuts::take_over(
         &setup.paths,
         SCREENSHOT_ACTION,
@@ -348,6 +368,7 @@ pub fn install(setup: &Setup, replace: bool, mac: bool) -> Result<Report, String
             });
         }
     };
+    hook(Step::ActionWritten)?;
     let mut actual = before;
     actual.merge(done_keys.clone());
     actual.merge(done_action.clone());
@@ -375,7 +396,10 @@ pub fn install(setup: &Setup, replace: bool, mac: bool) -> Result<Report, String
             continue;
         }
         let shown = setup.command(want.verb);
-        let changed = done_keys.keys.iter().any(|k| k.binding == binding.to_string());
+        let changed = done_keys
+            .keys
+            .iter()
+            .any(|k| k.binding == binding.to_string());
         report.lines.push(if changed {
             format!("{} now runs `{shown}`", want.key)
         } else {
@@ -450,19 +474,18 @@ pub fn status(setup: &Setup, mac: bool) -> Result<Vec<String>, String> {
             .as_ref()
             .map(|r| r.key_commands(&binding.to_string()))
             .unwrap_or_default();
-        let state = match cosmic_shortcuts::lookup(&setup.paths, &binding)
-            .map_err(|e| e.to_string())?
-        {
-            Lookup::Free => "free".to_owned(),
-            Lookup::Bound { action, .. }
-                if cosmic_shortcuts::spawn_command(&action)
-                    .is_some_and(|c| is_ours(&c, &recorded)) =>
-            {
-                "runs Astrograph".to_owned()
-            }
-            Lookup::Bound { action, .. } => format!("bound to {action}"),
-            Lookup::Disabled { .. } => "switched off".to_owned(),
-        };
+        let state =
+            match cosmic_shortcuts::lookup(&setup.paths, &binding).map_err(|e| e.to_string())? {
+                Lookup::Free => "free".to_owned(),
+                Lookup::Bound { action, .. }
+                    if cosmic_shortcuts::spawn_command(&action)
+                        .is_some_and(|c| is_ours(&c, &recorded)) =>
+                {
+                    "runs Astrograph".to_owned()
+                }
+                Lookup::Bound { action, .. } => format!("bound to {action}"),
+                Lookup::Disabled { .. } => "switched off".to_owned(),
+            };
         lines.push(format!("{}: {state}", want.key));
     }
     let recorded = record
@@ -886,7 +909,11 @@ mod tests {
     #[test]
     fn an_unreadable_system_actions_file_stops_install_before_anything_is_written() {
         assert_ne!(
-            std::process::Command::new("id").arg("-u").output().unwrap().stdout,
+            std::process::Command::new("id")
+                .arg("-u")
+                .output()
+                .unwrap()
+                .stdout,
             b"0\n",
             "permission tests need a non-root user"
         );
@@ -895,7 +922,10 @@ mod tests {
         fs::create_dir_all(e.setup.paths.user.join("system_actions")).unwrap();
         assert!(install(&e.setup, true, false).is_err());
         assert_eq!(e.custom(), OTHER_S);
-        assert!(!e.setup.receipt.exists(), "no record of changes that never happened");
+        assert!(
+            !e.setup.receipt.exists(),
+            "no record of changes that never happened"
+        );
     }
 
     #[test]
@@ -915,10 +945,17 @@ mod tests {
         e.put(&e.setup.receipt, "not a receipt");
         e.put(&e.setup.paths.user.join("custom"), OTHER_S);
         e.put(&e.setup.paths.user.join("system_actions"), FLAME);
-        assert!(install(&e.setup, true, false).unwrap_err().contains("damaged"));
+        assert!(
+            install(&e.setup, true, false)
+                .unwrap_err()
+                .contains("damaged")
+        );
         assert_eq!(e.custom(), OTHER_S);
         assert_eq!(e.actions(), FLAME);
-        assert_eq!(fs::read_to_string(&e.setup.receipt).unwrap(), "not a receipt");
+        assert_eq!(
+            fs::read_to_string(&e.setup.receipt).unwrap(),
+            "not a receipt"
+        );
     }
 
     #[test]
@@ -1054,7 +1091,10 @@ mod tests {
         at(&mut e, "cosmic-ext-astrograph");
         let lines = status(&e.setup, false).unwrap();
         assert_eq!(lines[0], "Super+Shift+S: runs Astrograph");
-        assert_eq!(lines[1], "Screenshot action (Print Screen): runs Astrograph");
+        assert_eq!(
+            lines[1],
+            "Screenshot action (Print Screen): runs Astrograph"
+        );
         assert!(!is_set_up(&e.setup), "the key points at the old path");
         let again = install(&e.setup, false, false).unwrap();
         assert!(!again.refused);
@@ -1131,7 +1171,10 @@ mod tests {
         ]);
         assert_eq!(run(&command, &with), ("astro region\n".to_owned(), Some(0)));
         let without = bin(&[("flameshot", "echo \"flameshot $1\"")]);
-        assert_eq!(run(&command, &without), ("flameshot gui\n".to_owned(), Some(0)));
+        assert_eq!(
+            run(&command, &without),
+            ("flameshot gui\n".to_owned(), Some(0))
+        );
     }
 
     #[test]
@@ -1154,7 +1197,10 @@ mod tests {
             ("flameshot", "echo flameshot"),
             ("cosmic-screenshot", "echo cosmic"),
         ]);
-        assert_eq!(run(&command, &canceling), ("astro region\n".to_owned(), Some(1)));
+        assert_eq!(
+            run(&command, &canceling),
+            ("astro region\n".to_owned(), Some(1))
+        );
     }
 
     #[test]
@@ -1169,7 +1215,10 @@ mod tests {
 
     #[test]
     fn a_fallback_with_a_comment_or_a_trailing_ampersand_still_runs() {
-        for (previous, printed) in [("echo mine # my tool", "mine\n"), ("echo bg; true &", "bg\n")] {
+        for (previous, printed) in [
+            ("echo mine # my tool", "mine\n"),
+            ("echo bg; true &", "bg\n"),
+        ] {
             let e = env();
             e.put(
                 &e.setup.paths.user.join("system_actions"),
@@ -1179,7 +1228,10 @@ mod tests {
             let command = screenshot_command(&e);
             assert_eq!(run(&command, &bin(&[])), (printed.to_owned(), Some(0)));
             remove(&e.setup).unwrap();
-            assert_eq!(e.actions(), format!("{{\n    Screenshot: {previous:?},\n}}\n"));
+            assert_eq!(
+                e.actions(),
+                format!("{{\n    Screenshot: {previous:?},\n}}\n")
+            );
         }
     }
 
@@ -1195,15 +1247,99 @@ mod tests {
         let again = install(&e.setup, true, false).unwrap();
         assert!(again.lines[0].contains("already runs"), "{:?}", again.lines);
         let without = bin(&[("someone-else", "echo theirs")]);
-        let Ok(Lookup::Bound { action, .. }) = cosmic_shortcuts::lookup(
-            &e.setup.paths,
-            &Binding::parse("Super+Shift+S").unwrap(),
-        ) else {
+        let Ok(Lookup::Bound { action, .. }) =
+            cosmic_shortcuts::lookup(&e.setup.paths, &Binding::parse("Super+Shift+S").unwrap())
+        else {
             panic!("the key is bound");
         };
         let command = cosmic_shortcuts::spawn_command(&action).unwrap();
         assert_eq!(run(&command, &without), ("theirs\n".to_owned(), Some(0)));
         remove(&e.setup).unwrap();
         assert_eq!(e.custom(), OTHER_S);
+    }
+
+    // ---- a crash between steps, and a user write between plan and apply ----
+
+    fn install_until(e: &Env, replace: bool, stop: Step) {
+        let result = install_with(&e.setup, replace, false, &mut |step| {
+            if step == stop {
+                Err("crash".into())
+            } else {
+                Ok(())
+            }
+        });
+        assert_eq!(result.unwrap_err(), "crash");
+    }
+
+    #[test]
+    fn a_crash_after_the_record_is_stored_leaves_the_files_alone_and_remove_is_harmless() {
+        let e = env();
+        e.put(&e.setup.paths.user.join("custom"), OTHER_S);
+        e.put(&e.setup.paths.user.join("system_actions"), FLAME);
+        install_until(&e, true, Step::RecordStored);
+        assert_eq!(
+            (e.custom(), e.actions()),
+            (OTHER_S.to_owned(), FLAME.to_owned())
+        );
+        remove(&e.setup).unwrap();
+        assert_eq!(
+            (e.custom(), e.actions()),
+            (OTHER_S.to_owned(), FLAME.to_owned())
+        );
+        assert!(!e.setup.receipt.exists());
+    }
+
+    #[test]
+    fn a_crash_after_the_keys_changed_is_undone_by_the_record() {
+        let e = env();
+        e.put(&e.setup.paths.user.join("custom"), OTHER_S);
+        e.put(&e.setup.paths.user.join("system_actions"), FLAME);
+        install_until(&e, true, Step::KeysWritten);
+        assert!(e.custom().contains("Astrograph"));
+        remove(&e.setup).unwrap();
+        assert_eq!(
+            (e.custom(), e.actions()),
+            (OTHER_S.to_owned(), FLAME.to_owned())
+        );
+    }
+
+    #[test]
+    fn a_crash_after_both_files_changed_is_undone_by_the_record() {
+        let e = env();
+        e.put(&e.setup.paths.user.join("custom"), OTHER_S);
+        e.put(&e.setup.paths.user.join("system_actions"), FLAME);
+        install_until(&e, true, Step::ActionWritten);
+        assert!(e.actions().contains("Astrograph") || e.actions().contains("astrograph"));
+        remove(&e.setup).unwrap();
+        assert_eq!(
+            (e.custom(), e.actions()),
+            (OTHER_S.to_owned(), FLAME.to_owned())
+        );
+        assert!(!e.setup.receipt.exists());
+    }
+
+    #[test]
+    fn a_key_the_user_binds_between_the_plan_and_the_write_is_what_remove_gives_back() {
+        let e = env();
+        install_with(&e.setup, true, false, &mut |step| {
+            if step == Step::RecordStored {
+                e.put(&e.setup.paths.user.join("custom"), OTHER_S);
+            }
+            Ok(())
+        })
+        .unwrap();
+        remove(&e.setup).unwrap();
+        assert_eq!(e.custom(), OTHER_S);
+    }
+
+    #[test]
+    fn remove_checks_both_files_before_it_changes_either() {
+        let e = env();
+        install(&e.setup, false, false).unwrap();
+        let custom = e.custom();
+        e.put(&e.setup.paths.user.join("system_actions"), "broken ( file");
+        assert!(remove(&e.setup).is_err());
+        assert_eq!(e.custom(), custom, "the key was not put back half way");
+        assert!(e.setup.receipt.exists());
     }
 }

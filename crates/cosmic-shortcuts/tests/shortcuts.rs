@@ -883,3 +883,130 @@ fn giving_back_what_the_user_already_restored_changes_nothing() {
     assert_eq!(report.actions[0].1, Undone::AlreadyRestored);
     assert_eq!(env.actions_text(), restored);
 }
+
+// ---- earlier commands of ours stay ours ----
+
+#[test]
+fn a_key_rebound_three_times_by_us_still_undoes_from_any_of_its_commands() {
+    let env = Env::new();
+    env.put(
+        &env.custom(),
+        "{\n    (modifiers: [Super, Shift], key: \"s\"): Spawn(\"theirs\"),\n}\n",
+    );
+    let mut record = Receipt::default();
+    let mut owned: Vec<String> = Vec::new();
+    for command in ["a", "b", "c"] {
+        let request = Request {
+            binding: key("Super+Shift+S"),
+            command,
+            description: None,
+            owned: &owned,
+        };
+        record.merge(bind_set(&env.paths, &[request], true).unwrap());
+        owned.push(command.to_string());
+    }
+    assert_eq!(record.keys.len(), 1);
+    assert_eq!(record.keys[0].ours, "Spawn(\"c\")");
+    assert_eq!(
+        record.keys[0].was_ours,
+        vec!["Spawn(\"a\")", "Spawn(\"b\")"]
+    );
+    assert_eq!(
+        record.keys[0].previous.as_deref(),
+        Some("(modifiers: [Super, Shift], key: \"s\"): Spawn(\"theirs\")")
+    );
+    for left_behind in ["a", "b", "c"] {
+        env.put(
+            &env.custom(),
+            &format!(
+                "{{\n    (modifiers: [Super, Shift], key: \"s\"): Spawn(\"{left_behind}\"),\n}}\n"
+            ),
+        );
+        let report = undo(&env.paths, &record).unwrap();
+        assert_eq!(report.keys[0].1, Undone::Restored, "{left_behind}");
+        assert_eq!(
+            env.custom_text(),
+            "{\n    (modifiers: [Super, Shift], key: \"s\"): Spawn(\"theirs\"),\n}\n"
+        );
+    }
+}
+
+#[test]
+fn an_action_rewritten_three_times_by_us_still_undoes_from_any_of_its_commands() {
+    let env = Env::new();
+    env.put(&env.actions(), "{\n    Screenshot: \"theirs\",\n}\n");
+    let mut record = Receipt::default();
+    let mut owned: Vec<String> = Vec::new();
+    for command in ["a", "b", "c"] {
+        record.merge(take_over(&env.paths, "Screenshot", command, &owned).unwrap());
+        owned.push(command.to_string());
+    }
+    assert_eq!(record.actions.len(), 1);
+    assert_eq!(record.actions[0].was_ours, vec!["a", "b"]);
+    assert_eq!(record.actions[0].previous.as_deref(), Some("theirs"));
+    for left_behind in ["a", "b", "c"] {
+        env.put(
+            &env.actions(),
+            &format!("{{\n    Screenshot: \"{left_behind}\",\n}}\n"),
+        );
+        let report = undo(&env.paths, &record).unwrap();
+        assert_eq!(report.actions[0].1, Undone::Restored, "{left_behind}");
+        assert_eq!(env.actions_text(), "{\n    Screenshot: \"theirs\",\n}\n");
+    }
+}
+
+#[test]
+fn replacing_a_command_marked_as_ours_keeps_the_users_command_that_was_recorded_first() {
+    let env = Env::new();
+    env.put(&env.actions(), "{\n    Screenshot: \"theirs\",\n}\n");
+    let mut record = take_over(&env.paths, "Screenshot", "a", &[]).unwrap();
+    // "x" is the caller's, but the record has never heard of it.
+    env.put(&env.actions(), "{\n    Screenshot: \"x\",\n}\n");
+    let later = take_over(&env.paths, "Screenshot", "b", &["x".to_string()]).unwrap();
+    assert!(later.actions[0].replaced_ours);
+    record.merge(later);
+    assert_eq!(record.actions[0].previous.as_deref(), Some("theirs"));
+    assert!(!record.actions[0].replaced_ours);
+
+    env.put(
+        &env.custom(),
+        "{\n    (modifiers: [Super, Shift], key: \"s\"): Spawn(\"theirs\"),\n}\n",
+    );
+    let mut keys = bind_set(&env.paths, &[spawn("Super+Shift+S", "a")], true).unwrap();
+    env.put(
+        &env.custom(),
+        "{\n    (modifiers: [Super, Shift], key: \"s\"): Spawn(\"x\"),\n}\n",
+    );
+    let owned = ["x".to_string()];
+    let request = Request {
+        owned: &owned,
+        ..spawn("Super+Shift+S", "b")
+    };
+    let later = bind_set(&env.paths, &[request], false).unwrap();
+    assert!(later.keys[0].replaced_ours);
+    keys.merge(later);
+    assert_eq!(
+        keys.keys[0].previous.as_deref(),
+        Some("(modifiers: [Super, Shift], key: \"s\"): Spawn(\"theirs\")")
+    );
+}
+
+#[test]
+fn a_record_from_before_earlier_commands_were_tracked_still_reads() {
+    let record = Receipt::from_text(
+        "(keys:[(binding:\"Super+Shift+s\",ours:\"Spawn(\\\"a\\\")\",previous:None)],actions:[])",
+    )
+    .unwrap();
+    assert_eq!(record.keys[0].was_ours, Vec::<String>::new());
+    assert_eq!(Receipt::from_text(&record.to_text()).unwrap(), record);
+}
+
+#[test]
+fn spawn_command_reads_the_command_out_of_an_action() {
+    assert_eq!(
+        spawn_command("Spawn(\"a b\\nc\")").as_deref(),
+        Some("a b\nc")
+    );
+    assert_eq!(spawn_command(" Spawn( \"x\" ) ").as_deref(), Some("x"));
+    assert_eq!(spawn_command("System(Screenshot)"), None);
+}

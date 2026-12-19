@@ -546,11 +546,7 @@ pub fn bind_set(paths: &Paths, requests: &[Request], replace: bool) -> Result<Re
 }
 
 /// What [`bind_set`] would change, without writing anything.
-pub fn plan_bind_set(
-    paths: &Paths,
-    requests: &[Request],
-    replace: bool,
-) -> Result<Receipt, Error> {
+pub fn plan_bind_set(paths: &Paths, requests: &[Request], replace: bool) -> Result<Receipt, Error> {
     check_unique(requests)?;
     let path = paths.custom();
     let text = files::read(&path)?;
