@@ -143,6 +143,7 @@ impl Default for Options {
             timer: Timer::None,
             show_pointer: false,
             remember: false,
+            show_thumbnail: true,
         }
     }
 }

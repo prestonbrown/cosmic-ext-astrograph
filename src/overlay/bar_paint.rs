@@ -221,6 +221,15 @@ impl Painter<'_> {
                     icons,
                     tb,
                 ),
+                Item::ShowThumbnail => self.row(
+                    c,
+                    fr,
+                    "Show thumbnail",
+                    tb.options.show_thumbnail,
+                    false,
+                    icons,
+                    tb,
+                ),
             }
         }
         for l in &layout.labels {
