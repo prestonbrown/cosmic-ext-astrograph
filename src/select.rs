@@ -1305,6 +1305,9 @@ mod tests {
         let without_one: Vec<Window> = setup().windows.into_iter().filter(|w| w.id != 1).collect();
         s.set_windows(without_one);
         assert_eq!(s.view().window.map(|w| w.id), Some(2));
+        // The choice was dropped with the window: it does not come back when a window with that id does.
+        s.set_windows(setup().windows);
+        assert_eq!(s.view().window.map(|w| w.id), Some(2));
     }
 
     #[test]

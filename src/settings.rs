@@ -618,13 +618,19 @@ mod tests {
 
     #[test]
     fn a_file_that_cannot_be_read_is_never_replaced_by_an_update() {
+        use std::os::unix::fs::PermissionsExt;
+        assert_ne!(unsafe { libc::geteuid() }, 0, "permissions do not bind root");
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("settings.ron");
-        // Reading a folder fails with an error that is not "not found".
-        fs::create_dir(&path).unwrap();
-        fs::write(path.join("keep"), "x").unwrap();
-        let err = update(&path, |s| s.timer = Timer::Secs5).unwrap_err();
-        assert_eq!(err.kind(), io::ErrorKind::IsADirectory);
-        assert!(path.join("keep").exists());
+        fs::write(&path, "(timer: Secs5)").unwrap();
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o000)).unwrap();
+        let err = update(&path, |s| s.show_pointer = true).unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::PermissionDenied);
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
+        assert_eq!(fs::read_to_string(&path).unwrap(), "(timer: Secs5)");
+        assert!(
+            fs::read_dir(dir.path()).unwrap().count() == 1,
+            "no temp file is left behind"
+        );
     }
 }
