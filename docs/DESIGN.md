@@ -307,6 +307,11 @@ out the first second.
 | Shared memory into the NVIDIA encoder | 0 | 20% | 640 MB |
 | Software, 3440×1440 at 60 fps | 0 | 121% | 194 MB |
 
+On the real 3440×1440 screen, a program drawing 30 pictures a second like a video player kept its full rate in three 8 s
+recordings, and its longest wait stayed at 21 ms. One session caught 238 or 239 of about 240 pictures. Two sessions returned
+475, about twice as many as were drawn, so dropping repeats by equal timestamps isn't enough on real screens. Whether one
+session keeps up with 60 pictures a second there is not yet measured.
+
 The other budgets are still targets.
 
 ## Privacy
