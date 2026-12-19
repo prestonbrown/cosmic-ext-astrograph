@@ -14,6 +14,8 @@ pub enum Kind {
     Crosshair,
     /// Window mode: a pointing hand over the window to click.
     Pointer,
+    /// Over the toolbar's empty parts.
+    Arrow,
 }
 
 impl Kind {
@@ -21,6 +23,7 @@ impl Kind {
         match self {
             Kind::Crosshair => Shape::Crosshair,
             Kind::Pointer => Shape::Pointer,
+            Kind::Arrow => Shape::Default,
         }
     }
 
@@ -29,6 +32,7 @@ impl Kind {
         match self {
             Kind::Crosshair => "crosshair",
             Kind::Pointer => "pointer",
+            Kind::Arrow => "default",
         }
     }
 }

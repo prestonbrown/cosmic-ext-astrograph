@@ -1,6 +1,7 @@
 //! The size label: text drawn into a premultiplied ARGB buffer at the screen's real resolution, so it is sharp at
 //! any scale. The font is found once, through fontconfig.
 
+use super::canvas::{Canvas, Rgba};
 use super::layout::snap_logical;
 use super::theme::{PANEL_ALPHA, Rgb};
 use ab_glyph::{Font, FontArc, PxScale, ScaleFont, point};
@@ -68,8 +69,58 @@ impl Text {
     }
 
     /// Width of `text` in real pixels at `scale`.
+    /// Width of `text` in real pixels at `size_px` pixels per em.
+    pub fn advance(&self, text: &str, size_px: f32) -> f32 {
+        self.width_at(text, self.font.as_scaled(PxScale::from(size_px)))
+    }
+
+    /// Ascent and descent (descent is negative) in real pixels at `size_px`.
+    pub fn vertical(&self, size_px: f32) -> (f32, f32) {
+        let f = self.font.as_scaled(PxScale::from(size_px));
+        (f.ascent(), f.descent())
+    }
+
+    /// Draws `text` with its left end at `x` and its baseline at `baseline`, in real pixels.
+    pub fn paint(
+        &self,
+        canvas: &mut Canvas,
+        x: f32,
+        baseline: f32,
+        text: &str,
+        size_px: f32,
+        color: Rgba,
+    ) {
+        let font = self.font.as_scaled(PxScale::from(size_px));
+        let mut x = x;
+        let mut previous = None;
+        for c in text.chars() {
+            let id = font.glyph_id(c);
+            if let Some(p) = previous {
+                x += font.kern(p, id);
+            }
+            let glyph = id.with_scale_and_position(font.scale(), point(x, baseline));
+            x += font.h_advance(id);
+            previous = Some(id);
+            let Some(outline) = self.font.outline_glyph(glyph) else {
+                continue;
+            };
+            let bounds = outline.px_bounds();
+            outline.draw(|gx, gy, coverage| {
+                canvas.plot(
+                    bounds.min.x as i32 + gx as i32,
+                    bounds.min.y as i32 + gy as i32,
+                    color,
+                    coverage,
+                );
+            });
+        }
+    }
+
     fn width(&self, text: &str, scale: f64) -> f32 {
-        let font = self.scaled(scale);
+        self.width_at(text, self.scaled(scale))
+    }
+
+    fn width_at<F: Font, SF: ScaleFont<F>>(&self, text: &str, font: SF) -> f32 {
         let mut x = 0.0;
         let mut previous = None;
         for c in text.chars() {

@@ -10,15 +10,16 @@
 #[path = "../capture_e2e/client.rs"]
 mod client;
 
+mod input;
+
 use client::{Options, TestWindow, pattern};
 use cosmic_ext_astrograph::capture::{self, to_rgb};
 use cosmic_ext_astrograph::geometry::{PixelRect, Rect};
 use cosmic_ext_astrograph::overlay::{
-    AbortHandle, Config, Ended, Error, Finished, Overlay, Request,
+    AbortHandle, Config, Ended, Error, Finished, Overlay, Remembered, Request,
 };
 use cosmic_ext_astrograph::select::{Mode, Outcome, View};
-use std::io::{BufRead, BufReader, Write};
-use std::os::unix::net::UnixStream;
+use input::Input;
 use std::process::Command;
 use std::sync::mpsc::{Receiver, channel};
 use std::thread::JoinHandle;
@@ -36,45 +37,6 @@ fn outer_size() -> (u32, u32) {
         })
         .and_then(|(w, h)| Some((w?, h?)))
         .unwrap_or(OUTPUT)
-}
-
-/// Synthetic pointer and keyboard on the outer virtual desktop, through the `vinput.py` daemon that
-/// `tools/overlay-check.sh` starts before the nested compositor.
-struct Input {
-    stream: UnixStream,
-    reader: BufReader<UnixStream>,
-}
-
-impl Input {
-    fn start() -> Input {
-        let path = std::env::var("OVERLAY_VINPUT_SOCKET")
-            .expect("OVERLAY_VINPUT_SOCKET (run tools/overlay-check.sh)");
-        let stream = UnixStream::connect(&path).expect("connect to the vinput daemon");
-        let reader = BufReader::new(stream.try_clone().unwrap());
-        Input { stream, reader }
-    }
-
-    /// Sends one command and waits until vinput has sent it.
-    fn send(&mut self, line: &str) {
-        writeln!(self.stream, "{line}").unwrap();
-        self.stream.flush().unwrap();
-        let mut answer = String::new();
-        self.reader.read_line(&mut answer).unwrap();
-        assert_eq!(
-            answer.trim(),
-            "done",
-            "vinput answered {answer:?} to {line:?}"
-        );
-    }
-
-    /// Moves the pointer to a logical position on a screen of scale `scale`.
-    fn move_to(&mut self, scale: f64, x: f64, y: f64) {
-        self.send(&format!(
-            "move {} {}",
-            (x * scale).round(),
-            (y * scale).round()
-        ));
-    }
 }
 
 /// An overlay selection running on its own thread.
@@ -302,7 +264,11 @@ fn with_remembered(
     keys: &[&str],
 ) -> (Overlay, Finished) {
     let request = Request {
-        remembered: Some((name.to_string(), region)),
+        remembered: Some(Remembered {
+            screen: name.to_string(),
+            rect: region,
+            size: (1920, 1080),
+        }),
         ..Request::default()
     };
     let mut run = Run::start(overlay, request);

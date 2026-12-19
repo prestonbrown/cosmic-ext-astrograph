@@ -92,12 +92,23 @@ While selecting:
 2. The screen dims slightly. The region being drawn is at full brightness, with its size in pixels
    beside the pointer and a small magnifier for exact edges.
 3. The toolbar sits at the bottom center of the screen with the pointer:
-   **Screen · Window · Region | Photo · Video | Options**. It moves out of the way of a drag.
+   **Screen · Window · Region | Options** (Photo and Video join it with recording). It hides during
+   a drag and comes back if the drag is canceled.
 4. Releasing the drag takes the picture. With "Remember last selection" on, the last region is
    already drawn, and Enter takes it.
 
 **Options**: save to (Pictures/Screenshots, Desktop, Clipboard only, other folder), timer
 (none, 5, 10 s), show pointer, remember last selection, show thumbnail.
+
+**Toolbar keys.** F6 moves the keyboard to the toolbar and back; O opens and closes Options. With the
+focus on the toolbar, Tab, Shift+Tab and the arrows move, Enter and Space press. With Options open
+the panel is modal, and Esc closes it before the next Esc cancels. Without the focus, Tab, the
+arrows, Enter and Space keep their selection meaning (Tab still picks the window behind in window mode).
+
+**Remember last selection** matches the screen by name and logical size. A screen that is gone or
+changed size shows no region. **Other folder** ends the selection and opens the folder chooser; press
+the key again afterward. **First run**: until answered, a line in the toolbar area offers to set up
+Super+Shift+S and Print Screen. "Not now" never asks again, and `keys remove` undoes it.
 
 With a timer the frozen picture is dropped, the countdown shows on the live screen, and the
 capture happens at zero.

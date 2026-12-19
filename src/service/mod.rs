@@ -24,7 +24,7 @@ use crate::naming::Dirs;
 use crate::notify::Notifier;
 use crate::save::Pixels;
 use crate::select::{Mode, Outcome};
-use crate::settings::{Settings, settings_path};
+use crate::settings::{RememberedRegion, Settings, settings_path};
 use deliver::{Delivered, Plan, capture_code, describe_capture, describe_io};
 use protocol::{Reply, Request};
 use selector::{SelectError, Selected, Selector};
@@ -326,6 +326,8 @@ impl Worker {
                 return;
             }
         };
+        // The toolbar may have changed the options while the selection was open.
+        let settings = self.settings();
         let reply = self.after_selection(selected, &settings);
         if let Some(Reply::Error(e)) = reply {
             crate::log!("selection result not delivered: {e}");
@@ -354,6 +356,9 @@ impl Worker {
                 let Some(s) = screens.get(screen) else {
                     return Some(self.not_delivered("the selected screen has no picture"));
                 };
+                if settings.remember_selection {
+                    self.remember_region(s, &rect);
+                }
                 Some(match to_rgb(&s.picture) {
                     Ok(image) => {
                         let px = region_pixels(s, &rect, (image.width, image.height));
@@ -380,6 +385,20 @@ impl Worker {
                 };
                 Some(self.window(&picture, copy_only, settings))
             }
+        }
+    }
+
+    /// Keeps the region and the size of its screen, so the next selection can draw it again.
+    fn remember_region(&self, screen: &capture::Screen, rect: &crate::geometry::Rect) {
+        let size = (
+            screen.logical.w.round() as i32,
+            screen.logical.h.round() as i32,
+        );
+        let region = RememberedRegion::new(&screen.name, *rect).on_screen_of_size(size);
+        if let Err(e) =
+            crate::settings::update(&self.deps.settings_path, |s| s.last_region = Some(region))
+        {
+            crate::log!("the region was not remembered: {:?}", e.kind());
         }
     }
 

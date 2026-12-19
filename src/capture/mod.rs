@@ -241,6 +241,11 @@ impl Capturer {
         outcome
     }
 
+    /// Handles what the compositor sent while nothing was asked, so a long-lived `Capturer` does not pile it up.
+    pub fn idle(&mut self) -> Result<(), Error> {
+        self.refresh()
+    }
+
     /// Handles what the compositor sent while idle. Round trips are only for objects that appeared meanwhile,
     /// which need a moment to describe themselves.
     fn refresh(&mut self) -> Result<(), Error> {
