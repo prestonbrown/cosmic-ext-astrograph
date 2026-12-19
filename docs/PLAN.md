@@ -9,9 +9,9 @@ screen is saved to Pictures/Screenshots and copied to the clipboard.
 |---|---|---|---|
 | 1a Core | `geometry`, `select`, `naming`, `save`, `settings` | – | in progress |
 | 1b Capture | `capture`: screens, windows, pointer, window positions | – | in progress |
-| 1c Shortcuts | `crates/cosmic-shortcuts` | – | in progress |
+| 1c Shortcuts | `crates/cosmic-shortcuts` | – | done, merged |
 | 1d Overlay | Frozen screen, selection, label, magnifier, window highlight | 1a, 1b | |
-| 1e Service | Socket, client, clipboard, toolbar and options, timer, first-run offer | 1c, 1d | |
+| 1e Service | Socket, client, clipboard, toolbar and options, timer, first-run offer. Keeps the shortcuts `Receipt` and merges later ones into it | 1c, 1d | |
 | 1f Package | .deb, autostart, icon, speed gate, COSMIC checklist | 1e | |
 | Review | One review of the whole milestone, then fixes | 1f | |
 
