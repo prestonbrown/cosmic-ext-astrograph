@@ -12,7 +12,8 @@ checks need a real session. Each line says what to do and what should happen.
 3. After `keys install`, Super+Shift+S opens the selection. A key that is already bound is reported
    as taken and left alone.
 4. Press Print Screen after `keys install`: it opens the Astrograph selection, not COSMIC's.
-   After `keys remove` it does what it did before.
+   After `keys remove` it does what it did before. With the program removed instead (rename the
+   binary), Print Screen opens COSMIC's own screenshot, or your earlier command.
 5. Options, Other folder: the selection closes, the folder chooser opens in front, and a picture
    taken after pressing the key again lands in the chosen folder.
 6. HDR or night light on: the frozen picture and the saved file have the same colors as the
