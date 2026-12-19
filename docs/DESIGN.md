@@ -1,0 +1,333 @@
+# Astrograph design
+
+Astrograph (`cosmic-ext-astrograph`) takes screenshots and screen recordings on the COSMIC™
+desktop, and marks them up. It follows the flow of the macOS Screenshot app. The name is the
+telescope built for taking photographs.
+
+Status: draft for review. Nothing is built.
+
+## Intent
+
+COSMIC's screenshot tool saves a picture of a screen, window or region, and stops there.
+Marking it up, hiding a password, pulling text out or recording a clip each needs another app.
+On a Mac one key press starts all of it, and a thumbnail in the corner leads to the rest.
+
+## Goals
+
+1. **Fast to the crosshair.** Key press to a selectable screen within **100 ms** (p95).
+2. **The Mac flow**: select, get a thumbnail, then ignore it, drag it or click it.
+3. **Recording that doesn't disturb the desktop.** 60 fps at 3440×1440 using the GPU's
+   encoder, with the budgets under Performance.
+4. **Safe to share.** Hidden areas can't be recovered from the saved file.
+5. **Looks like COSMIC**: libcosmic widgets, the user's theme, font and density.
+
+## Non-goals
+
+- A video editor. Trimming the ends is the limit.
+- Uploading or share links. Nothing leaves the machine.
+- Live streaming, webcam overlays, scheduled capture.
+- HDR capture. cosmic-comp has no HDR support to capture from (source search, 2026-12-18).
+- Desktops other than COSMIC.
+
+## Compared with macOS
+
+Release 1 is stills, release 2 is recording.
+
+| macOS | Astrograph | Release |
+|---|---|---|
+| ⌘⇧3 whole screen | Toolbar; optional direct key | 1 |
+| ⌘⇧4 region, Space for window | Super + Shift + S, same Space switch | 1 |
+| ⌘⇧5 toolbar | The same key: the toolbar is always there | 1 |
+| Hold Control to copy instead of saving | Same | 1 |
+| Timer, save location, remember selection, show pointer | Same | 1 |
+| Floating thumbnail: drag, click, dismiss | Same | 1 |
+| Markup: shapes, arrow, text, highlight, crop, loupe | Same except loupe (later) | 1 |
+| Signature, Instant Alpha, lasso | Not planned | – |
+| Live Text | Copy text, read on this machine | 1 |
+| Record screen, region, window | Same | 2 |
+| Microphone, system audio, mouse clicks | Same | 2 |
+| Trim from the thumbnail | Same | 2 |
+| HDR format | Not planned | – |
+| *(not in macOS Screenshot)* | Redact, numbered steps, pin to screen | 1 |
+| *(not in macOS Screenshot)* | GIF export | 2 |
+
+## Keys
+
+| Key | Does |
+|---|---|
+| Super + Shift + S | Open region selection with the toolbar |
+| Print Screen | The same |
+| Super + Shift + S while recording | Stop the recording |
+
+- Super + Shift + S is free in COSMIC's default shortcuts.
+- Print Screen runs COSMIC's `Screenshot` system action. Astrograph offers to point that action
+  at itself on first run, says how to undo it, and restores the old value when turned off.
+  Sextant does the same with the `Launcher` action. Any custom key bound to that action, such
+  as an existing Alt + Shift + 4, follows along.
+- **Mac-style keys** are a setting, off by default: Super + Shift + 3 (screen), 4 (region),
+  5 (toolbar). COSMIC uses those to move a window to workspace 3, 4 or 5, and the setting says so.
+
+While selecting:
+
+| Key | Does |
+|---|---|
+| Drag, release | Take that region |
+| Space | Switch between region and window |
+| Hold Space while dragging | Move the region |
+| Hold Shift / Alt while dragging | Lock one direction / resize from the center |
+| Hold Ctrl on release or click | Copy only, save no file |
+| Arrows, Shift + arrows | Nudge a drawn region by 1 / 10 px |
+| Enter | Take the whole screen, or the region on show |
+| V | Switch between photo and video (release 2) |
+| Esc | Cancel |
+
+## Taking a still
+
+1. The key press captures every screen at once, then shows each one **frozen** with the
+   selection on top. Freezing keeps open menus, tooltips and video frames that would otherwise
+   change or close.
+2. The screen dims slightly. The region being drawn is at full brightness, with its size in pixels
+   beside the pointer and a small magnifier for exact edges.
+3. The toolbar sits at the bottom center of the screen with the pointer:
+   **Screen · Window · Region | Photo · Video | Options**. It moves out of the way of a drag.
+4. Releasing the drag takes the picture. With "Remember last selection" on, the last region is
+   already drawn, and Enter takes it.
+
+**Options**: save to (Pictures/Screenshots, Desktop, Clipboard only, other folder), timer
+(none, 5, 10 s), show pointer, remember last selection, show thumbnail.
+
+With a timer the frozen picture is dropped, the countdown shows on the live screen, and the
+capture happens at zero.
+
+**Window mode** highlights the window under the pointer. It captures the window's own contents,
+so anything covering it is left out. The shadow isn't included.
+
+**Region limits**: one region stays on one screen in release 1. Pictures are saved in the
+screen's real pixels, whatever its scale.
+
+**Files**: `Screenshot 2026-12-18 at 20.42.10.png`. No window titles or user names go in the
+file or its metadata. Every still is also copied to the clipboard; a setting turns that off.
+
+## The thumbnail
+
+Appears at the bottom right of the screen that was captured, for 5 seconds. The file is already
+saved by then, so a crash or a missed click can't lose it.
+
+- **Ignore it**: it slides away.
+- **Hover**: it stays, and shows Copy, Copy text, Pin and Delete.
+- **Drag it** into another app: drops the file.
+- **Click it**: opens the editor.
+- **Swipe or flick right, or Esc while hovering**: dismisses it.
+
+A second capture stacks above the first, up to three.
+
+## The editor
+
+An ordinary window: picture in the middle, tools along the top, style on the right. Below
+700 px wide the style controls move into a popover.
+
+| Tool | Key | Notes |
+|---|---|---|
+| Select | S | Move, resize, delete any mark |
+| Arrow | A | |
+| Line, rectangle, ellipse | L, R, E | Shift locks to straight, square, circle |
+| Pen | P | Smoothed |
+| Highlighter | H | |
+| Text | T | |
+| Step | N | Numbers itself 1, 2, 3; renumbers on delete |
+| Redact | B | See below |
+| Crop | C | |
+
+Ctrl + Z / Ctrl + Shift + Z undo and redo, Ctrl + C copies the result, Ctrl + S saves,
+Ctrl + Shift + S saves as. Closing with unsaved marks asks once: Save, Discard, Cancel.
+
+**Redact** offers solid (default) and blocks. Blurred or pixelated text can be worked out from
+its averages, so "blocks" draws a mosaic of random grays and uses nothing from underneath. Saving
+writes flattened pixels, replaces the original file and the clipboard, and keeps no hidden copy;
+the editor says so the first time. One gap: if the original was already copied, a clipboard
+history (Sextant's included) still has it. The editor points that out when it applies.
+
+**Copy text** runs Tesseract on this machine on the whole picture or a dragged area. Without
+Tesseract the button explains which package to install.
+
+**Pin** keeps the picture above other windows. Drag to move, scroll to resize, Esc or
+double-click to close.
+
+**Open** takes any image from disk, so the editor is also the markup tool for Previewer
+("Mark up" there opens the file here).
+
+## Recording (release 2)
+
+1. Choose Video. The frozen picture goes away; selection happens on the live screen.
+2. A region stays on show with handles until Record or Enter is pressed. A window starts with a click.
+3. A short 3-2-1 countdown (can be turned off), then recording starts.
+4. Stop with Super + Shift + S, or the stop button. The thumbnail appears; clicking it opens trimming.
+
+- **The stop button** is a small pill with the elapsed time. Captures of a screen include
+  everything on it, our pill too, so for a region it sits outside the region, and for
+  a full screen it goes on another screen. With one screen there is no pill: a red dot in the
+  panel shows that recording is on, and clicking it stops. The dot appears in the video.
+- **A red border** surrounds a recorded region, drawn outside the recorded pixels.
+- **Sound**: microphone (pick one, or none) and system audio, each its own switch, both off at
+  first. Both on are mixed to one track.
+- **Pointer**: shown by default. Mouse-click rings are drawn by Astrograph if the pointer data
+  allows it (see Risks).
+- **Files**: MP4 with H.264 and AAC in Videos/Screen recordings. Written in fragments, so a
+  crash or power cut loses seconds, not the recording.
+- **GIF**: exported from a finished recording, with width, frame rate and the expected size shown
+  before exporting.
+- **Low disk**: recording stops and saves itself below 1 GB free, and says why.
+
+## How it captures
+
+What cosmic-comp offers, read from its source at `c907151` (2026-12-18):
+
+| Need | Interface | Found |
+|---|---|---|
+| A screen | `ext-image-copy-capture` + output source | Shared memory and GPU buffers, 8- and 10-bit; all layers included |
+| A window | Same, toplevel source | The window's contents even when covered or minimized; Faro uses this today |
+| Pointer | Session option, or a separate pointer session | Both available |
+| Window positions | `zcosmic-toplevel-info` `geometry` event | Position per screen, but **no stacking order** |
+| Sandboxed apps | – | Capture is refused to Flatpak apps |
+
+- **Stills** use shared memory: one copy, no GPU setup cost.
+- **Recordings** use GPU buffers handed straight to the encoder, so frames never pass through
+  the CPU. We ask for a new frame only when the last is done, and cosmic-comp answers when the
+  screen changes.
+- **Direct capture, not the screencast portal.** The portal shows its own picker every time,
+  and the GStreamer PipeWire plugin isn't installed by default here. The portal is the
+  fallback if a Flatpak is ever built.
+- **Overlapping windows**: with no stacking order, the most recently used window under the pointer wins, which
+  is right for the usual case. Clicking in the wrong place is possible, so Tab cycles through
+  the windows under the pointer.
+
+### Encoders
+
+GStreamer, already used by Previewer. The first that works on the GPU showing the screen:
+
+1. NVIDIA: `nvh264enc`, through OpenGL or CUDA memory.
+2. AMD and Intel: `vah264enc`, GPU buffers directly.
+3. Software: `openh264enc`, capped at 30 fps, with a note in Options that the GPU encoder isn't available.
+
+The GPU encoders are in `plugins-bad` and `plugins-extra` on this system; the .deb recommends
+them. At startup of a recording each candidate encodes one test frame, since a listed encoder
+may still fail.
+
+## Structure
+
+One program, one resident service, as in Sextant: a tiny client sends `region`, `screen`,
+`window`, `stop` or `edit FILE` over a Unix socket. The service starts at login.
+
+- `capture/`: Wayland sessions, buffers, pixel conversion. No UI.
+- `select/`: the overlay. The selection logic (drag, Space, Shift, Alt, nudges, scale) is a pure state machine.
+- `thumb/`, `pin/`: small layer surfaces.
+- `editor/`: the mark list and undo are plain data; one renderer draws both the screen and the saved file.
+- `record/`: the GStreamer pipeline, in **its own process**, so an encoder crash can't take down
+  the service.
+
+**The frozen screen is drawn once**, as a Wayland subsurface below the interface, so moving the
+selection repaints only the edges that moved. libcosmic has subsurface support and example
+programs for it. Sextant showed that software-rendered full-panel redraws cost too much; a
+full 3440×1440 screen would be far worse.
+
+### Shared code
+
+- **Window capture**: start from Faro's `wayland_client/capture.rs`.
+- **Custom shortcuts file**: Previewer's `quick_preview/shortcut.rs` already edits it safely and refuses taken
+  keys. Sextant has its own code for system actions. Astrograph needs both and would be
+  the third copy, so this moves to a small shared crate (see Open questions).
+
+### With the rest of the family
+
+- **Sextant**: commands for region, screen and record; recent captures as results.
+- **Previewer**: "Mark up" on an image.
+- **Clipboard history**: captures land in Sextant's history like any copied image.
+
+## Performance
+
+Budgets, each checked by a script:
+
+| What | Budget |
+|---|---|
+| Key press → frozen screen with selection, p95 | 100 ms |
+| Pointer move → selection redrawn, p95 | 16 ms |
+| Release → file saved and thumbnail shown, 3440×1440, p95 | 400 ms |
+| Service idle memory / CPU | 50 MB / 0% |
+| Recording 3440×1440 at 60 fps, GPU encoder: CPU | under 25% of one core |
+| Same: late or dropped frames | under 0.5% |
+| Same: sound and picture apart after 10 minutes | under 40 ms |
+
+These are targets, not measurements. The first milestone measures them and changes the plan
+where they can't be met.
+
+## Privacy
+
+- Captures stay on this machine. No network code at all.
+- Logs hold sizes, timings and errors; never file contents, recognized text or window titles.
+- Frozen screens live in memory and are dropped when selection ends.
+- A recording is always visible somewhere: the pill, or with one screen the panel's red dot.
+  If neither can be shown, recording doesn't start.
+
+## Packaging
+
+- **.deb first.** GPLv3.
+- **Flatpak isn't practical.** cosmic-comp refuses both capture and layer surfaces to sandboxed
+  apps. Only the editor would work there.
+
+## Testing
+
+- **Unit**: the selection state machine, scale and pixel math, mark list and undo, step
+  renumbering, file naming. Expected values are written by hand.
+- **Redaction**: two pictures that differ only under the redacted area must save byte-identical
+  pixels there.
+- **Capture**: draw a known test pattern in a nested cosmic-comp and compare the saved pixels exactly, at scale
+  1, 1.5 and 2.
+- **Recording**: a pattern with a frame counter and a beep; read back the counter and
+  the offset between them.
+- All of it runs in a virtual desktop, never the live one. GPU recording and several screens
+  can't be shown there, so they go on a checklist for Preston.
+
+## Risks, in the order to prove them
+
+1. **GPU recording path.** cosmic-comp buffer → encoder with no CPU copy, on NVIDIA first and
+   AMD second. If NVIDIA can't import the buffers, a GPU copy through OpenGL is the fallback.
+2. **The frozen overlay within 100 ms** on every screen, with the subsurface approach. Fallback:
+   a small custom renderer in place of libcosmic for the overlay only.
+3. **Dragging the thumbnail out of a layer surface** into Files, a browser and a chat app.
+4. **The panel and menus in the overlay**: grabbing the keyboard must not close the menu before the capture happens.
+5. **Pointer clicks while recording.** Wayland doesn't tell an app about clicks in other windows. The
+   click rings may not be possible, and then they are dropped.
+6. **Selected text quality** from Tesseract on small interface text; scaling up first should help.
+
+## Milestones
+
+Each ends in something usable.
+
+| | Contents |
+|---|---|
+| **M0: proof** | Risks 1 and 2 as throwaway programs, with numbers. Go or change the plan |
+| **M1: take** | Region, window, screen; toolbar and options; save and copy; the keys |
+| **M2: thumbnail** | Thumbnail, drag out, pin |
+| **M3: editor** | All tools, redact, copy text. **Release 1** |
+| **M4: record** | Screen, region, window; sound; stop; crash-safe files |
+| **M5: finish clips** | Trim, GIF. **Release 2** |
+
+## Open questions
+
+1. **Does releasing the drag take the picture at once, or leave a box to adjust?**
+   Recommended: at once, like ⌘⇧4. A video region always leaves the box.
+2. **Copy every still to the clipboard as well as saving it?** The Mac does one or the other.
+   Recommended: yes, both. The cost is that clipboard history keeps the unredacted picture.
+3. **Where should files go?** The Mac uses the desktop. Recommended: `Pictures/Screenshots`.
+4. **Where does the shared shortcuts code live?** Previewer is public and Sextant isn't yet.
+   Recommended: a small public crate in its own repo, moved out of Previewer.
+5. **One app for photo and video, or two?** Recommended: one, with recording as release 2.
+
+## Sources
+
+- Apple: [Take screenshots or screen recordings on Mac](https://support.apple.com/guide/mac-help/mh26782/mac),
+  [Take a screenshot on Mac](https://support.apple.com/en-ie/102646),
+  [How to record the screen on Mac](https://support.apple.com/en-sg/HT208721),
+  [Mark up files on Mac](https://support.apple.com/guide/mac-help/mchl1fd88863/mac)
+- [cosmic-comp](https://github.com/pop-os/cosmic-comp) `c907151`: `src/wayland/handlers/image_copy_capture/`, `src/state.rs`
+- [xdg-desktop-portal-cosmic](https://github.com/pop-os/xdg-desktop-portal-cosmic): `src/screenshot.rs`, `src/screencast.rs`
