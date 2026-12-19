@@ -1,0 +1,73 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<component type="desktop-application">
+  <id>io.github.prestonbrown.cosmic-ext-astrograph</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>GPL-3.0-or-later</project_license>
+
+  <name>Astrograph</name>
+  <summary>Screenshots for the COSMIC™ desktop</summary>
+
+  <developer id="io.github.prestonbrown">
+    <name>Preston Brown</name>
+  </developer>
+
+  <description>
+    <p>
+      Takes a picture of a region, a window or a whole screen, saves it as a
+      PNG and copies it to the clipboard. A small service stays running, so
+      the selection is on screen as soon as you press the key.
+    </p>
+    <ul>
+      <li>Drag a region, or press Space to pick a window, over a frozen picture of the screen</li>
+      <li>A toolbar sets a 5 or 10 second timer, the save folder, and whether the pointer is shown</li>
+      <li>Hold Ctrl on release to copy without saving a file</li>
+      <li>Offers to bind Super+Shift+S and Print Screen, and can undo it</li>
+    </ul>
+    <p>
+      This is an early version. It has been tested in a nested COSMIC
+      compositor and not yet on many real desktops. It makes no network
+      connections.
+    </p>
+  </description>
+
+  <launchable type="desktop-id">io.github.prestonbrown.cosmic-ext-astrograph.desktop</launchable>
+
+  <url type="homepage">https://github.com/prestonbrown/cosmic-ext-astrograph</url>
+  <url type="bugtracker">https://github.com/prestonbrown/cosmic-ext-astrograph/issues</url>
+  <url type="vcs-browser">https://github.com/prestonbrown/cosmic-ext-astrograph</url>
+
+  <screenshots>
+    <screenshot type="default">
+      <caption>A region selected, with the toolbar</caption>
+      <image>https://raw.githubusercontent.com/prestonbrown/cosmic-ext-astrograph/v0.1.0/docs/images/region.png</image>
+    </screenshot>
+    <screenshot>
+      <caption>Window mode</caption>
+      <image>https://raw.githubusercontent.com/prestonbrown/cosmic-ext-astrograph/v0.1.0/docs/images/window.png</image>
+    </screenshot>
+    <screenshot>
+      <caption>Options</caption>
+      <image>https://raw.githubusercontent.com/prestonbrown/cosmic-ext-astrograph/v0.1.0/docs/images/options.png</image>
+    </screenshot>
+  </screenshots>
+
+  <content_rating type="oars-1.1"/>
+
+  <supports>
+    <control>keyboard</control>
+    <control>pointing</control>
+  </supports>
+
+  <provides>
+    <binary>cosmic-ext-astrograph</binary>
+  </provides>
+
+  <releases>
+    <release version="0.1.0" date="2026-12-19">
+      <description>
+        <p>First release.</p>
+      </description>
+    </release>
+  </releases>
+</component>

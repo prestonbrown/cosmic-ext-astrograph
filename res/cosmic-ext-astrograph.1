@@ -1,0 +1,89 @@
+.TH COSMIC-EXT-ASTROGRAPH 1 "December 2026" "cosmic-ext-astrograph 0.1.0" "User Commands"
+.SH NAME
+cosmic-ext-astrograph \- screenshots for the COSMIC desktop
+.SH SYNOPSIS
+.B cosmic-ext-astrograph
+.RB [ serve | region | window | screen " [" \fINAME\fP "] | cancel | status | quit ]"
+.br
+.B cosmic-ext-astrograph keys
+.RB ( install " [" \-\-replace "] [" \-\-mac "] | " remove " | " status )
+.br
+.B cosmic-ext-astrograph
+.RB [ \-\-version | \-\-help ]
+.SH DESCRIPTION
+Astrograph takes a picture of a region, a window or a whole screen, saves it as a PNG and
+copies it to the clipboard.
+One resident service draws the selection; the other commands talk to it over a Unix socket.
+.SH COMMANDS
+.TP
+.B serve
+Run the service. The session autostart entry starts it at login.
+.TP
+.B region
+Open the selection with the toolbar. The same command again closes it.
+Starts the service if none is running.
+.TP
+.B window
+Open the selection in window mode. Starts the service if none is running.
+.TP
+.BR screen " [" \fINAME\fP ]
+Capture a whole screen without showing a selection, and print the saved file's path.
+Without a name it takes the screen of the active window.
+.TP
+.B cancel
+Close the selection. Does nothing if none is open.
+.TP
+.B status
+Print what the service is doing: idle, selecting or working. Exits 3 if no service runs.
+.TP
+.B quit
+Stop the service and wait until it has exited. Does nothing if it is not running.
+.TP
+.B keys install
+Bind Super+Shift+S to
+.B region
+and point COSMIC's Screenshot action (Print Screen) at it, remembering what was there.
+A key that is already bound is left alone unless
+.B \-\-replace
+is given.
+.B \-\-mac
+adds Super+Shift+3 (screen), 4 (region) and 5 (region).
+.TP
+.B keys remove
+Give the keys back as they were before
+.BR "keys install" .
+.TP
+.B keys status
+Show what is bound.
+.TP
+.BR \-\-version ", " \-V
+Print the version.
+.TP
+.BR \-\-help ", " \-h
+Print the commands.
+.SH EXIT STATUS
+0 done, 1 refused or failed, 2 unknown command, 3 no service is running and none could be started.
+.SH FILES
+.TP
+.I $XDG_RUNTIME_DIR/cosmic-ext-astrograph.sock
+The service's socket.
+.TP
+.I ~/.config/cosmic-ext-astrograph/settings.ron
+Settings.
+.TP
+.I ~/.local/state/cosmic-ext-astrograph/
+The service log and the record that
+.B keys remove
+reads.
+.TP
+.I ~/Pictures/Screenshots/
+Where pictures are saved by default.
+.SH ENVIRONMENT
+.TP
+.B ASTROGRAPH_SOCKET
+Use this socket instead of the default one.
+.TP
+.B ASTROGRAPH_NO_START
+Never start a service from a client command.
+.SH SEE ALSO
+Project page: https://github.com/prestonbrown/cosmic-ext-astrograph
