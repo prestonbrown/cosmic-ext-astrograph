@@ -605,7 +605,8 @@ impl Overlay {
             return Err(Error::NoScreens(failed));
         }
 
-        let first_windows = match self.capturer.windows() {
+        // No waiting for a window that just opened: the list is refreshed while the selection is open.
+        let first_windows = match self.capturer.windows_now() {
             Ok(w) => w,
             Err(e) => {
                 log(&format!("windows: {e}"));
@@ -636,6 +637,7 @@ impl Overlay {
         let mut seen = windows::Seen::default();
         let shown_names: Vec<String> = session.screens.iter().map(|s| s.name.clone()).collect();
         let mut window_list = seen.list(&first_windows, &shown_names);
+        log(&format!("{} windows offered", window_list.len()));
         let mut refreshed_at = Instant::now();
         let setup = Setup {
             screens: session

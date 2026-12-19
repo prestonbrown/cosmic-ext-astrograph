@@ -50,12 +50,15 @@ use wayland_protocols::xdg::xdg_output::zv1::client::{
     zxdg_output_v1::{self, ZxdgOutputV1},
 };
 
-/// How long after it appears a window is still worth waiting for.
+/// How long after it appears a window is still waited for until the compositor has described it.
 pub(super) const GRACE: Duration = Duration::from_secs(2);
+/// How long after it appears a window is still waited for until it has the keyboard focus, which a new window
+/// usually takes a moment after it is shown.
+pub(super) const FOCUS_GRACE: Duration = Duration::from_millis(300);
 
-/// Whether a window of this age that is or is not described yet is worth waiting for.
-pub(super) fn needs_wait(described: bool, age: Duration) -> bool {
-    !described && age < GRACE
+/// Whether a window of this age is worth waiting for: not described yet, or new and not focused yet.
+pub(super) fn needs_wait(described: bool, activated: bool, age: Duration) -> bool {
+    (!described && age < GRACE) || (!activated && age < FOCUS_GRACE)
 }
 
 /// A screen as the compositor describes it.
@@ -186,12 +189,15 @@ impl State {
         self.mru.rank(&toplevel.ext.id())
     }
 
-    /// Whether a window the compositor announced less than `GRACE` ago has not been described yet. Older ones
-    /// that never got a description are not waited for.
+    /// Whether a window that just appeared still lacks its description or its focus (see `needs_wait`).
     pub fn awaiting_description(&self, now: Instant) -> bool {
         self.toplevels
             .iter()
-            .any(|t| needs_wait(t.described, now.saturating_duration_since(t.born)))
+            .any(|t| needs_wait(
+                t.described,
+                t.activated,
+                now.saturating_duration_since(t.born),
+            ))
     }
 
     pub fn workspace_active(&self, id: &ObjectId) -> bool {

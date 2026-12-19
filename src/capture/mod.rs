@@ -77,8 +77,9 @@ pub struct Capturer {
     last_active: Option<String>,
 }
 
-/// How long a request waits for a window that has just opened to be described by the compositor.
-const DESCRIBE_WAIT: Duration = Duration::from_millis(60);
+/// The longest a request waits for a window that has just opened to be described and focused by the compositor.
+/// A nested compositor on a busy machine takes up to about 330 ms.
+const DESCRIBE_WAIT: Duration = Duration::from_millis(400);
 
 impl Capturer {
     /// Connects to the compositor named by the environment and reads its globals.
@@ -248,9 +249,19 @@ impl Capturer {
         if self.state.require_windows().is_err() {
             return Ok(());
         }
-        let deadline = Instant::now() + DESCRIBE_WAIT;
-        self.wait_until(deadline, |s| !s.awaiting_description(Instant::now()))
-            .map(|_| ())
+        if !self.state.awaiting_description(Instant::now()) {
+            return Ok(());
+        }
+        let begun = Instant::now();
+        let done = self.wait_until(begun + DESCRIBE_WAIT, |s| {
+            !s.awaiting_description(Instant::now())
+        })?;
+        log(&format!(
+            "windows: waited {} ms for a new window, {}",
+            begun.elapsed().as_millis(),
+            if done { "complete" } else { "gave up" }
+        ));
+        Ok(())
     }
 
     /// One window's own contents, even when other windows cover it. A window with rounded corners keeps its
