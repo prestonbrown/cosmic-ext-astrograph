@@ -4,7 +4,8 @@ Astrograph (`cosmic-ext-astrograph`) takes screenshots and screen recordings on 
 desktop, and marks them up. It follows the flow of the macOS Screenshot app. The name is the
 telescope built for taking photographs.
 
-Status: draft for review. Nothing is built.
+Status: draft for review. Nothing is built. Risks 2 and 4 have been tested on one nested screen; the results are folded
+in below. Full numbers are in the `astrograph-spike-overlay` folder, commit `774ca09`, `REPORT.md`.
 
 ## Intent
 
@@ -85,7 +86,8 @@ While selecting:
 
 1. The key press captures every screen at once, then shows each one **frozen** with the
    selection on top. Freezing keeps open menus, tooltips and video frames that would otherwise
-   change or close.
+   change or close. The capture finishes before the overlay takes the keyboard, because taking it closes
+   open menus.
 2. The screen dims slightly. The region being drawn is at full brightness, with its size in pixels
    beside the pointer and a small magnifier for exact edges.
 3. The toolbar sits at the bottom center of the screen with the pointer:
@@ -190,7 +192,8 @@ What cosmic-comp offers, read from its source at `c907151` (2026-12-18):
 | Window positions | `zcosmic-toplevel-info` `geometry` event | Position per screen, but **no stacking order** |
 | Sandboxed apps | – | Capture is refused to Flatpak apps |
 
-- **Stills** use shared memory: one copy, no GPU setup cost.
+- **Stills** use shared memory: one copy, no GPU setup cost. Each still opens a new capture session, because an
+  existing one answers only when the screen changes.
 - **Recordings** use GPU buffers handed straight to the encoder, so frames never pass through
   the CPU. We ask for a new frame only when the last is done, and cosmic-comp answers when the
   screen changes.
@@ -225,10 +228,18 @@ One program, one resident service, as in Sextant: a tiny client sends `region`, 
 - `record/`: the GStreamer pipeline, in **its own process**, so an encoder crash can't take down
   the service.
 
-**The frozen screen is drawn once**, as a Wayland subsurface below the interface, so moving the
-selection repaints only the edges that moved. libcosmic has subsurface support and example
-programs for it. Sextant showed that software-rendered full-panel redraws cost too much; a
-full 3440×1440 screen would be far worse.
+**The overlay is drawn without libcosmic.** The frozen picture is the overlay's own surface. The dimming, border
+and size label are small subsurfaces, so moving the selection sends no picture data. It commits on every pointer
+event; waiting for the frame callback doubles the delay of a drag.
+
+libcosmic was measured too. It draws a full-screen interface buffer on every move, which took 33 ms at 5120×2160 and
+120 Hz, against 16 ms without it. The editor, thumbnail and settings still use libcosmic.
+
+- **The toolbar is undecided**: a small separate libcosmic surface over the overlay, or drawn by us. Try the first one
+  first, because it keeps COSMIC's widgets. It must turn off libcosmic's automatic blur, or the frozen picture behind
+  it is blurred.
+- Subsurfaces sit on whole logical pixels, so at scale 1.25 or 1.5 the drawn box can be off by part of a pixel. The
+  saved crop uses the pointer position, not the drawn box.
 
 ### Shared code
 
@@ -250,15 +261,24 @@ Budgets, each checked by a script:
 | What | Budget |
 |---|---|
 | Key press → frozen screen with selection, p95 | 100 ms |
-| Pointer move → selection redrawn, p95 | 16 ms |
+| Pointer event → our commit, p95 | 2 ms, shown on the compositor's next possible frame |
 | Release → file saved and thumbnail shown, 3440×1440, p95 | 400 ms |
 | Service idle memory / CPU | 50 MB / 0% |
 | Recording 3440×1440 at 60 fps, GPU encoder: CPU | under 25% of one core |
 | Same: late or dropped frames | under 0.5% |
 | Same: sound and picture apart after 10 minutes | under 40 ms |
 
-These are targets, not measurements. The first milestone measures them and changes the plan
-where they can't be met.
+Test sizes: 5120×2160 at 120 Hz, scale 1.25, and 3440×1440 at 60 Hz.
+
+Measured for the overlay, p95, in a nested compositor with one screen. "Drawn" means the compositor has drawn the
+frame, not that the monitor shows it.
+
+| | Open | Pointer event → drawn |
+|---|---|---|
+| 5120×2160, 120 Hz | 52 ms | 16 ms |
+| 3440×1440, 60 Hz | 63 ms | 32 ms, all of it the compositor |
+
+The other budgets are still targets.
 
 ## Privacy
 
@@ -282,6 +302,8 @@ where they can't be met.
   pixels there.
 - **Capture**: draw a known test pattern in a nested cosmic-comp and compare the saved pixels exactly, at scale
   1, 1.5 and 2.
+- **Memory**: 30 opens must not grow our process or cosmic-comp. A `wl_buffer` left undestroyed leaks a whole picture
+  per open in the compositor.
 - **Recording**: a pattern with a frame counter and a beep; read back the counter and
   the offset between them.
 - All of it runs in a virtual desktop, never the live one. GPU recording and several screens
@@ -291,10 +313,12 @@ where they can't be met.
 
 1. **GPU recording path.** cosmic-comp buffer → encoder with no CPU copy, on NVIDIA first and
    AMD second. If NVIDIA can't import the buffers, a GPU copy through OpenGL is the fallback.
-2. **The frozen overlay within 100 ms** on every screen, with the subsurface approach. Fallback:
-   a small custom renderer in place of libcosmic for the overlay only.
+2. **The frozen overlay within 100 ms: done on one screen**, drawn without libcosmic. Two screens and the real desktop
+   are still to check. Early runs had 4 opens of about 150 that took 0.8 to 1.5 s; 589 later ones had none over 200 ms,
+   and the cause wasn't found.
 3. **Dragging the thumbnail out of a layer surface** into Files, a browser and a chat app.
-4. **The panel and menus in the overlay**: grabbing the keyboard must not close the menu before the capture happens.
+4. **Open menus in the picture: done** for GTK 3, GTK 4 and COSMIC Files. Panel applets, browsers and XWayland apps
+   weren't tried.
 5. **Pointer clicks while recording.** Wayland doesn't tell an app about clicks in other windows. The
    click rings may not be possible, and then they are dropped.
 6. **Selected text quality** from Tesseract on small interface text; scaling up first should help.
