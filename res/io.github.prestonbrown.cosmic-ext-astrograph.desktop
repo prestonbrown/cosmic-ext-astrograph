@@ -7,7 +7,7 @@ Keywords=screenshot;screen capture;snip;region;window;
 Exec=cosmic-ext-astrograph region
 Icon=io.github.prestonbrown.cosmic-ext-astrograph
 Terminal=false
-Categories=Utility;Graphics;
+Categories=Utility;
 StartupNotify=false
 Actions=Region;Window;Screen;
 
