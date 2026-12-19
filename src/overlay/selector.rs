@@ -827,7 +827,9 @@ mod tests {
 
     #[test]
     fn only_errors_of_the_connection_itself_discard_it() {
-        assert!(connection_is_broken(&capture::Error::Connection("x".into())));
+        assert!(connection_is_broken(&capture::Error::Connection(
+            "x".into()
+        )));
         assert!(connection_is_broken(&capture::Error::TimedOut));
         assert!(connection_is_broken(&capture::Error::Connect("x".into())));
         assert!(!connection_is_broken(&capture::Error::Refused));

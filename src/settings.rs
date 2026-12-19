@@ -619,7 +619,11 @@ mod tests {
     #[test]
     fn a_file_that_cannot_be_read_is_never_replaced_by_an_update() {
         use std::os::unix::fs::PermissionsExt;
-        assert_ne!(unsafe { libc::geteuid() }, 0, "permissions do not bind root");
+        assert_ne!(
+            unsafe { libc::geteuid() },
+            0,
+            "permissions do not bind root"
+        );
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("settings.ron");
         fs::write(&path, "(timer: Secs5)").unwrap();
