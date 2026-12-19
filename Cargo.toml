@@ -11,6 +11,7 @@ members = [".", "crates/cosmic-shortcuts"]
 
 [dependencies]
 anyhow = "1"
+cosmic-shortcuts = { path = "crates/cosmic-shortcuts" }
 chrono = { version = "0.4", default-features = false, features = ["std", "clock"] }
 cosmic-protocols = { git = "https://github.com/pop-os/cosmic-protocols", rev = "7410f60", default-features = false, features = ["client"] }
 libc = "0.2"
@@ -20,6 +21,8 @@ serde = { version = "1", features = ["derive"] }
 wayland-client = "0.31"
 wayland-protocols = { version = "0.32", features = ["client", "staging", "unstable"] }
 wayland-protocols-wlr = { version = "0.3", features = ["client"] }
+# Failure notifications only: one short-lived blocking connection per message.
+zbus = { version = "5", default-features = false, features = ["async-io", "blocking-api", "p2p"] }
 
 [profile.release]
 debug = 1

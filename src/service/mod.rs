@@ -1,0 +1,492 @@
+//! The resident service: takes requests from the socket, runs captures one at a time, and delivers each picture to
+//! a file, the clipboard and, on failure, a notification.
+//!
+//! One worker thread does all the work, so two captures never overlap. The request handlers only look at the
+//! phase, start a job or cancel one, and return.
+
+pub mod deliver;
+pub mod live;
+pub mod protocol;
+pub mod selector;
+pub mod server;
+
+use std::path::PathBuf;
+use std::sync::mpsc::{self, Receiver, Sender, SyncSender};
+use std::sync::{Arc, Mutex};
+use std::time::Instant;
+
+use chrono::NaiveDateTime;
+
+use crate::capture::{self, Picture, ScreenResult, to_rgb, to_rgba};
+use crate::clipboard::ClipboardSink;
+use crate::geometry::PixelRect;
+use crate::naming::Dirs;
+use crate::notify::Notifier;
+use crate::save::Pixels;
+use crate::select::{Mode, Outcome};
+use crate::settings::{Settings, settings_path};
+use deliver::{Delivered, Plan, capture_code, describe_capture, describe_io};
+use protocol::{Reply, Request};
+use selector::{SelectError, Selected, Selector};
+
+/// Where captures come from when no selection is involved.
+pub trait ScreenSource: Send {
+    /// Every screen, each with its own result.
+    fn screens(&mut self, pointer: bool) -> Result<Vec<ScreenResult>, capture::Error>;
+    /// The screen that shows the focused window, if there is one.
+    fn active_screen(&mut self) -> Option<String>;
+}
+
+/// Everything the service touches, so tests can replace each part.
+pub struct Deps {
+    pub selector: Option<Arc<dyn Selector>>,
+    pub screens: Box<dyn ScreenSource>,
+    pub clipboard: Arc<dyn ClipboardSink>,
+    pub notifier: Arc<dyn Notifier>,
+    pub dirs: Dirs,
+    pub settings_path: PathBuf,
+    pub clock: fn() -> NaiveDateTime,
+}
+
+impl Deps {
+    /// The settings file in the user's config folder.
+    pub fn default_settings_path(dirs: &Dirs) -> PathBuf {
+        settings_path(&dirs.config_home)
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Phase {
+    Idle,
+    /// A screen capture or a finished selection is being saved.
+    Working,
+    /// The selection screen is open (or about to be).
+    Selecting,
+}
+
+impl Phase {
+    fn word(self) -> &'static str {
+        match self {
+            Phase::Idle => "idle",
+            Phase::Working => "working",
+            Phase::Selecting => "selecting",
+        }
+    }
+}
+
+enum Job {
+    Screen {
+        name: Option<String>,
+        reply: SyncSender<Reply>,
+    },
+    Select(Mode),
+}
+
+struct Shared {
+    phase: Mutex<Phase>,
+    selector: Option<Arc<dyn Selector>>,
+}
+
+#[derive(Clone)]
+pub struct Service {
+    shared: Arc<Shared>,
+    jobs: Sender<Job>,
+}
+
+impl Service {
+    pub fn new(deps: Deps) -> Service {
+        let shared = Arc::new(Shared {
+            phase: Mutex::new(Phase::Idle),
+            selector: deps.selector.clone(),
+        });
+        let (jobs, queue) = mpsc::channel();
+        let worker = Worker {
+            shared: shared.clone(),
+            deps,
+        };
+        std::thread::Builder::new()
+            .name("worker".into())
+            .spawn(move || worker.run(queue))
+            .expect("start the worker thread");
+        Service { shared, jobs }
+    }
+
+    /// Ends a selection in progress, if any. Used when the service shuts down.
+    pub fn abort(&self) {
+        let phase = self.shared.phase.lock().unwrap();
+        if *phase == Phase::Selecting {
+            self.abort_locked();
+        }
+    }
+
+    /// Answers one request. `screen` returns when the picture is saved; the others return at once.
+    pub fn handle(&self, request: Request) -> Reply {
+        let screen_reply = {
+            let mut phase = self.shared.phase.lock().unwrap();
+            match &request {
+                Request::Status => return Reply::Ok(phase.word().into()),
+                Request::Cancel => {
+                    return if *phase == Phase::Selecting {
+                        self.abort_locked();
+                        Reply::Ok("canceled".into())
+                    } else {
+                        Reply::Ok("nothing to cancel".into())
+                    };
+                }
+                _ => {}
+            }
+            match *phase {
+                // Pressing the key again closes the selection.
+                Phase::Selecting => {
+                    self.abort_locked();
+                    return Reply::Ok("canceled".into());
+                }
+                Phase::Working => return Reply::Error("busy with another capture".into()),
+                Phase::Idle => {}
+            }
+            match request {
+                Request::Region | Request::Window => {
+                    if self.shared.selector.is_none() {
+                        return Reply::Error("not available in this build".into());
+                    }
+                    *phase = Phase::Selecting;
+                    let mode = if request == Request::Region {
+                        Mode::Region
+                    } else {
+                        Mode::Window
+                    };
+                    let _ = self.jobs.send(Job::Select(mode));
+                    return Reply::Ok("selecting".into());
+                }
+                Request::Screen(name) => {
+                    *phase = Phase::Working;
+                    let (reply, wait) = mpsc::sync_channel(1);
+                    if self.jobs.send(Job::Screen { name, reply }).is_err() {
+                        *phase = Phase::Idle;
+                        return Reply::Error("the service is shutting down".into());
+                    }
+                    wait
+                }
+                Request::Cancel | Request::Status => unreachable!("answered above"),
+            }
+        };
+        screen_reply
+            .recv()
+            .unwrap_or_else(|_| Reply::Error("the capture ended without an answer".into()))
+    }
+
+    fn abort_locked(&self) {
+        if let Some(s) = &self.shared.selector {
+            s.abort();
+        }
+    }
+}
+
+struct Worker {
+    shared: Arc<Shared>,
+    deps: Deps,
+}
+
+/// The screen a plain `screen` captures: the named one, else the one with the pointer, else the one showing the
+/// active window, else the first that was captured.
+pub fn pick_screen(
+    results: Vec<ScreenResult>,
+    name: Option<&str>,
+    pointer: Option<&str>,
+    active: Option<&str>,
+) -> Result<capture::Screen, String> {
+    let names: Vec<String> = results.iter().map(|(n, _)| n.clone()).collect();
+    let wanted = |want: &str| results.iter().position(|(n, _)| n == want);
+    let index = if let Some(name) = name {
+        match wanted(name) {
+            Some(i) => i,
+            None => {
+                return Err(format!(
+                    "no screen is named {name}; the screens are {}",
+                    if names.is_empty() {
+                        "none".to_owned()
+                    } else {
+                        names.join(", ")
+                    }
+                ));
+            }
+        }
+    } else {
+        pointer
+            .and_then(wanted)
+            .or_else(|| active.and_then(wanted))
+            .or_else(|| results.iter().position(|(_, r)| r.is_ok()))
+            .or(if results.is_empty() { None } else { Some(0) })
+            .ok_or_else(|| "no screens".to_owned())?
+    };
+    match results.into_iter().nth(index).expect("index is in range") {
+        (_, Ok(screen)) => Ok(screen),
+        (n, Err(e)) => Err(format!("{n}: {}", describe_capture(&e))),
+    }
+}
+
+/// The saved picture's rectangle for a region outcome.
+fn region_pixels(
+    screen: &capture::Screen,
+    rect: &crate::geometry::Rect,
+    size: (u32, u32),
+) -> PixelRect {
+    rect.to_pixels(screen.scale, size.0, size.1)
+}
+
+impl Worker {
+    fn run(mut self, queue: Receiver<Job>) {
+        for job in queue {
+            match job {
+                Job::Screen { name, reply } => {
+                    let answer = self.screen(name.as_deref());
+                    *self.shared.phase.lock().unwrap() = Phase::Idle;
+                    let _ = reply.send(answer);
+                }
+                Job::Select(mode) => {
+                    self.select(mode);
+                    *self.shared.phase.lock().unwrap() = Phase::Idle;
+                }
+            }
+        }
+    }
+
+    fn settings(&self) -> Settings {
+        let loaded = Settings::load(&self.deps.settings_path);
+        if let Some(moved) = &loaded.set_aside {
+            crate::log!(
+                "settings were unreadable and were set aside as {}",
+                moved
+                    .file_name()
+                    .map(|n| n.to_string_lossy())
+                    .unwrap_or_default()
+            );
+        }
+        loaded.settings
+    }
+
+    fn screen(&mut self, name: Option<&str>) -> Reply {
+        let begun = Instant::now();
+        let settings = self.settings();
+        let results = match self.deps.screens.screens(settings.show_pointer) {
+            Ok(r) => r,
+            Err(e) => return self.capture_failed(&e),
+        };
+        let captured = begun.elapsed();
+        let active = if name.is_none() {
+            self.deps.screens.active_screen()
+        } else {
+            None
+        };
+        let screen = match pick_screen(results, name, None, active.as_deref()) {
+            Ok(s) => s,
+            Err(why) => {
+                crate::log!("screen request failed: {why}");
+                self.deps
+                    .notifier
+                    .failure("Could not take the screenshot", &format!("{why}."));
+                return Reply::Error(why);
+            }
+        };
+        let image = match to_rgb(&screen.picture) {
+            Ok(i) => i,
+            Err(e) => return self.capture_failed(&e),
+        };
+        let rect = PixelRect::new(0, 0, image.width, image.height);
+        let reply = self.finish((&image).into(), rect, false, &settings);
+        crate::log!(
+            "screen {}x{}: captured in {} ms, done in {} ms",
+            image.width,
+            image.height,
+            captured.as_millis(),
+            begun.elapsed().as_millis()
+        );
+        reply
+    }
+
+    fn select(&mut self, mode: Mode) {
+        let begun = Instant::now();
+        let settings = self.settings();
+        let selector = self.shared.selector.clone().expect("checked at admission");
+        let result = selector.select(mode, &settings);
+        // From here on `abort` must not reach the next selection.
+        *self.shared.phase.lock().unwrap() = Phase::Working;
+        let selected = match result {
+            Ok(s) => s,
+            Err(SelectError::Capture(e)) => {
+                self.capture_failed(&e);
+                return;
+            }
+            Err(SelectError::Failed(why)) => {
+                crate::log!("selection failed: {why}");
+                self.deps.notifier.failure(
+                    "Could not take the screenshot",
+                    "The selection screen failed to open.",
+                );
+                return;
+            }
+        };
+        let reply = self.after_selection(selected, &settings);
+        if let Some(Reply::Error(e)) = reply {
+            crate::log!("selection result not delivered: {e}");
+        }
+        crate::log!("selection finished in {} ms", begun.elapsed().as_millis());
+    }
+
+    /// Crops and delivers what the selection chose. `None` for a cancel.
+    fn after_selection(&mut self, selected: Selected, settings: &Settings) -> Option<Reply> {
+        let Selected {
+            outcome,
+            screens,
+            window,
+        } = selected;
+        let copy_only = outcome.copy_only();
+        match outcome {
+            Outcome::Cancel => {
+                crate::log!("selection canceled");
+                None
+            }
+            Outcome::Region {
+                screen,
+                rect,
+                copy_only,
+            } => {
+                let Some(s) = screens.get(screen) else {
+                    return Some(self.not_delivered("the selected screen has no picture"));
+                };
+                Some(match to_rgb(&s.picture) {
+                    Ok(image) => {
+                        let px = region_pixels(s, &rect, (image.width, image.height));
+                        self.finish((&image).into(), px, copy_only, settings)
+                    }
+                    Err(e) => self.capture_failed(&e),
+                })
+            }
+            Outcome::Screen { screen, copy_only } => {
+                let Some(s) = screens.get(screen) else {
+                    return Some(self.not_delivered("the selected screen has no picture"));
+                };
+                Some(match to_rgb(&s.picture) {
+                    Ok(image) => {
+                        let px = PixelRect::new(0, 0, image.width, image.height);
+                        self.finish((&image).into(), px, copy_only, settings)
+                    }
+                    Err(e) => self.capture_failed(&e),
+                })
+            }
+            Outcome::Window { .. } => {
+                let Some(picture) = window else {
+                    return Some(self.not_delivered("the selected window has no picture"));
+                };
+                Some(self.window(&picture, copy_only, settings))
+            }
+        }
+    }
+
+    /// A window keeps its alpha when its format has any (rounded corners).
+    fn window(&mut self, picture: &Picture, copy_only: bool, settings: &Settings) -> Reply {
+        let image = if picture.format().has_alpha() {
+            to_rgba(picture)
+        } else {
+            to_rgb(picture)
+        };
+        match image {
+            Ok(image) => {
+                let px = PixelRect::new(0, 0, image.width, image.height);
+                self.finish((&image).into(), px, copy_only, settings)
+            }
+            Err(e) => self.capture_failed(&e),
+        }
+    }
+
+    fn not_delivered(&self, why: &str) -> Reply {
+        crate::log!("not delivered: {why}");
+        self.deps
+            .notifier
+            .failure("Could not take the screenshot", &format!("{why}."));
+        Reply::Error(why.to_owned())
+    }
+
+    fn capture_failed(&self, e: &capture::Error) -> Reply {
+        crate::log!("capture failed: {}", capture_code(e));
+        self.deps
+            .notifier
+            .failure("Could not take the screenshot", &describe_capture(e));
+        Reply::Error(describe_capture(e))
+    }
+
+    /// Saves and copies as the settings say, and reports what went wrong. The picture is never dropped silently:
+    /// a failed save still copies it, and a failure of both is reported.
+    fn finish(
+        &mut self,
+        pixels: Pixels,
+        rect: PixelRect,
+        copy_only: bool,
+        settings: &Settings,
+    ) -> Reply {
+        let plan: Plan = deliver::plan(settings, &self.deps.dirs, copy_only);
+        let time = (self.deps.clock)();
+        let Delivered {
+            file,
+            png,
+            copy,
+            save_error,
+        } = match deliver::deliver(pixels, rect, &plan, &time) {
+            Ok(d) => d,
+            Err(e) => {
+                crate::log!("encoding failed: {:?}", e.kind());
+                self.deps.notifier.failure(
+                    "Could not take the screenshot",
+                    "The picture could not be encoded.",
+                );
+                return Reply::Error("the picture could not be encoded".into());
+            }
+        };
+        let size = png.len();
+        let mut problems = Vec::new();
+        if let Some(e) = &save_error {
+            crate::log!(
+                "save failed: os error {:?}, {:?}",
+                e.raw_os_error(),
+                e.kind()
+            );
+            problems.push(format!("Could not save the screenshot: {}", describe_io(e)));
+        }
+        let mut copied = false;
+        if copy {
+            match self.deps.clipboard.set_png(Arc::new(png)) {
+                Ok(()) => copied = true,
+                Err(e) => {
+                    crate::log!("clipboard failed: {e}");
+                    problems.push("Could not copy the screenshot to the clipboard".to_owned());
+                }
+            }
+        }
+        if !problems.is_empty() {
+            let kept = match (&file, copied) {
+                (Some(_), _) => " It is saved in the folder.",
+                (None, true) => " It is on the clipboard.",
+                (None, false) => " The picture was lost.",
+            };
+            let text = format!("{}.{kept}", problems.join(". "));
+            self.deps.notifier.failure("Screenshot problem", &text);
+            return Reply::Error(text);
+        }
+        let name = file
+            .as_ref()
+            .and_then(|f| f.file_name())
+            .map(|n| n.to_string_lossy().into_owned());
+        crate::log!(
+            "delivered {size} bytes, saved: {}, copied: {copied}",
+            name.is_some()
+        );
+        Reply::Ok(match (name, copied) {
+            (Some(n), true) => format!("saved {n} and copied"),
+            (Some(n), false) => format!("saved {n}"),
+            (None, _) => "copied".into(),
+        })
+    }
+}
+
+#[cfg(test)]
+pub(crate) mod tests;

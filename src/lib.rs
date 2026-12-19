@@ -1,8 +1,15 @@
 //! Screenshots for the COSMIC desktop.
 
 pub mod capture;
+pub mod client;
+pub mod clipboard;
 pub mod geometry;
+pub mod keys;
+pub mod log;
 pub mod naming;
+pub mod notify;
 pub mod save;
 pub mod select;
+pub mod serve;
+pub mod service;
 pub mod settings;

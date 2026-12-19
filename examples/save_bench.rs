@@ -1,11 +1,11 @@
-//! Times `save_png` on full-screen pictures: `cargo run --release --example save_bench`.
+//! Times `save_png` on full-screen RGB and RGBA pictures: `cargo run --release --example save_bench`.
 //! Writes into a scratch folder under the system temp dir and removes it afterwards.
 
 use std::time::Instant;
 
 use chrono::NaiveDate;
 use cosmic_ext_astrograph::geometry::PixelRect;
-use cosmic_ext_astrograph::save::{RgbImage, save_png};
+use cosmic_ext_astrograph::save::{Pixels, save_png};
 
 fn noise(w: usize, h: usize) -> Vec<u8> {
     let mut x: u64 = 0x2545F4914F6CDD1D;
@@ -54,27 +54,47 @@ fn main() {
         .unwrap();
     for (w, h) in [(3440usize, 1440usize), (5120, 2160)] {
         for (name, data) in [("noise", noise(w, h)), ("desktop", desktop(w, h))] {
-            let img = RgbImage {
-                width: w as u32,
-                height: h as u32,
-                data: &data,
-            };
-            let mut ms = Vec::new();
-            let mut bytes = 0;
-            for _ in 0..8 {
-                let t = Instant::now();
-                let saved =
-                    save_png(&img, PixelRect::new(0, 0, w as u32, h as u32), &dir, &time).unwrap();
-                ms.push(t.elapsed().as_secs_f64() * 1000.0);
-                bytes = saved.png.len();
+            let rgba: Vec<u8> = data
+                .chunks_exact(3)
+                .flat_map(|p| [p[0], p[1], p[2], 255])
+                .collect();
+            let rect = PixelRect::new(0, 0, w as u32, h as u32);
+            for (label, pixels) in [
+                (
+                    "rgb ",
+                    Pixels {
+                        width: w as u32,
+                        height: h as u32,
+                        channels: 3,
+                        data: &data,
+                    },
+                ),
+                (
+                    "rgba",
+                    Pixels {
+                        width: w as u32,
+                        height: h as u32,
+                        channels: 4,
+                        data: &rgba,
+                    },
+                ),
+            ] {
+                let mut ms = Vec::new();
+                let mut bytes = 0;
+                for _ in 0..8 {
+                    let t = Instant::now();
+                    let saved = save_png(pixels, rect, &dir, &time).unwrap();
+                    ms.push(t.elapsed().as_secs_f64() * 1000.0);
+                    bytes = saved.png.len();
+                }
+                ms.sort_by(f64::total_cmp);
+                println!(
+                    "{w}x{h} {name} {label}: median {:.0} ms, worst {:.0} ms, {} KiB",
+                    ms[ms.len() / 2],
+                    ms[ms.len() - 1],
+                    bytes / 1024
+                );
             }
-            ms.sort_by(f64::total_cmp);
-            println!(
-                "{w}x{h} {name}: median {:.0} ms, worst {:.0} ms, {} KiB",
-                ms[ms.len() / 2],
-                ms[ms.len() - 1],
-                bytes / 1024
-            );
             let _ = std::fs::remove_dir_all(&dir);
         }
     }

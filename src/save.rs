@@ -19,6 +19,38 @@ pub struct RgbImage<'a> {
     pub data: &'a [u8],
 }
 
+/// An upright picture of 8-bit pixels with 3 (RGB) or 4 (RGBA, straight alpha) bytes each, rows top to bottom
+/// with no padding. Every saving function takes anything that converts into this.
+#[derive(Clone, Copy, Debug)]
+pub struct Pixels<'a> {
+    pub width: u32,
+    pub height: u32,
+    pub channels: u8,
+    pub data: &'a [u8],
+}
+
+impl<'a> From<RgbImage<'a>> for Pixels<'a> {
+    fn from(img: RgbImage<'a>) -> Self {
+        Pixels {
+            width: img.width,
+            height: img.height,
+            channels: 3,
+            data: img.data,
+        }
+    }
+}
+
+impl<'a> From<&'a crate::capture::Image> for Pixels<'a> {
+    fn from(img: &'a crate::capture::Image) -> Self {
+        Pixels {
+            width: img.width,
+            height: img.height,
+            channels: img.channels,
+            data: &img.data,
+        }
+    }
+}
+
 /// What a save produced.
 #[derive(Debug)]
 pub struct Saved {
@@ -32,10 +64,14 @@ fn invalid(msg: &str) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidInput, msg.to_owned())
 }
 
-/// The rows of `rect` as one run of RGB bytes, borrowed when the rectangle spans the full width.
-fn crop<'a>(img: &RgbImage<'a>, rect: PixelRect) -> io::Result<Cow<'a, [u8]>> {
+/// The rows of `rect` as one run of pixel bytes, borrowed when the rectangle spans the full width.
+fn crop<'a>(img: &Pixels<'a>, rect: PixelRect) -> io::Result<Cow<'a, [u8]>> {
+    if img.channels != 3 && img.channels != 4 {
+        return Err(invalid("pictures have 3 or 4 channels"));
+    }
+    let ch = img.channels as usize;
     let (w, h) = (img.width as usize, img.height as usize);
-    if img.data.len() != w * h * 3 {
+    if img.data.len() != w * h * ch {
         return Err(invalid("picture size does not match its pixels"));
     }
     if !rect.fits_in(img.width, img.height) {
@@ -48,22 +84,28 @@ fn crop<'a>(img: &RgbImage<'a>, rect: PixelRect) -> io::Result<Cow<'a, [u8]>> {
         rect.h as usize,
     );
     if rw == w {
-        return Ok(Cow::Borrowed(&img.data[y * w * 3..(y + rh) * w * 3]));
+        return Ok(Cow::Borrowed(&img.data[y * w * ch..(y + rh) * w * ch]));
     }
-    let mut out = Vec::with_capacity(rw * rh * 3);
+    let mut out = Vec::with_capacity(rw * rh * ch);
     for row in y..y + rh {
-        let start = (row * w + x) * 3;
-        out.extend_from_slice(&img.data[start..start + rw * 3]);
+        let start = (row * w + x) * ch;
+        out.extend_from_slice(&img.data[start..start + rw * ch]);
     }
     Ok(Cow::Owned(out))
 }
 
-/// Encodes the part of `img` inside `rect` as a PNG: 8-bit RGB, fast compression, no text or other metadata.
-pub fn encode_png(img: &RgbImage, rect: PixelRect) -> io::Result<Vec<u8>> {
-    let pixels = crop(img, rect)?;
+/// Encodes the part of `img` inside `rect` as a PNG: 8-bit RGB or RGBA, fast compression, no text or other
+/// metadata.
+pub fn encode_png<'a>(img: impl Into<Pixels<'a>>, rect: PixelRect) -> io::Result<Vec<u8>> {
+    let img = img.into();
+    let pixels = crop(&img, rect)?;
     let mut out = Vec::with_capacity(pixels.len() / 2 + 1024);
     let mut enc = png::Encoder::new(&mut out, rect.w, rect.h);
-    enc.set_color(png::ColorType::Rgb);
+    enc.set_color(if img.channels == 4 {
+        png::ColorType::Rgba
+    } else {
+        png::ColorType::Rgb
+    });
     enc.set_depth(png::BitDepth::Eight);
     enc.set_compression(png::Compression::Fast);
     let mut writer = enc.write_header().map_err(io::Error::other)?;
@@ -75,22 +117,27 @@ pub fn encode_png(img: &RgbImage, rect: PixelRect) -> io::Result<Vec<u8>> {
 /// Saves the part of `img` inside `rect` into `dir` under the name for `time`, creating `dir` if needed.
 /// The bytes go to a hidden temp file first and take their final name only when complete, without replacing
 /// an existing file. On any error nothing is left behind.
-pub fn save_png(
-    img: &RgbImage,
+pub fn save_png<'a>(
+    img: impl Into<Pixels<'a>>,
     rect: PixelRect,
     dir: &Path,
     time: &NaiveDateTime,
 ) -> io::Result<Saved> {
     let png = encode_png(img, rect)?;
-    let path = write_new(dir, time, &png, |from, to| fs::hard_link(from, to))?;
+    let path = save_encoded(&png, dir, time)?;
     Ok(Saved {
         path: Some(path),
         png,
     })
 }
 
+/// Gives already encoded PNG bytes their file in `dir`; see [`save_png`].
+pub fn save_encoded(png: &[u8], dir: &Path, time: &NaiveDateTime) -> io::Result<PathBuf> {
+    write_new(dir, time, png, |from, to| fs::hard_link(from, to))
+}
+
 /// Encodes for the clipboard only.
-pub fn png_only(img: &RgbImage, rect: PixelRect) -> io::Result<Saved> {
+pub fn png_only<'a>(img: impl Into<Pixels<'a>>, rect: PixelRect) -> io::Result<Saved> {
     Ok(Saved {
         path: None,
         png: encode_png(img, rect)?,
@@ -201,7 +248,7 @@ mod tests {
 
     #[test]
     fn a_crop_has_exactly_the_pixels_inside_the_rect() {
-        let png = encode_png(&img(), PixelRect::new(1, 1, 2, 2)).unwrap();
+        let png = encode_png(img(), PixelRect::new(1, 1, 2, 2)).unwrap();
         let (w, h, color, depth, pixels) = decode(&png);
         assert_eq!(
             (w, h, color, depth),
@@ -215,7 +262,7 @@ mod tests {
 
     #[test]
     fn a_full_width_crop_takes_whole_rows() {
-        let png = encode_png(&img(), PixelRect::new(0, 1, 4, 1)).unwrap();
+        let png = encode_png(img(), PixelRect::new(0, 1, 4, 1)).unwrap();
         let (w, h, _, _, pixels) = decode(&png);
         assert_eq!((w, h), (4, 1));
         assert_eq!(pixels, IMG4X3[12..24].to_vec());
@@ -223,20 +270,20 @@ mod tests {
 
     #[test]
     fn the_whole_picture_round_trips() {
-        let (w, h, _, _, pixels) = decode(&encode_png(&img(), PixelRect::new(0, 0, 4, 3)).unwrap());
+        let (w, h, _, _, pixels) = decode(&encode_png(img(), PixelRect::new(0, 0, 4, 3)).unwrap());
         assert_eq!((w, h), (4, 3));
         assert_eq!(pixels, IMG4X3.to_vec());
     }
 
     #[test]
     fn a_single_corner_pixel_crops_correctly() {
-        let (_, _, _, _, pixels) = decode(&encode_png(&img(), PixelRect::new(3, 2, 1, 1)).unwrap());
+        let (_, _, _, _, pixels) = decode(&encode_png(img(), PixelRect::new(3, 2, 1, 1)).unwrap());
         assert_eq!(pixels, vec![23, 123, 223]);
     }
 
     #[test]
     fn the_file_carries_no_metadata_chunks() {
-        let png = encode_png(&img(), PixelRect::new(0, 0, 4, 3)).unwrap();
+        let png = encode_png(img(), PixelRect::new(0, 0, 4, 3)).unwrap();
         assert_eq!(chunk_types(&png), vec!["IHDR", "IDAT", "IEND"]);
     }
 
@@ -249,7 +296,7 @@ mod tests {
             PixelRect::new(4, 0, 1, 1),
         ] {
             assert_eq!(
-                encode_png(&img(), rect).unwrap_err().kind(),
+                encode_png(img(), rect).unwrap_err().kind(),
                 io::ErrorKind::InvalidInput,
                 "{rect:?}"
             );
@@ -263,14 +310,14 @@ mod tests {
             height: 3,
             data: &IMG4X3[..35],
         };
-        assert!(encode_png(&short, PixelRect::new(0, 0, 1, 1)).is_err());
+        assert!(encode_png(short, PixelRect::new(0, 0, 1, 1)).is_err());
     }
 
     #[test]
     fn save_writes_the_named_file_with_the_returned_bytes() {
         let tmp = tempfile::tempdir().unwrap();
         let dir = tmp.path().join("Pictures").join("Screenshots");
-        let saved = save_png(&img(), PixelRect::new(1, 0, 2, 3), &dir, &time()).unwrap();
+        let saved = save_png(img(), PixelRect::new(1, 0, 2, 3), &dir, &time()).unwrap();
         let path = saved.path.unwrap();
         assert_eq!(path, dir.join("Screenshot 2026-12-18 at 20.42.10.png"));
         assert_eq!(fs::read(&path).unwrap(), saved.png);
@@ -280,8 +327,8 @@ mod tests {
     #[test]
     fn a_second_save_in_the_same_second_gets_a_new_name_and_keeps_the_first() {
         let tmp = tempfile::tempdir().unwrap();
-        let a = save_png(&img(), PixelRect::new(0, 0, 1, 1), tmp.path(), &time()).unwrap();
-        let b = save_png(&img(), PixelRect::new(1, 1, 2, 2), tmp.path(), &time()).unwrap();
+        let a = save_png(img(), PixelRect::new(0, 0, 1, 1), tmp.path(), &time()).unwrap();
+        let b = save_png(img(), PixelRect::new(1, 1, 2, 2), tmp.path(), &time()).unwrap();
         assert_eq!(fs::read(a.path.unwrap()).unwrap(), a.png);
         assert_eq!(
             files(tmp.path()),
@@ -303,7 +350,7 @@ mod tests {
                 let dir = dir.clone();
                 std::thread::spawn(move || {
                     let saved =
-                        save_png(&img(), PixelRect::new(i % 4, 0, 1, 1), &dir, &time()).unwrap();
+                        save_png(img(), PixelRect::new(i % 4, 0, 1, 1), &dir, &time()).unwrap();
                     (saved.path.unwrap(), saved.png)
                 })
             })
@@ -318,7 +365,7 @@ mod tests {
     #[test]
     fn a_refused_region_leaves_no_file() {
         let tmp = tempfile::tempdir().unwrap();
-        assert!(save_png(&img(), PixelRect::new(3, 0, 2, 1), tmp.path(), &time()).is_err());
+        assert!(save_png(img(), PixelRect::new(3, 0, 2, 1), tmp.path(), &time()).is_err());
         assert_eq!(files(tmp.path()), Vec::<String>::new());
     }
 
@@ -329,7 +376,7 @@ mod tests {
         let dir = tmp.path().join("ro");
         fs::create_dir(&dir).unwrap();
         fs::set_permissions(&dir, fs::Permissions::from_mode(0o555)).unwrap();
-        let result = save_png(&img(), PixelRect::new(0, 0, 1, 1), &dir, &time());
+        let result = save_png(img(), PixelRect::new(0, 0, 1, 1), &dir, &time());
         fs::set_permissions(&dir, fs::Permissions::from_mode(0o755)).unwrap();
         assert!(result.is_err());
         assert_eq!(files(&dir), Vec::<String>::new());
@@ -342,7 +389,7 @@ mod tests {
         fs::write(&file, b"x").unwrap();
         assert!(
             save_png(
-                &img(),
+                img(),
                 PixelRect::new(0, 0, 1, 1),
                 &file.join("sub"),
                 &time()
@@ -375,8 +422,80 @@ mod tests {
 
     #[test]
     fn png_only_writes_no_file() {
-        let saved = png_only(&img(), PixelRect::new(0, 0, 2, 2)).unwrap();
+        let saved = png_only(img(), PixelRect::new(0, 0, 2, 2)).unwrap();
         assert_eq!(saved.path, None);
         assert_eq!(decode(&saved.png).0, 2);
+    }
+
+    /// 3 x 2 RGBA: pixel (c, r) is (c, r, 50, 200 + 10c + r), written out.
+    const RGBA3X2: [u8; 24] = [
+        0, 0, 50, 200, 1, 0, 50, 210, 2, 0, 50, 220, //
+        0, 1, 50, 201, 1, 1, 50, 211, 2, 1, 50, 221,
+    ];
+
+    fn rgba() -> Pixels<'static> {
+        Pixels {
+            width: 3,
+            height: 2,
+            channels: 4,
+            data: &RGBA3X2,
+        }
+    }
+
+    #[test]
+    fn an_rgba_crop_keeps_four_channels_and_straight_alpha() {
+        let png = encode_png(rgba(), PixelRect::new(1, 0, 2, 2)).unwrap();
+        let mut reader = png::Decoder::new(io::Cursor::new(&png))
+            .read_info()
+            .unwrap();
+        let mut buf = vec![0; reader.output_buffer_size().unwrap()];
+        let info = reader.next_frame(&mut buf).unwrap();
+        assert_eq!(
+            (info.width, info.height, info.color_type, info.bit_depth),
+            (2, 2, png::ColorType::Rgba, png::BitDepth::Eight)
+        );
+        assert_eq!(
+            buf[..info.buffer_size()].to_vec(),
+            vec![1, 0, 50, 210, 2, 0, 50, 220, 1, 1, 50, 211, 2, 1, 50, 221]
+        );
+        assert_eq!(chunk_types(&png), vec!["IHDR", "IDAT", "IEND"]);
+    }
+
+    #[test]
+    fn a_full_width_rgba_crop_takes_whole_rows() {
+        let (_, _, color, _, pixels) =
+            decode(&encode_png(rgba(), PixelRect::new(0, 1, 3, 1)).unwrap());
+        assert_eq!(color, png::ColorType::Rgba);
+        assert_eq!(pixels, RGBA3X2[12..].to_vec());
+    }
+
+    #[test]
+    fn rgba_pixels_of_the_wrong_length_or_channel_count_are_refused() {
+        let short = Pixels {
+            data: &RGBA3X2[..23],
+            ..rgba()
+        };
+        assert!(encode_png(short, PixelRect::new(0, 0, 1, 1)).is_err());
+        let five = Pixels {
+            channels: 5,
+            data: &[0; 30],
+            ..rgba()
+        };
+        assert!(encode_png(five, PixelRect::new(0, 0, 1, 1)).is_err());
+        // An RGBA buffer described as RGB does not fit its own size.
+        let lying = Pixels {
+            channels: 3,
+            ..rgba()
+        };
+        assert!(encode_png(lying, PixelRect::new(0, 0, 1, 1)).is_err());
+    }
+
+    #[test]
+    fn an_rgba_picture_saves_to_its_file() {
+        let tmp = tempfile::tempdir().unwrap();
+        let saved = save_png(rgba(), PixelRect::new(0, 0, 3, 2), tmp.path(), &time()).unwrap();
+        let (_, _, color, _, pixels) = decode(&fs::read(saved.path.unwrap()).unwrap());
+        assert_eq!(color, png::ColorType::Rgba);
+        assert_eq!(pixels, RGBA3X2.to_vec());
     }
 }
