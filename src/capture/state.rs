@@ -11,6 +11,7 @@ use cosmic_protocols::toplevel_info::v1::client::{
 };
 use std::collections::HashMap;
 use std::os::fd::{AsFd, OwnedFd};
+use std::time::{Duration, Instant};
 use wayland_client::protocol::{
     wl_buffer::WlBuffer,
     wl_callback::{self, WlCallback},
@@ -49,6 +50,14 @@ use wayland_protocols::xdg::xdg_output::zv1::client::{
     zxdg_output_v1::{self, ZxdgOutputV1},
 };
 
+/// How long after it appears a window is still worth waiting for.
+pub(super) const GRACE: Duration = Duration::from_secs(2);
+
+/// Whether a window of this age that is or is not described yet is worth waiting for.
+pub(super) fn needs_wait(described: bool, age: Duration) -> bool {
+    !described && age < GRACE
+}
+
 /// A screen as the compositor describes it.
 pub(super) struct Output {
     pub global: u32,
@@ -75,6 +84,12 @@ pub(super) struct Toplevel {
     /// Rectangle in each screen's logical coordinates, by the screen's global name.
     pub geometry: Vec<(u32, Rect)>,
     pub workspaces: Vec<ObjectId>,
+    /// When the compositor announced the window.
+    pub born: Instant,
+    /// A state report arrived, so the next `done` of the info object completes the description.
+    got_state: bool,
+    /// State, geometry and workspaces are known: the compositor has finished its first report.
+    pub described: bool,
 }
 
 struct Workspace {
@@ -169,6 +184,14 @@ impl State {
     /// Rank of a window in the most-recently-used list, smaller is more recent.
     pub fn mru_rank(&self, toplevel: &Toplevel) -> usize {
         self.mru.rank(&toplevel.ext.id())
+    }
+
+    /// Whether a window the compositor announced less than `GRACE` ago has not been described yet. Older ones
+    /// that never got a description are not waited for.
+    pub fn awaiting_description(&self, now: Instant) -> bool {
+        self.toplevels
+            .iter()
+            .any(|t| needs_wait(t.described, now.saturating_duration_since(t.born)))
     }
 
     pub fn workspace_active(&self, id: &ObjectId) -> bool {
@@ -673,6 +696,9 @@ impl Dispatch<ExtForeignToplevelListV1, ()> for State {
                 activated: false,
                 geometry: Vec::new(),
                 workspaces: Vec::new(),
+                born: Instant::now(),
+                got_state: false,
+                described: false,
             });
             state.generation += 1;
         }
@@ -707,13 +733,19 @@ impl Dispatch<ExtForeignToplevelHandleV1, ()> for State {
 
 impl Dispatch<ZcosmicToplevelInfoV1, ()> for State {
     fn event(
-        _: &mut Self,
+        state: &mut Self,
         _: &ZcosmicToplevelInfoV1,
-        _: zcosmic_toplevel_info_v1::Event,
+        event: zcosmic_toplevel_info_v1::Event,
         _: &(),
         _: &Connection,
         _: &QueueHandle<Self>,
     ) {
+        // `done` closes a batch of updates: every window that reported its state in it is now described.
+        if let zcosmic_toplevel_info_v1::Event::Done = event {
+            for toplevel in state.toplevels.iter_mut().filter(|t| t.got_state) {
+                toplevel.described = true;
+            }
+        }
     }
 
     // The version 1 `toplevel` event is never sent at version 2 and above, but its child still needs a type.
@@ -741,6 +773,7 @@ impl Dispatch<ZcosmicToplevelHandleV1, ObjectId> for State {
                         .any(|b| u32::from_ne_bytes([b[0], b[1], b[2], b[3]]) == wanted as u32)
                 };
                 let toplevel = &mut state.toplevels[i];
+                toplevel.got_state = true;
                 toplevel.minimized = has(zcosmic_toplevel_handle_v1::State::Minimized);
                 let activated = has(zcosmic_toplevel_handle_v1::State::Activated);
                 let became_active = activated && !toplevel.activated;

@@ -44,18 +44,22 @@ pub fn run() -> i32 {
         libc::mallopt(libc::M_TRIM_THRESHOLD, 1024 * 1024);
     }
     crate::log!("service starting, pid {}", std::process::id());
+    let notifier = Arc::new(DBusNotifier::session());
+    let overlay = Arc::new(OverlaySelector::start(
+        OverlayConfig::default(),
+        Deps::default_settings_path(&dirs),
+        notifier.clone(),
+        Box::new(server::request_stop),
+    ));
     let service = Service::new(Deps {
-        selector: Some(Arc::new(OverlaySelector::start(
-            OverlayConfig::default(),
-            Deps::default_settings_path(&dirs),
-        ))),
-        screens: Box::new(LiveScreens::default()),
+        selector: Some(overlay.clone()),
+        screens: Box::new(LiveScreens::new(overlay)),
         clipboard: Arc::new(Clipboard {
             only: std::env::var("ASTROGRAPH_DATA_CONTROL")
                 .ok()
                 .and_then(|w| Protocol::parse(&w)),
         }),
-        notifier: Arc::new(DBusNotifier::session()),
+        notifier,
         settings_path: Deps::default_settings_path(&dirs),
         dirs,
         clock: || chrono::Local::now().naive_local(),

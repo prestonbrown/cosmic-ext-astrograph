@@ -1,44 +1,30 @@
-//! The real screen source: one lazily opened connection to the compositor, opened again after it breaks.
+//! The real screen source: whole-screen captures and the focused window's screen, answered by the overlay's
+//! thread. That thread reads the compositor's events as they arrive, so the window list is current when a request
+//! comes in, and there is one connection to the compositor, not two.
 
-use crate::capture::{Capturer, Error, ScreenResult};
+use std::sync::Arc;
+
+use crate::capture::{ActiveScreens, Error, ScreenResult};
+use crate::overlay::OverlaySelector;
 
 use super::ScreenSource;
 
-#[derive(Default)]
 pub struct LiveScreens {
-    capturer: Option<Capturer>,
+    overlay: Arc<OverlaySelector>,
 }
 
 impl LiveScreens {
-    fn capturer(&mut self) -> Result<&mut Capturer, Error> {
-        if self.capturer.is_none() {
-            self.capturer = Some(Capturer::connect()?);
-        }
-        Ok(self.capturer.as_mut().expect("just set"))
-    }
-
-    /// Forgets a connection that broke so the next request opens a new one.
-    fn drop_if_broken(&mut self, e: &Error) {
-        if matches!(
-            e,
-            Error::Connection(_) | Error::TimedOut | Error::Connect(_)
-        ) {
-            self.capturer = None;
-        }
+    pub fn new(overlay: Arc<OverlaySelector>) -> LiveScreens {
+        LiveScreens { overlay }
     }
 }
 
 impl ScreenSource for LiveScreens {
     fn screens(&mut self, pointer: bool) -> Result<Vec<ScreenResult>, Error> {
-        let result = self.capturer()?.screens(pointer);
-        if let Err(e) = &result {
-            self.drop_if_broken(e);
-        }
-        result
+        self.overlay.screens(pointer)
     }
 
-    fn active_screen(&mut self) -> Option<String> {
-        let windows = self.capturer.as_mut()?.windows().ok()?;
-        windows.into_iter().find(|w| w.active).map(|w| w.screen)
+    fn active_screens(&mut self) -> ActiveScreens {
+        self.overlay.active_screens()
     }
 }

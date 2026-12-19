@@ -1,23 +1,31 @@
 //! The service's [`Selector`] on top of the overlay: one long-lived overlay on its own thread, started with the
 //! service so the window list is already known when the first key press arrives.
 //!
-//! The thread keeps the compositor connection. While no selection runs it reads what the compositor sends, so
-//! nothing piles up, and it makes a new connection when the old one is gone.
+//! The thread owns the only compositor connection. It reads what the compositor sends the moment it arrives, so
+//! the windows and their screens are current when a request comes in, and it answers whole-screen captures too.
+//! It makes a new connection when the old one is gone, and tells the service when the compositor stays away.
 
 use super::{Action, Config, Ended, Error, Finished, Host, Options, Overlay, Remembered, Request};
-use crate::capture::{self, Picture};
+use crate::capture::{self, ActiveScreens, Picture, ScreenResult};
 use crate::keys;
+use crate::notify::Notifier;
 use crate::portal;
 use crate::select::{Mode, Outcome};
 use crate::service::selector::{SelectError, Selected, Selector};
 use crate::settings::{self, SaveTo, Settings};
-use std::path::PathBuf;
-use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, SyncSender, channel, sync_channel};
+use std::os::fd::{AsRawFd, FromRawFd, OwnedFd, RawFd};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{Receiver, Sender, SyncSender, TryRecvError, channel, sync_channel};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-/// How often an idle overlay reads what the compositor sent.
+/// The longest an idle overlay waits for the compositor before looking at its own state again.
 const IDLE_TURN: Duration = Duration::from_secs(1);
+/// How long a request waits for the overlay thread to answer a whole-screen capture.
+const CAPTURE_WAIT: Duration = Duration::from_secs(10);
+/// How long the folder chooser may stay open without an answer.
+const CHOOSER_LIMIT: Duration = Duration::from_secs(300);
 /// How many times a selection starts again because a screen came or went while it opened.
 const SCREEN_CHANGE_RETRIES: u32 = 2;
 
@@ -27,6 +35,154 @@ struct Job {
     mode: Mode,
     settings: Settings,
     reply: SyncSender<Reply>,
+}
+
+/// What the overlay thread is asked to do.
+enum Task {
+    Select(Job),
+    Screens {
+        pointer: bool,
+        reply: SyncSender<Result<Vec<ScreenResult>, capture::Error>>,
+    },
+    Active {
+        reply: SyncSender<ActiveScreens>,
+    },
+}
+
+/// Wakes the overlay thread when a task is waiting, while it sleeps on the compositor's socket.
+struct Bell(OwnedFd);
+
+impl Bell {
+    fn new() -> std::io::Result<Bell> {
+        let fd = unsafe { libc::eventfd(0, libc::EFD_CLOEXEC | libc::EFD_NONBLOCK) };
+        if fd < 0 {
+            return Err(std::io::Error::last_os_error());
+        }
+        Ok(Bell(unsafe { OwnedFd::from_raw_fd(fd) }))
+    }
+
+    fn ring(&self) {
+        let one = 1u64.to_ne_bytes();
+        unsafe { libc::write(self.0.as_raw_fd(), one.as_ptr().cast(), 8) };
+    }
+
+    fn clear(&self) {
+        let mut buf = [0u8; 8];
+        unsafe { libc::read(self.0.as_raw_fd(), buf.as_mut_ptr().cast(), 8) };
+    }
+
+    fn fd(&self) -> RawFd {
+        self.0.as_raw_fd()
+    }
+
+    /// Waits until the bell rings or `timeout` passes.
+    fn sleep(&self, timeout: Duration) {
+        super::wait_fd(self.fd(), timeout);
+    }
+}
+
+/// How long the compositor has been missing, to tell a short hiccup from a session that is over.
+struct Absence {
+    since: Option<Instant>,
+    limit: Duration,
+}
+
+impl Absence {
+    fn new(limit: Duration) -> Absence {
+        Absence { since: None, limit }
+    }
+
+    /// A connection attempt failed at `now`. `true` once the compositor has been gone for the whole limit.
+    fn failed(&mut self, now: Instant) -> bool {
+        let since = *self.since.get_or_insert(now);
+        now.saturating_duration_since(since) >= self.limit
+    }
+
+    fn connected(&mut self) {
+        self.since = None;
+    }
+}
+
+/// How the overlay thread paces itself.
+#[derive(Clone, Copy)]
+pub struct Timing {
+    /// Time between connection attempts while the compositor is missing.
+    pub retry: Duration,
+    /// How long the compositor may be missing before the service gives up.
+    pub gone_after: Duration,
+}
+
+impl Default for Timing {
+    fn default() -> Self {
+        Timing {
+            retry: Duration::from_secs(1),
+            gone_after: Duration::from_secs(20),
+        }
+    }
+}
+
+/// Runs the folder chooser away from the overlay thread, one at a time.
+struct Chooser {
+    busy: Arc<AtomicBool>,
+    settings_path: PathBuf,
+    notifier: Arc<dyn Notifier>,
+    choose: Arc<dyn Fn() -> Result<Option<PathBuf>, String> + Send + Sync>,
+}
+
+impl Chooser {
+    /// Opens the chooser on a thread of its own. `false` when one is already open.
+    fn open(&self) -> bool {
+        if self.busy.swap(true, Ordering::SeqCst) {
+            crate::log!("the folder chooser is already open");
+            return false;
+        }
+        let busy = self.busy.clone();
+        let settings_path = self.settings_path.clone();
+        let notifier = self.notifier.clone();
+        let choose = self.choose.clone();
+        let spawned = std::thread::Builder::new()
+            .name("chooser".into())
+            .spawn(move || {
+                match choose() {
+                    Ok(Some(path)) => {
+                        crate::log!("save folder chosen");
+                        if let Err(e) = settings::update(&settings_path, |s| {
+                            s.save_to = SaveTo::Folder(path)
+                        }) {
+                            crate::log!("settings were not saved: {:?}", e.kind());
+                            notifier.failure(
+                                "Could not keep the folder",
+                                "The settings could not be saved.",
+                            );
+                        }
+                    }
+                    Ok(None) => crate::log!("the folder chooser was canceled"),
+                    Err(e) => {
+                        crate::log!("the folder chooser failed: {e}");
+                        notifier.failure(
+                            "Could not choose a folder",
+                            "The folder chooser did not open or did not answer.",
+                        );
+                    }
+                }
+                busy.store(false, Ordering::SeqCst);
+            });
+        if spawned.is_err() {
+            self.busy.store(false, Ordering::SeqCst);
+        }
+        spawned.is_ok()
+    }
+}
+
+/// The settings now on disk, or `fallback` when they cannot be read. A selection that opens again uses the
+/// options the user changed in the toolbar since the first opening.
+fn latest_settings(path: &Path, fallback: &Settings) -> Settings {
+    let loaded = Settings::load(path);
+    if loaded.unreadable.is_some() {
+        fallback.clone()
+    } else {
+        loaded.settings
+    }
 }
 
 /// Remembers an abort that arrives before the call it is meant for has started.
@@ -50,63 +206,132 @@ impl Aborter {
         }
     }
 
-    /// A call is about to run with this handle; an abort made earlier applies to it.
+    /// A call is about to run with this handle; an abort made earlier applies to it, and one that nobody
+    /// asked for does not.
     fn begin(&self, handle: super::AbortHandle) {
         let mut s = self.state.lock().unwrap();
         if s.pending {
             handle.abort();
+        } else {
+            handle.clear();
         }
         s.handle = Some(handle);
     }
 
+    /// The call is over: whatever abort reached it is spent.
     fn end(&self) {
         let mut s = self.state.lock().unwrap();
         s.pending = false;
-        s.handle = None;
+        if let Some(h) = s.handle.take() {
+            h.clear();
+        }
     }
 }
 
 pub struct OverlaySelector {
-    jobs: Sender<Job>,
+    tasks: Sender<Task>,
+    bell: Arc<Bell>,
     abort: Arc<Aborter>,
 }
 
 impl OverlaySelector {
     /// Starts the overlay thread. The compositor connection is made on that thread, and again whenever it is
-    /// needed and missing. Changes made in the toolbar are saved to `settings_path`.
-    pub fn start(config: Config, settings_path: PathBuf) -> OverlaySelector {
-        let (jobs, queue) = channel();
-        let abort = Arc::new(Aborter::default());
-        let worker = Worker {
+    /// needed and missing. Changes made in the toolbar are saved to `settings_path`. `on_gone` is called once
+    /// when the compositor has been missing for too long.
+    pub fn start(
+        config: Config,
+        settings_path: PathBuf,
+        notifier: Arc<dyn Notifier>,
+        on_gone: Box<dyn Fn() + Send>,
+    ) -> OverlaySelector {
+        OverlaySelector::start_with(
             config,
             settings_path,
+            notifier,
+            on_gone,
+            Timing::default(),
+            Arc::new(|| portal::choose_folder("Folder for screenshots", CHOOSER_LIMIT)),
+        )
+    }
+
+    pub fn start_with(
+        config: Config,
+        settings_path: PathBuf,
+        notifier: Arc<dyn Notifier>,
+        on_gone: Box<dyn Fn() + Send>,
+        timing: Timing,
+        choose: Arc<dyn Fn() -> Result<Option<PathBuf>, String> + Send + Sync>,
+    ) -> OverlaySelector {
+        let (tasks, queue) = channel();
+        let abort = Arc::new(Aborter::default());
+        let bell = Arc::new(Bell::new().expect("make the overlay thread's bell"));
+        let worker = Worker {
+            config,
+            chooser: Chooser {
+                busy: Arc::default(),
+                settings_path: settings_path.clone(),
+                notifier,
+                choose,
+            },
+            settings_path,
             abort: abort.clone(),
+            bell: bell.clone(),
             overlay: None,
+            absence: Absence::new(timing.gone_after),
+            timing,
+            on_gone,
+            gone: false,
         };
         std::thread::Builder::new()
             .name("overlay".into())
             .spawn(move || worker.run(queue))
             .expect("start the overlay thread");
-        OverlaySelector { jobs, abort }
+        OverlaySelector { tasks, bell, abort }
+    }
+
+    fn send(&self, task: Task) -> bool {
+        let sent = self.tasks.send(task).is_ok();
+        self.bell.ring();
+        sent
+    }
+
+    /// Captures every screen on the overlay's connection.
+    pub fn screens(&self, pointer: bool) -> Result<Vec<ScreenResult>, capture::Error> {
+        let (reply, wait) = sync_channel(1);
+        if !self.send(Task::Screens { pointer, reply }) {
+            return Err(capture::Error::Stopped);
+        }
+        wait.recv_timeout(CAPTURE_WAIT)
+            .unwrap_or(Err(capture::Error::Stopped))
+    }
+
+    /// The screens of the focused window now and of the one that last had focus.
+    pub fn active_screens(&self) -> ActiveScreens {
+        let (reply, wait) = sync_channel(1);
+        if !self.send(Task::Active { reply }) {
+            return ActiveScreens::default();
+        }
+        wait.recv_timeout(CAPTURE_WAIT).unwrap_or_default()
     }
 }
 
 impl Selector for OverlaySelector {
     fn select(&self, mode: Mode, settings: &Settings) -> Reply {
         let (reply, wait) = sync_channel(1);
-        self.jobs
-            .send(Job {
-                mode,
-                settings: settings.clone(),
-                reply,
-            })
-            .map_err(|_| SelectError::Failed("the overlay thread is gone".into()))?;
+        if !self.send(Task::Select(Job {
+            mode,
+            settings: settings.clone(),
+            reply,
+        })) {
+            return Err(SelectError::Failed("the overlay thread is gone".into()));
+        }
         wait.recv()
             .unwrap_or_else(|_| Err(SelectError::Failed("the overlay thread stopped".into())))
     }
 
     fn abort(&self) {
         self.abort.abort();
+        self.bell.ring();
     }
 }
 
@@ -114,7 +339,13 @@ struct Worker {
     config: Config,
     settings_path: PathBuf,
     abort: Arc<Aborter>,
+    bell: Arc<Bell>,
     overlay: Option<Overlay>,
+    chooser: Chooser,
+    absence: Absence,
+    timing: Timing,
+    on_gone: Box<dyn Fn() + Send>,
+    gone: bool,
 }
 
 /// What the toolbar asks of the service while the selection is open: keep an option, set up the keys.
@@ -178,18 +409,85 @@ impl Host for Bridge {
 }
 
 impl Worker {
-    fn run(mut self, queue: Receiver<Job>) {
+    fn run(mut self, queue: Receiver<Task>) {
         self.connect();
         loop {
-            match queue.recv_timeout(IDLE_TURN) {
-                Ok(job) => {
-                    let result = self.select(&job);
-                    self.abort.end();
-                    let _ = job.reply.send(result);
+            // Cleared before the queue is looked at, so a task that arrives meanwhile is not slept through.
+            self.bell.clear();
+            loop {
+                match queue.try_recv() {
+                    Ok(task) => self.guarded(task),
+                    Err(TryRecvError::Empty) => break,
+                    Err(TryRecvError::Disconnected) => return,
                 }
-                Err(RecvTimeoutError::Timeout) => self.idle(),
-                Err(RecvTimeoutError::Disconnected) => return,
             }
+            self.wait();
+        }
+    }
+
+    /// Runs a task so that a panic in it costs that task and the connection, not the thread.
+    fn guarded(&mut self, task: Task) {
+        let caught = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| self.task(task)));
+        if caught.is_err() {
+            crate::log!("the overlay thread panicked; starting from a new connection");
+            self.overlay = None;
+        }
+    }
+
+    fn task(&mut self, task: Task) {
+        match task {
+            Task::Select(job) => {
+                let result = self.select(&job);
+                self.abort.end();
+                let _ = job.reply.send(result);
+            }
+            Task::Screens { pointer, reply } => {
+                let _ = reply.send(self.screens(pointer));
+            }
+            Task::Active { reply } => {
+                let _ = reply.send(self.active_screens());
+            }
+        }
+    }
+
+    fn screens(&mut self, pointer: bool) -> Result<Vec<ScreenResult>, capture::Error> {
+        if !self.connect() {
+            return Err(capture::Error::Connect(
+                "no connection to the compositor".into(),
+            ));
+        }
+        let result = self
+            .overlay
+            .as_mut()
+            .expect("connected")
+            .capturer()
+            .screens(pointer);
+        if let Err(e) = &result {
+            self.drop_if_broken(e);
+        }
+        result
+    }
+
+    fn active_screens(&mut self) -> ActiveScreens {
+        if !self.connect() {
+            return ActiveScreens::default();
+        }
+        match self.overlay.as_mut().expect("connected").capturer().active_screens() {
+            Ok(a) => a,
+            Err(e) => {
+                self.drop_if_broken(&e);
+                ActiveScreens::default()
+            }
+        }
+    }
+
+    /// Forgets a connection that broke so the next request opens a new one.
+    fn drop_if_broken(&mut self, e: &capture::Error) {
+        if matches!(
+            e,
+            capture::Error::Connection(_) | capture::Error::TimedOut | capture::Error::Connect(_)
+        ) {
+            self.overlay = None;
         }
     }
 
@@ -202,22 +500,30 @@ impl Worker {
                 overlay.warm();
                 crate::log!("overlay connected");
                 self.overlay = Some(overlay);
+                self.absence.connected();
                 true
             }
             Err(e) => {
                 crate::log!("overlay cannot connect: {e}");
+                if self.absence.failed(Instant::now()) && !self.gone {
+                    self.gone = true;
+                    crate::log!("the compositor has been gone too long; the service stops");
+                    (self.on_gone)();
+                }
                 false
             }
         }
     }
 
-    fn idle(&mut self) {
+    /// Sleeps until the compositor sends something, a task arrives, or a second passes, and handles what came.
+    fn wait(&mut self) {
         let Some(overlay) = &mut self.overlay else {
-            // No compositor yet, or it went away: try again at the next turn.
+            // No compositor yet, or it went away: try again after a pause that a task cuts short.
+            self.bell.sleep(self.timing.retry);
             self.connect();
             return;
         };
-        if let Err(e) = overlay.idle() {
+        if let Err(e) = overlay.wait(IDLE_TURN, self.bell.fd()) {
             crate::log!("overlay connection lost: {e}");
             self.overlay = None;
         }
@@ -233,7 +539,13 @@ impl Worker {
                 ));
             }
             let overlay = self.overlay.as_mut().expect("connected");
-            let settings = &job.settings;
+            let latest;
+            let settings = if attempt == 0 {
+                &job.settings
+            } else {
+                latest = latest_settings(&self.settings_path, &job.settings);
+                &latest
+            };
             let request = Request {
                 mode: job.mode,
                 pointer: settings.show_pointer,
@@ -299,7 +611,7 @@ impl Worker {
             Ended::Chosen => {}
             Ended::Aborted | Ended::ScreensChanged => return Ok(canceled()),
             Ended::ChooseFolder => {
-                self.choose_folder();
+                self.chooser.open();
                 return Ok(canceled());
             }
             Ended::SurfaceClosed => {
@@ -360,22 +672,6 @@ impl Worker {
             screens,
             window: picture,
         })
-    }
-
-    /// Opens the folder chooser and keeps the folder the user picks. The selection is already closed.
-    fn choose_folder(&self) {
-        match portal::choose_folder("Folder for screenshots") {
-            Ok(Some(path)) => {
-                crate::log!("save folder chosen");
-                if let Err(e) =
-                    settings::update(&self.settings_path, |s| s.save_to = SaveTo::Folder(path))
-                {
-                    crate::log!("settings were not saved: {:?}", e.kind());
-                }
-            }
-            Ok(None) => crate::log!("the folder chooser was canceled"),
-            Err(e) => crate::log!("the folder chooser failed: {e}"),
-        }
     }
 }
 
@@ -460,18 +756,200 @@ fn canceled() -> Selected {
 mod tests {
     use super::*;
 
+    use crate::notify::Recorder;
+    use crate::settings::Timer;
+
     #[test]
     fn an_abort_before_the_call_starts_applies_to_it_and_only_to_it() {
         let a = Aborter::default();
         a.abort();
         assert!(a.state.lock().unwrap().pending);
+        let handle = super::super::AbortHandle::new().unwrap();
+        a.begin(handle.clone());
+        assert!(handle.is_set(), "the earlier abort reaches the call");
         a.end();
         assert!(!a.state.lock().unwrap().pending);
+        assert!(!handle.is_set(), "the spent abort does not reach the next call");
+    }
+
+    #[test]
+    fn an_abort_during_a_call_is_gone_when_the_call_has_ended() {
+        let a = Aborter::default();
+        let handle = super::super::AbortHandle::new().unwrap();
+        a.begin(handle.clone());
+        a.abort();
+        assert!(handle.is_set());
+        a.end();
+        assert!(!handle.is_set());
+        let next = super::super::AbortHandle::new().unwrap();
+        a.begin(next.clone());
+        assert!(!next.is_set());
+    }
+
+    #[test]
+    fn a_stale_flag_on_the_handle_is_cleared_when_nothing_is_pending() {
+        let a = Aborter::default();
+        let handle = super::super::AbortHandle::new().unwrap();
+        handle.abort();
+        a.begin(handle.clone());
+        assert!(!handle.is_set());
     }
 
     #[test]
     fn the_selector_can_be_shared_between_threads() {
         fn send_sync<T: Send + Sync>() {}
         send_sync::<OverlaySelector>();
+    }
+
+    #[test]
+    fn the_compositor_is_gone_only_after_it_stayed_away_for_the_whole_limit() {
+        let t0 = Instant::now();
+        let mut a = Absence::new(Duration::from_secs(10));
+        assert!(!a.failed(t0));
+        assert!(!a.failed(t0 + Duration::from_secs(9)));
+        assert!(a.failed(t0 + Duration::from_secs(10)));
+    }
+
+    #[test]
+    fn a_connection_in_between_restarts_the_wait() {
+        let t0 = Instant::now();
+        let mut a = Absence::new(Duration::from_secs(10));
+        assert!(!a.failed(t0));
+        a.connected();
+        assert!(!a.failed(t0 + Duration::from_secs(9)));
+        assert!(!a.failed(t0 + Duration::from_secs(18)));
+        assert!(a.failed(t0 + Duration::from_secs(19)));
+    }
+
+    fn settings_file(dir: &Path, timer: Timer) -> PathBuf {
+        let path = dir.join("settings.ron");
+        let s = Settings {
+            timer,
+            ..Settings::default()
+        };
+        s.save(&path).unwrap();
+        path
+    }
+
+    #[test]
+    fn a_selection_that_opens_again_uses_the_options_changed_since() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = settings_file(dir.path(), Timer::Secs5);
+        let stale = Settings::default();
+        assert_eq!(latest_settings(&path, &stale).timer, Timer::Secs5);
+    }
+
+    #[test]
+    fn unreadable_settings_leave_the_options_the_selection_began_with() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("settings.ron");
+        std::fs::create_dir(&path).unwrap();
+        let began = Settings {
+            timer: Timer::Secs5,
+            ..Settings::default()
+        };
+        assert_eq!(latest_settings(&path, &began).timer, Timer::Secs5);
+    }
+
+    type Pick = Arc<dyn Fn() -> Result<Option<PathBuf>, String> + Send + Sync>;
+
+    fn chooser(dir: &Path, choose: Pick) -> (Chooser, Arc<Recorder>) {
+        let notes = Arc::new(Recorder::default());
+        (
+            Chooser {
+                busy: Arc::default(),
+                settings_path: dir.join("settings.ron"),
+                notifier: notes.clone(),
+                choose,
+            },
+            notes,
+        )
+    }
+
+    fn wait_until(what: &str, mut done: impl FnMut() -> bool) {
+        let deadline = Instant::now() + Duration::from_secs(3);
+        while !done() {
+            assert!(Instant::now() < deadline, "timed out waiting for: {what}");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    #[test]
+    fn the_chooser_runs_on_its_own_thread_and_only_one_at_a_time() {
+        let dir = tempfile::tempdir().unwrap();
+        let (release, held) = std::sync::mpsc::channel::<()>();
+        let held = Mutex::new(held);
+        let folder = dir.path().join("pictures");
+        let answer = folder.clone();
+        let (c, _) = chooser(
+            dir.path(),
+            Arc::new(move || {
+                let _ = held.lock().unwrap().recv();
+                Ok(Some(answer.clone()))
+            }),
+        );
+        let begun = Instant::now();
+        assert!(c.open());
+        assert!(begun.elapsed() < Duration::from_millis(500), "open does not wait");
+        assert!(!c.open(), "a second chooser is not opened");
+        release.send(()).unwrap();
+        wait_until("the folder is kept", || {
+            Settings::load(&dir.path().join("settings.ron")).settings.save_to
+                == SaveTo::Folder(folder.clone())
+        });
+        wait_until("the chooser is free again", || {
+            !c.busy.load(Ordering::SeqCst)
+        });
+    }
+
+    #[test]
+    fn a_chooser_that_fails_tells_the_user() {
+        let dir = tempfile::tempdir().unwrap();
+        let (c, notes) = chooser(dir.path(), Arc::new(|| Err("no portal".into())));
+        assert!(c.open());
+        wait_until("a notification", || !notes.0.lock().unwrap().is_empty());
+        wait_until("the chooser is free again", || {
+            !c.busy.load(Ordering::SeqCst)
+        });
+        assert!(!dir.path().join("settings.ron").exists());
+    }
+
+    #[test]
+    fn a_canceled_chooser_changes_nothing_and_says_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        let (c, notes) = chooser(dir.path(), Arc::new(|| Ok(None)));
+        assert!(c.open());
+        wait_until("the chooser is free again", || {
+            !c.busy.load(Ordering::SeqCst)
+        });
+        assert!(notes.0.lock().unwrap().is_empty());
+        assert!(!dir.path().join("settings.ron").exists());
+    }
+
+    #[test]
+    fn the_service_is_told_once_when_the_compositor_does_not_come_back() {
+        let (told, heard) = std::sync::mpsc::channel();
+        let timing = Timing {
+            retry: Duration::from_millis(10),
+            gone_after: Duration::from_millis(100),
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let _selector = OverlaySelector::start_with(
+            Config::default(),
+            dir.path().join("settings.ron"),
+            Arc::new(Recorder::default()),
+            Box::new(move || {
+                let _ = told.send(());
+            }),
+            timing,
+            Arc::new(|| Ok(None)),
+        );
+        heard
+            .recv_timeout(Duration::from_secs(5))
+            .expect("the callback ran");
+        assert!(
+            heard.recv_timeout(Duration::from_millis(300)).is_err(),
+            "only once"
+        );
     }
 }

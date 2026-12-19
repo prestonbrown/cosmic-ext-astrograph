@@ -48,6 +48,7 @@ mod surfaces;
 mod text;
 mod theme;
 mod toolbar;
+mod windows;
 
 pub use bar_layout::{Dest, Item};
 pub use error::Error;
@@ -248,7 +249,7 @@ pub struct Finished {
     pub ended: Ended,
     /// The pictures of the screens that were shown, in the order the outcome counts them.
     pub screens: Vec<capture::Screen>,
-    /// The windows that were offered, most recently used first.
+    /// Every window offered while the selection was open. `Outcome::Window`'s id is an index into this.
     pub windows: Vec<WindowInfo>,
     /// Screens that could not be captured or shown, and why. They had no overlay.
     pub failed: Vec<(String, capture::Error)>,
@@ -259,6 +260,9 @@ pub struct Finished {
     /// The options as the user left them.
     pub options: Options,
 }
+
+/// How often the open selection looks for windows that opened, closed or moved.
+const WINDOW_REFRESH: Duration = Duration::from_millis(150);
 
 struct AbortInner {
     flag: AtomicBool,
@@ -271,6 +275,17 @@ struct AbortInner {
 pub struct AbortHandle(Arc<AbortInner>);
 
 impl AbortHandle {
+    fn new() -> std::io::Result<AbortHandle> {
+        let wake = unsafe { libc::eventfd(0, libc::EFD_CLOEXEC | libc::EFD_NONBLOCK) };
+        if wake < 0 {
+            return Err(std::io::Error::last_os_error());
+        }
+        Ok(AbortHandle(Arc::new(AbortInner {
+            flag: AtomicBool::new(false),
+            wake: unsafe { OwnedFd::from_raw_fd(wake) },
+        })))
+    }
+
     pub fn abort(&self) {
         self.0.flag.store(true, Ordering::SeqCst);
         let one = 1u64.to_ne_bytes();
@@ -396,17 +411,8 @@ impl Overlay {
         let capturer = Capturer::from_connection(conn.clone())?;
         let theme = Theme::load(&config_home(&config));
         let text = Text::load(theme.font_family.as_deref()).map_err(Error::Font)?;
-        let wake = unsafe { libc::eventfd(0, libc::EFD_CLOEXEC | libc::EFD_NONBLOCK) };
-        if wake < 0 {
-            return Err(Error::Memory(format!(
-                "eventfd: {}",
-                std::io::Error::last_os_error()
-            )));
-        }
-        let abort = AbortHandle(Arc::new(AbortInner {
-            flag: AtomicBool::new(false),
-            wake: unsafe { OwnedFd::from_raw_fd(wake) },
-        }));
+        let abort = AbortHandle::new()
+            .map_err(|e| Error::Memory(format!("eventfd: {e}")))?;
         Ok(Overlay {
             conn,
             queue,
@@ -436,6 +442,39 @@ impl Overlay {
         self.pump()?;
         self.capturer.idle()?;
         Ok(())
+    }
+
+    /// Reads what the compositor sends, for up to `timeout`, and returns early when `bell` becomes readable. What
+    /// arrived is handled before this returns, so the windows and screens it describes are current.
+    pub fn wait(&mut self, timeout: Duration, bell: std::os::fd::RawFd) -> Result<(), Error> {
+        self.idle()?;
+        let Some(guard) = self.queue.prepare_read() else {
+            return Ok(());
+        };
+        let mut fds = [
+            libc::pollfd {
+                fd: guard.connection_fd().as_raw_fd(),
+                events: libc::POLLIN,
+                revents: 0,
+            },
+            libc::pollfd {
+                fd: bell,
+                events: libc::POLLIN,
+                revents: 0,
+            },
+        ];
+        let millis = timeout.as_micros().div_ceil(1000).min(i32::MAX as u128) as i32;
+        let ready = unsafe { libc::poll(fds.as_mut_ptr(), 2, millis) };
+        if ready > 0 && fds[0].revents != 0 {
+            match guard.read() {
+                Ok(_) => {}
+                Err(WaylandError::Io(e)) if e.kind() == std::io::ErrorKind::WouldBlock => {}
+                Err(e) => return Err(Error::Connection(e.to_string())),
+            }
+        } else {
+            drop(guard);
+        }
+        self.idle()
     }
 
     /// The capturer on this connection, for whole-screen and window captures that skip the selection.
@@ -566,7 +605,7 @@ impl Overlay {
             return Err(Error::NoScreens(failed));
         }
 
-        let windows = match self.capturer.windows() {
+        let first_windows = match self.capturer.windows() {
             Ok(w) => w,
             Err(e) => {
                 log(&format!("windows: {e}"));
@@ -594,6 +633,10 @@ impl Overlay {
             })
             .collect();
 
+        let mut seen = windows::Seen::default();
+        let shown_names: Vec<String> = session.screens.iter().map(|s| s.name.clone()).collect();
+        let mut window_list = seen.list(&first_windows, &shown_names);
+        let mut refreshed_at = Instant::now();
         let setup = Setup {
             screens: session
                 .screens
@@ -604,17 +647,7 @@ impl Overlay {
                     scale: s.scale,
                 })
                 .collect(),
-            windows: windows
-                .iter()
-                .enumerate()
-                .filter_map(|(i, w)| {
-                    Some(select::Window {
-                        id: i as u64,
-                        screen: session.screens.iter().position(|s| s.name == w.screen)?,
-                        rect: w.rect,
-                    })
-                })
-                .collect(),
+            windows: window_list.clone(),
             pointer: (
                 0,
                 Point::new(
@@ -673,6 +706,17 @@ impl Overlay {
         let mut cursor_kind: Option<Kind> = None;
         loop {
             let mut changed = false;
+            if refreshed_at.elapsed() >= WINDOW_REFRESH {
+                refreshed_at = Instant::now();
+                if let Ok(now) = self.capturer.windows_now() {
+                    let list = seen.list(&now, &shown_names);
+                    if list != window_list {
+                        selection.set_windows(list.clone());
+                        window_list = list;
+                        changed = true;
+                    }
+                }
+            }
             for input in std::mem::take(&mut self.state.inbox) {
                 match input {
                     Input::Enter {
@@ -797,16 +841,16 @@ impl Overlay {
             }
 
             if choose_folder {
-                return Ok(ended(Ended::ChooseFolder, windows, failed));
+                return Ok(ended(Ended::ChooseFolder, seen.into_all(), failed));
             }
             if let Some(outcome) = selection.outcome().cloned() {
                 let motion_at = self.state.timing.take();
                 self.draw(session, &selection.view(), inside, motion_at);
                 let window = match &outcome {
-                    Outcome::Window { id, .. } => windows.get(*id as usize).map(|w| w.id.clone()),
+                    Outcome::Window { id, .. } => seen.get(*id).map(|w| w.id.clone()),
                     _ => None,
                 };
-                let mut done = ended(Ended::Chosen, windows, failed);
+                let mut done = ended(Ended::Chosen, seen.into_all(), failed);
                 done.outcome = outcome;
                 done.window = window;
                 done.skipped_updates = session.screens.iter().map(|s| s.skipped_updates).sum();
@@ -826,7 +870,7 @@ impl Overlay {
                 None
             };
             if let Some(reason) = reason {
-                return Ok(ended(reason, windows, failed));
+                return Ok(ended(reason, seen.into_all(), failed));
             }
 
             let now_view = selection.view();
@@ -1151,6 +1195,17 @@ impl Overlay {
     }
 }
 
+/// Sleeps until `fd` is readable or `timeout` passes.
+fn wait_fd(fd: std::os::fd::RawFd, timeout: Duration) {
+    let mut poll = libc::pollfd {
+        fd,
+        events: libc::POLLIN,
+        revents: 0,
+    };
+    let millis = timeout.as_micros().div_ceil(1000).min(i32::MAX as u128) as i32;
+    unsafe { libc::poll(&mut poll, 1, millis) };
+}
+
 fn conn_err(e: wayland_client::DispatchError) -> Error {
     Error::Connection(e.to_string())
 }
@@ -1184,11 +1239,8 @@ fn config_home(config: &Config) -> PathBuf {
 }
 
 /// A line on stderr with a timestamp. Sizes, timings and errors only; never window titles or pixels.
-fn log(message: &str) {
-    eprintln!(
-        "{} overlay: {message}",
-        chrono::Local::now().format("%H:%M:%S%.3f")
-    );
+pub(crate) fn log(message: &str) {
+    crate::log!("overlay: {message}");
 }
 
 #[cfg(test)]

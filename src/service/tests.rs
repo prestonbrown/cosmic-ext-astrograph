@@ -95,6 +95,7 @@ impl Gate {
 struct FakeScreens {
     screens: Vec<(&'static str, u32, u32, f64)>,
     active: Option<&'static str>,
+    last_active: Option<&'static str>,
     fail: Option<capture::Error>,
     gate: Option<Arc<Gate>>,
     pointer_asked: Arc<Mutex<Vec<bool>>>,
@@ -115,8 +116,8 @@ impl ScreenSource for FakeScreens {
             .map(|(n, w, h, s)| (n.to_string(), Ok(screen(n, *w, *h, *s))))
             .collect())
     }
-    fn active_screen(&mut self) -> Option<String> {
-        self.active.map(str::to_owned)
+    fn active_screens(&mut self) -> capture::ActiveScreens {
+        hints(self.active, self.last_active)
     }
 }
 
@@ -186,6 +187,7 @@ pub(crate) struct Rig {
 pub(crate) struct Setup {
     screens: Option<Vec<(&'static str, u32, u32, f64)>>,
     active: Option<&'static str>,
+    last_active: Option<&'static str>,
     capture_error: Option<capture::Error>,
     gate: Option<Arc<Gate>>,
     selector: Option<FakeSelector>,
@@ -217,6 +219,7 @@ pub(crate) fn rig(setup: Setup) -> Rig {
         screens: Box::new(FakeScreens {
             screens: setup.screens.unwrap_or_else(|| vec![("DP-1", 6, 4, 1.0)]),
             active: setup.active,
+            last_active: setup.last_active,
             fail: setup.capture_error,
             gate: setup.gate,
             pointer_asked: pointer_asked.clone(),
@@ -850,20 +853,46 @@ fn named(n: &str, ok: bool) -> ScreenResult {
     )
 }
 
+fn hints(active: Option<&str>, last: Option<&str>) -> capture::ActiveScreens {
+    capture::ActiveScreens {
+        active: active.map(str::to_owned),
+        last: last.map(str::to_owned),
+    }
+}
+
+fn picked(
+    all: Vec<ScreenResult>,
+    name: Option<&str>,
+    pointer: Option<&str>,
+    active: capture::ActiveScreens,
+) -> (String, Rule) {
+    let (screen, rule) = pick_screen(all, name, pointer, &active).unwrap();
+    (screen.name, rule)
+}
+
 #[test]
-fn pointer_beats_active_beats_first() {
+fn pointer_beats_active_beats_last_active_beats_first() {
     let all = || vec![named("A", true), named("B", true), named("C", true)];
+    let got = |name, pointer, active| picked(all(), name, pointer, active);
     assert_eq!(
-        pick_screen(all(), None, Some("C"), Some("B")).unwrap().name,
-        "C"
+        got(None, Some("C"), hints(Some("B"), Some("A"))),
+        ("C".into(), Rule::Pointer)
     );
-    assert_eq!(pick_screen(all(), None, None, Some("B")).unwrap().name, "B");
-    assert_eq!(pick_screen(all(), None, None, None).unwrap().name, "A");
     assert_eq!(
-        pick_screen(all(), Some("B"), Some("C"), Some("A"))
-            .unwrap()
-            .name,
-        "B"
+        got(None, None, hints(Some("B"), Some("C"))),
+        ("B".into(), Rule::ActiveWindow)
+    );
+    assert_eq!(
+        got(None, None, hints(None, Some("C"))),
+        ("C".into(), Rule::LastActiveWindow)
+    );
+    assert_eq!(
+        got(None, None, hints(None, None)),
+        ("A".into(), Rule::FirstScreen)
+    );
+    assert_eq!(
+        got(Some("B"), Some("C"), hints(Some("A"), Some("A"))),
+        ("B".into(), Rule::Named)
     );
 }
 
@@ -871,22 +900,22 @@ fn pointer_beats_active_beats_first() {
 fn a_hint_naming_no_screen_falls_through() {
     let all = vec![named("A", true), named("B", true)];
     assert_eq!(
-        pick_screen(all, None, Some("Z"), Some("Y")).unwrap().name,
-        "A"
+        picked(all, None, Some("Z"), hints(Some("Y"), Some("B"))),
+        ("B".into(), Rule::LastActiveWindow)
     );
 }
 
 #[test]
 fn the_first_screen_that_captured_wins_over_one_that_failed() {
     let all = vec![named("A", false), named("B", true)];
-    assert_eq!(pick_screen(all, None, None, None).unwrap().name, "B");
+    assert_eq!(picked(all, None, None, hints(None, None)).0, "B");
 }
 
 #[test]
 fn a_named_screen_that_failed_reports_its_failure() {
     let all = vec![named("A", false), named("B", true)];
     assert_eq!(
-        pick_screen(all, Some("A"), None, None).unwrap_err(),
+        pick_screen(all, Some("A"), None, &hints(None, None)).unwrap_err(),
         "A: The screen was not ready. Try again."
     );
 }
@@ -894,7 +923,7 @@ fn a_named_screen_that_failed_reports_its_failure() {
 #[test]
 fn no_screens_is_an_error() {
     assert_eq!(
-        pick_screen(vec![], None, None, None).unwrap_err(),
+        pick_screen(vec![], None, None, &hints(None, None)).unwrap_err(),
         "no screens"
     );
 }

@@ -244,6 +244,17 @@ impl Selection {
         self.picked = None;
     }
 
+    /// Replaces the window list while the selection is open, most recently used first. The window picked with Tab
+    /// stays picked while it is in the new list.
+    pub fn set_windows(&mut self, windows: Vec<Window>) {
+        if let Some(id) = self.picked
+            && !windows.iter().any(|w| w.id == id)
+        {
+            self.picked = None;
+        }
+        self.windows = windows;
+    }
+
     /// Takes the whole screen under the pointer, as Enter does with no region drawn, whatever is drawn.
     /// Does nothing during a drag.
     pub fn take_screen(&mut self) {
@@ -1239,6 +1250,40 @@ mod tests {
         let mut st = setup();
         st.pointer = (9, p(10.0, 10.0));
         assert_eq!(Selection::new(st).view().pointer_screen, 0);
+    }
+
+    #[test]
+    fn a_window_that_appears_while_selecting_can_be_chosen() {
+        let mut st = setup();
+        st.windows.clear();
+        let mut s = Selection::new(st);
+        s.set_mode(Mode::Window);
+        assert_eq!(s.view().window, None);
+        s.set_windows(setup().windows);
+        assert_eq!(s.view().window.map(|w| w.id), Some(2));
+        s.handle(Event::Press);
+        assert_eq!(
+            s.handle(Event::Release),
+            Some(Outcome::Window {
+                id: 2,
+                screen: 0,
+                rect: r(300.0, 200.0, 400.0, 250.0),
+                copy_only: false
+            })
+        );
+    }
+
+    #[test]
+    fn a_new_window_list_keeps_the_tab_choice_while_that_window_stays() {
+        let mut s = sel();
+        s.handle(Event::KeyDown(Key::Space));
+        s.handle(Event::KeyDown(Key::Tab));
+        assert_eq!(s.view().window.map(|w| w.id), Some(1));
+        s.set_windows(setup().windows);
+        assert_eq!(s.view().window.map(|w| w.id), Some(1));
+        let without_one: Vec<Window> = setup().windows.into_iter().filter(|w| w.id != 1).collect();
+        s.set_windows(without_one);
+        assert_eq!(s.view().window.map(|w| w.id), Some(2));
     }
 
     #[test]
