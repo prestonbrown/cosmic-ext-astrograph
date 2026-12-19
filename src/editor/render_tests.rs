@@ -1,14 +1,23 @@
 use super::*;
 use crate::editor::io::Format;
-use crate::editor::marks::{Style, Shape};
+use crate::editor::marks::{Shape, Style};
 
 fn font() -> Text {
     Text::load(None).expect("a font is installed")
 }
 
 fn pic(w: u32, h: u32, channels: u8, seed: u32) -> Picture {
-    let data = (0..w * h * u32::from(channels)).map(|i| ((i * 37 + seed * 11) % 251) as u8).collect();
-    Picture { width: w, height: h, channels, data, format: Format::Png, color_chunks: vec![] }
+    let data = (0..w * h * u32::from(channels))
+        .map(|i| ((i * 37 + seed * 11) % 251) as u8)
+        .collect();
+    Picture {
+        width: w,
+        height: h,
+        channels,
+        data,
+        format: Format::Png,
+        color_chunks: vec![],
+    }
 }
 
 fn px(p: &Picture, x: u32, y: u32) -> Vec<u8> {
@@ -18,8 +27,18 @@ fn px(p: &Picture, x: u32, y: u32) -> Vec<u8> {
 }
 
 fn redact(doc: &mut Doc, a: (f32, f32), b: (f32, f32), style: RedactStyle) -> u32 {
-    let st = Style { color: [10, 20, 30], redact: style, ..Style::default() };
-    doc.add(Shape::Redact { a: Pt::new(a.0, a.1), b: Pt::new(b.0, b.1) }, st)
+    let st = Style {
+        color: [10, 20, 30],
+        redact: style,
+        ..Style::default()
+    };
+    doc.add(
+        Shape::Redact {
+            a: Pt::new(a.0, a.1),
+            b: Pt::new(b.0, b.1),
+        },
+        st,
+    )
 }
 
 /// Copy of `p` with every pixel in the whole-pixel box [x0, x1) x [y0, y1) (clamped) changed.
@@ -47,7 +66,11 @@ fn a_solid_redaction_covers_whole_pixels_and_nothing_else() {
     for y in 0..10 {
         for x in 0..20 {
             let inside = (2..11).contains(&x) && (3..7).contains(&y);
-            let want = if inside { vec![10, 20, 30] } else { px(&p, x, y) };
+            let want = if inside {
+                vec![10, 20, 30]
+            } else {
+                px(&p, x, y)
+            };
             assert_eq!(px(&out, x, y), want, "pixel {x},{y}");
         }
     }
@@ -57,14 +80,24 @@ type Case = (&'static str, (f32, f32), (f32, f32), Option<Rect>);
 
 /// Redactions in awkward places. Each is checked with both styles on pictures that differ only under it.
 fn cases() -> Vec<Case> {
-    let crop = Rect { x0: 3.0, y0: 2.0, x1: 15.0, y1: 8.0 };
+    let crop = Rect {
+        x0: 3.0,
+        y0: 2.0,
+        x1: 15.0,
+        y1: 8.0,
+    };
     vec![
         ("inside, fractional", (2.5, 3.5), (10.5, 6.2), None),
         ("tiny", (4.4, 4.4), (4.6, 4.6), None),
         ("at the top left edge", (0.0, 0.0), (5.0, 5.0), None),
         ("at the bottom right edge", (15.0, 5.0), (20.0, 10.0), None),
         ("partly outside", (-5.0, -4.0), (6.3, 3.1), None),
-        ("partly outside the far side", (17.2, 7.5), (30.0, 40.0), None),
+        (
+            "partly outside the far side",
+            (17.2, 7.5),
+            (30.0, 40.0),
+            None,
+        ),
         ("crossing the crop edge", (1.0, 1.0), (6.0, 5.0), Some(crop)),
         ("inside the crop", (5.0, 3.0), (12.5, 7.0), Some(crop)),
         ("outside the crop", (16.0, 0.0), (19.0, 3.0), Some(crop)),
@@ -81,7 +114,10 @@ fn pictures_that_differ_only_under_a_redaction_save_the_same_pixels() {
                 redact(&mut doc, a, b, style);
                 // A mark drawn over the redaction must not bring the picture back either.
                 doc.add(
-                    Shape::Line { from: Pt::new(0.0, 4.0), to: Pt::new(19.0, 5.0) },
+                    Shape::Line {
+                        from: Pt::new(0.0, 4.0),
+                        to: Pt::new(19.0, 5.0),
+                    },
                     Style::default(),
                 );
                 doc.crop = crop;
@@ -101,7 +137,12 @@ fn a_redaction_that_misses_the_crop_still_leaves_the_crop_untouched() {
     let p = pic(20, 10, 3, 5);
     let mut doc = Doc::default();
     redact(&mut doc, (16.0, 0.0), (19.0, 3.0), RedactStyle::Solid);
-    doc.crop = Some(Rect { x0: 3.0, y0: 2.0, x1: 15.0, y1: 8.0 });
+    doc.crop = Some(Rect {
+        x0: 3.0,
+        y0: 2.0,
+        x1: 15.0,
+        y1: 8.0,
+    });
     let out = export(&p, &doc, &font());
     assert_eq!((out.width, out.height), (12, 6));
     assert_eq!(px(&out, 0, 0), px(&p, 3, 2));
@@ -113,7 +154,12 @@ fn a_redaction_after_a_crop_lands_on_the_right_pixels() {
     let p = pic(20, 10, 3, 5);
     let mut doc = Doc::default();
     redact(&mut doc, (1.0, 1.0), (6.0, 5.0), RedactStyle::Solid);
-    doc.crop = Some(Rect { x0: 3.0, y0: 2.0, x1: 15.0, y1: 8.0 });
+    doc.crop = Some(Rect {
+        x0: 3.0,
+        y0: 2.0,
+        x1: 15.0,
+        y1: 8.0,
+    });
     let out = export(&p, &doc, &font());
     // Picture pixels x 3..6, y 2..5 are covered: output x 0..3, y 0..3.
     assert_eq!(px(&out, 2, 2), vec![10, 20, 30]);
@@ -126,9 +172,18 @@ fn a_redaction_after_a_crop_lands_on_the_right_pixels() {
 fn blocks_are_gray_cells_that_do_not_depend_on_the_picture() {
     let mut doc = Doc::default();
     redact(&mut doc, (0.0, 0.0), (40.0, 40.0), RedactStyle::Blocks);
-    let on_white = Picture { data: vec![255; 40 * 40 * 3], ..pic(40, 40, 3, 0) };
-    let on_black = Picture { data: vec![0; 40 * 40 * 3], ..pic(40, 40, 3, 0) };
-    let (a, b) = (export(&on_white, &doc, &font()), export(&on_black, &doc, &font()));
+    let on_white = Picture {
+        data: vec![255; 40 * 40 * 3],
+        ..pic(40, 40, 3, 0)
+    };
+    let on_black = Picture {
+        data: vec![0; 40 * 40 * 3],
+        ..pic(40, 40, 3, 0)
+    };
+    let (a, b) = (
+        export(&on_white, &doc, &font()),
+        export(&on_black, &doc, &font()),
+    );
     assert_eq!(a.data, b.data);
     let mut seen = std::collections::BTreeSet::new();
     for cy in 0..5 {
@@ -138,7 +193,11 @@ fn blocks_are_gray_cells_that_do_not_depend_on_the_picture() {
             assert_eq!(first[1], first[2]);
             assert!((48..208).contains(&first[0]), "gray {}", first[0]);
             for (dx, dy) in [(7, 0), (0, 7), (7, 7), (3, 4)] {
-                assert_eq!(px(&a, cx * 8 + dx, cy * 8 + dy), first, "cell {cx},{cy} is one gray");
+                assert_eq!(
+                    px(&a, cx * 8 + dx, cy * 8 + dy),
+                    first,
+                    "cell {cx},{cy} is one gray"
+                );
             }
             seen.insert(first[0]);
         }
@@ -168,8 +227,14 @@ fn pixels_no_mark_touches_stay_byte_identical_even_when_semi_transparent() {
     p.data[(10 + 1) * 4..(10 + 1) * 4 + 4].copy_from_slice(&[200, 100, 50, 128]);
     let mut doc = Doc::default();
     doc.add(
-        Shape::Line { from: Pt::new(5.0, 8.0), to: Pt::new(9.0, 8.0) },
-        Style { thickness: 2.0, ..Style::default() },
+        Shape::Line {
+            from: Pt::new(5.0, 8.0),
+            to: Pt::new(9.0, 8.0),
+        },
+        Style {
+            thickness: 2.0,
+            ..Style::default()
+        },
     );
     let out = export(&p, &doc, &font());
     assert_eq!(px(&out, 1, 1), vec![200, 100, 50, 128]);
@@ -207,21 +272,70 @@ fn the_crop_is_rounded_to_pixels_and_limited_to_the_picture() {
         d.crop = c;
         crop_pixels(&d, 20, 10)
     };
-    assert_eq!(at(Some(Rect { x0: 2.4, y0: 1.6, x1: 7.5, y1: 5.4 })), (2, 2, 6, 3));
-    assert_eq!(at(Some(Rect { x0: -5.0, y0: -5.0, x1: 100.0, y1: 100.0 })), (0, 0, 20, 10));
-    assert_eq!(at(Some(Rect { x0: 30.0, y0: 30.0, x1: 40.0, y1: 40.0 })), (0, 0, 20, 10));
-    assert_eq!(at(Some(Rect { x0: 5.2, y0: 5.0, x1: 5.4, y1: 9.0 })), (0, 0, 20, 10));
+    assert_eq!(
+        at(Some(Rect {
+            x0: 2.4,
+            y0: 1.6,
+            x1: 7.5,
+            y1: 5.4
+        })),
+        (2, 2, 6, 3)
+    );
+    assert_eq!(
+        at(Some(Rect {
+            x0: -5.0,
+            y0: -5.0,
+            x1: 100.0,
+            y1: 100.0
+        })),
+        (0, 0, 20, 10)
+    );
+    assert_eq!(
+        at(Some(Rect {
+            x0: 30.0,
+            y0: 30.0,
+            x1: 40.0,
+            y1: 40.0
+        })),
+        (0, 0, 20, 10)
+    );
+    assert_eq!(
+        at(Some(Rect {
+            x0: 5.2,
+            y0: 5.0,
+            x1: 5.4,
+            y1: 9.0
+        })),
+        (0, 0, 20, 10)
+    );
     assert_eq!(at(None), (0, 0, 20, 10));
 }
 
 #[test]
 fn a_step_fills_its_circle_and_each_number_looks_different() {
-    let st = Style { color: [200, 30, 30], text_size: 20.0, ..Style::default() };
-    let p = Picture { data: vec![255; 60 * 60 * 3], ..pic(60, 60, 3, 0) };
+    let st = Style {
+        color: [200, 30, 30],
+        text_size: 20.0,
+        ..Style::default()
+    };
+    let p = Picture {
+        data: vec![255; 60 * 60 * 3],
+        ..pic(60, 60, 3, 0)
+    };
     let mut doc = Doc::default();
-    doc.add(Shape::Step { at: Pt::new(30.0, 30.0) }, st);
+    doc.add(
+        Shape::Step {
+            at: Pt::new(30.0, 30.0),
+        },
+        st,
+    );
     let one = export(&p, &doc, &font());
-    doc.add(Shape::Step { at: Pt::new(30.0, 30.0) }, st);
+    doc.add(
+        Shape::Step {
+            at: Pt::new(30.0, 30.0),
+        },
+        st,
+    );
     let two = export(&p, &doc, &font());
     // Radius is 15: the pixel 13 above the center is in the circle, 17 above is not.
     assert_eq!(px(&one, 30, 17), vec![200, 30, 30]);
@@ -232,13 +346,29 @@ fn a_step_fills_its_circle_and_each_number_looks_different() {
 
 #[test]
 fn text_is_drawn_inside_its_box() {
-    let st = Style { color: [0, 0, 0], text_size: 24.0, ..Style::default() };
-    let p = Picture { data: vec![255; 100 * 60 * 3], ..pic(100, 60, 3, 0) };
+    let st = Style {
+        color: [0, 0, 0],
+        text_size: 24.0,
+        ..Style::default()
+    };
+    let p = Picture {
+        data: vec![255; 100 * 60 * 3],
+        ..pic(100, 60, 3, 0)
+    };
     let mut doc = Doc::default();
-    doc.add(Shape::Text { at: Pt::new(10.0, 10.0), text: "Hi".into() }, st);
+    doc.add(
+        Shape::Text {
+            at: Pt::new(10.0, 10.0),
+            text: "Hi".into(),
+        },
+        st,
+    );
     let out = export(&p, &doc, &font());
     let dark = |x0: u32, y0: u32, x1: u32, y1: u32| {
-        (y0..y1).flat_map(|y| (x0..x1).map(move |x| (x, y))).filter(|&(x, y)| px(&out, x, y)[0] < 128).count()
+        (y0..y1)
+            .flat_map(|y| (x0..x1).map(move |x| (x, y)))
+            .filter(|&(x, y)| px(&out, x, y)[0] < 128)
+            .count()
     };
     assert!(dark(10, 10, 50, 40) > 20, "ink in the box");
     assert_eq!(dark(0, 0, 100, 9), 0, "nothing above the box");
@@ -247,7 +377,11 @@ fn text_is_drawn_inside_its_box() {
 
 #[test]
 fn view_maps_picture_and_layer_both_ways() {
-    let v = View { scale: 0.5, ox: 10.0, oy: 4.0 };
+    let v = View {
+        scale: 0.5,
+        ox: 10.0,
+        oy: 4.0,
+    };
     assert_eq!(v.to_layer(Pt::new(100.0, 40.0)), Pt::new(40.0, 16.0));
     assert_eq!(v.to_picture(Pt::new(40.0, 16.0)), Pt::new(100.0, 40.0));
 }

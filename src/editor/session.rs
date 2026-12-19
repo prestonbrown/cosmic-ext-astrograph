@@ -31,11 +31,28 @@ pub enum Button {
 
 enum Drag {
     /// Drawing the mark `id`, which began at `start`.
-    Draw { id: u32, start: Pt, before: Doc },
-    Move { id: u32, last: Pt, before: Doc },
-    Resize { id: u32, handle: Handle, before: Doc },
-    Crop { start: Pt, before: Doc },
-    Pan { last: (f32, f32) },
+    Draw {
+        id: u32,
+        start: Pt,
+        before: Doc,
+    },
+    Move {
+        id: u32,
+        last: Pt,
+        before: Doc,
+    },
+    Resize {
+        id: u32,
+        handle: Handle,
+        before: Doc,
+    },
+    Crop {
+        start: Pt,
+        before: Doc,
+    },
+    Pan {
+        last: (f32, f32),
+    },
 }
 
 /// A text mark being typed into.
@@ -173,7 +190,11 @@ impl Session {
                     Shape::Line { from: p, to: p }
                 };
                 let id = self.doc.add(shape, style);
-                self.drag = Some(Drag::Draw { id, start: p, before });
+                self.drag = Some(Drag::Draw {
+                    id,
+                    start: p,
+                    before,
+                });
             }
             Tool::Rect | Tool::Ellipse | Tool::Redact => {
                 let shape = match self.tool {
@@ -182,13 +203,25 @@ impl Session {
                     _ => Shape::Redact { a: p, b: p },
                 };
                 let id = self.doc.add(shape, style);
-                self.drag = Some(Drag::Draw { id, start: p, before });
+                self.drag = Some(Drag::Draw {
+                    id,
+                    start: p,
+                    before,
+                });
             }
             Tool::Pen | Tool::Highlighter => {
                 let pts = vec![p];
-                let shape = if self.tool == Tool::Pen { Shape::Pen { pts } } else { Shape::Highlight { pts } };
+                let shape = if self.tool == Tool::Pen {
+                    Shape::Pen { pts }
+                } else {
+                    Shape::Highlight { pts }
+                };
                 let id = self.doc.add(shape, style);
-                self.drag = Some(Drag::Draw { id, start: p, before });
+                self.drag = Some(Drag::Draw {
+                    id,
+                    start: p,
+                    before,
+                });
             }
             Tool::Step => {
                 self.doc.add(Shape::Step { at: p }, style);
@@ -213,7 +246,11 @@ impl Session {
         }
         self.selected = hit::topmost(&self.doc, p, self.px(PICK_REACH), &self.font);
         if let Some(id) = self.selected {
-            self.drag = Some(Drag::Move { id, last: p, before });
+            self.drag = Some(Drag::Move {
+                id,
+                last: p,
+                before,
+            });
         }
     }
 
@@ -227,7 +264,13 @@ impl Session {
             return;
         }
         let style = self.style;
-        let id = self.doc.add(Shape::Text { at: p, text: String::new() }, style);
+        let id = self.doc.add(
+            Shape::Text {
+                at: p,
+                text: String::new(),
+            },
+            style,
+        );
         self.editing = Some(Editing { id, before });
     }
 
@@ -240,7 +283,8 @@ impl Session {
             Some(Drag::Pan { last }) => {
                 let (dx, dy) = (x - last.0, y - last.1);
                 *last = (x, y);
-                self.viewport.pan_by(dx, dy, self.pic.width, self.pic.height);
+                self.viewport
+                    .pan_by(dx, dy, self.pic.width, self.pic.height);
             }
             Some(Drag::Draw { id, start, .. }) => {
                 let (id, start) = (*id, *start);
@@ -248,16 +292,26 @@ impl Session {
                     match &mut m.shape {
                         Shape::Arrow { from, to } | Shape::Line { from, to } => {
                             *from = start;
-                            *to = if mods.shift { constrain::straight(start, p) } else { p };
+                            *to = if mods.shift {
+                                constrain::straight(start, p)
+                            } else {
+                                p
+                            };
                         }
                         Shape::Rect { a, b } | Shape::Ellipse { a, b } | Shape::Redact { a, b } => {
                             *a = start;
-                            *b = if mods.shift { constrain::square(start, p) } else { p };
+                            *b = if mods.shift {
+                                constrain::square(start, p)
+                            } else {
+                                p
+                            };
                         }
-                        Shape::Pen { pts } | Shape::Highlight { pts } => {
-                            if pts.last().is_none_or(|l| constrain::far_enough(*l, p, pen_step)) {
-                                pts.push(p);
-                            }
+                        Shape::Pen { pts } | Shape::Highlight { pts }
+                            if pts
+                                .last()
+                                .is_none_or(|l| constrain::far_enough(*l, p, pen_step)) =>
+                        {
+                            pts.push(p);
                         }
                         _ => {}
                     }
@@ -281,9 +335,16 @@ impl Session {
                 }
             }
             Some(Drag::Crop { start, .. }) => {
-                let mut q = if mods.shift { constrain::square(*start, p) } else { p };
+                let mut q = if mods.shift {
+                    constrain::square(*start, p)
+                } else {
+                    p
+                };
                 q = Pt::new(q.x.clamp(0.0, w), q.y.clamp(0.0, h));
-                self.doc.crop = Some(Rect::from_corners(Pt::new(start.x.clamp(0.0, w), start.y.clamp(0.0, h)), q));
+                self.doc.crop = Some(Rect::from_corners(
+                    Pt::new(start.x.clamp(0.0, w), start.y.clamp(0.0, h)),
+                    q,
+                ));
             }
         }
     }
@@ -297,8 +358,12 @@ impl Session {
                 let big_enough = self.doc.get(id).is_some_and(|m| {
                     let b = m.bounds(&self.font);
                     match &m.shape {
-                        Shape::Pen { pts } | Shape::Highlight { pts } => pts.len() > 1 || pts.is_empty(),
-                        Shape::Arrow { .. } | Shape::Line { .. } => b.width().hypot(b.height()) >= min,
+                        Shape::Pen { pts } | Shape::Highlight { pts } => {
+                            pts.len() > 1 || pts.is_empty()
+                        }
+                        Shape::Arrow { .. } | Shape::Line { .. } => {
+                            b.width().hypot(b.height()) >= min
+                        }
                         _ => b.width() >= min && b.height() >= min,
                     }
                 });
@@ -314,7 +379,10 @@ impl Session {
                 }
             }
             Some(Drag::Crop { before, .. }) => {
-                let tiny = self.doc.crop.is_none_or(|c| c.width() < min || c.height() < min);
+                let tiny = self
+                    .doc
+                    .crop
+                    .is_none_or(|c| c.width() < min || c.height() < min);
                 if tiny {
                     self.doc.crop = before.crop;
                 } else if self.doc != before {
@@ -327,7 +395,8 @@ impl Session {
     /// Wheel: zooms around the pointer. `lines` is positive when scrolling up (zoom in).
     pub fn wheel(&mut self, x: f32, y: f32, lines: f32) {
         let factor = 1.15f32.powf(lines.clamp(-10.0, 10.0));
-        self.viewport.zoom_at(x, y, factor, self.pic.width, self.pic.height);
+        self.viewport
+            .zoom_at(x, y, factor, self.pic.width, self.pic.height);
     }
 
     // ---- keys and commands ----
@@ -450,10 +519,15 @@ impl Session {
     /// pixels and no marks: nothing of what lay under a redaction is kept.
     pub fn save(&mut self, to: Option<PathBuf>) -> Result<PathBuf, SaveError> {
         self.finish_text();
-        let bytes = self.encoded().map_err(|e| SaveError::Other(e.to_string()))?;
+        let bytes = self
+            .encoded()
+            .map_err(|e| SaveError::Other(e.to_string()))?;
         let (target, existing) = match to {
             Some(p) => (p, false),
-            None => (io::target_for(&self.path, self.pic.format), self.pic.format != io::Format::Other),
+            None => (
+                io::target_for(&self.path, self.pic.format),
+                self.pic.format != io::Format::Other,
+            ),
         };
         io::save_over(&target, &bytes, existing)?;
         self.pic = self.export();
@@ -469,16 +543,25 @@ impl Session {
 
     /// True when the marks include a redaction.
     pub fn has_redaction(&self) -> bool {
-        self.doc.marks.iter().any(|m| matches!(m.shape, Shape::Redact { .. }))
+        self.doc
+            .marks
+            .iter()
+            .any(|m| matches!(m.shape, Shape::Redact { .. }))
     }
 
     // ---- drawing ----
 
     /// The window's pixels: the picture, the marks and the editing aids, as straight-alpha RGBA.
     pub fn frame(&mut self) -> (u32, u32, Vec<u8>) {
-        let (w, h) = (self.viewport.width.round() as u32, self.viewport.height.round() as u32);
+        let (w, h) = (
+            self.viewport.width.round() as u32,
+            self.viewport.height.round() as u32,
+        );
         let view = self.view();
-        let mut out = self.display.base(&self.pic, view, w, h, self.background).to_vec();
+        let mut out = self
+            .display
+            .base(&self.pic, view, w, h, self.background)
+            .to_vec();
         let mut layer = render::render_layer(&self.doc, view, w, h, &self.font);
         if let Some(keep) = self.doc.crop {
             chrome::crop(&mut layer, keep, (self.pic.width, self.pic.height), view);

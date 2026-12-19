@@ -35,7 +35,10 @@ impl<'a, Message> Surface<'a, Message> {
         content: impl Into<Element<'a, Message, cosmic::Theme, cosmic::Renderer>>,
         on_input: impl Fn(Input) -> Message + 'a,
     ) -> Self {
-        Surface { content: content.into(), on_input: Box::new(on_input) }
+        Surface {
+            content: content.into(),
+            on_input: Box::new(on_input),
+        }
     }
 }
 
@@ -78,15 +81,31 @@ impl<Message: Clone> Widget<Message, cosmic::Theme, cosmic::Renderer> for Surfac
         Size::new(Length::Fill, Length::Fill)
     }
 
-    fn layout(&mut self, tree: &mut Tree, renderer: &cosmic::Renderer, limits: &layout::Limits) -> layout::Node {
+    fn layout(
+        &mut self,
+        tree: &mut Tree,
+        renderer: &cosmic::Renderer,
+        limits: &layout::Limits,
+    ) -> layout::Node {
         let limits = limits.width(Length::Fill).height(Length::Fill);
-        let child = self.content.as_widget_mut().layout(&mut tree.children[0], renderer, &limits);
+        let child = self
+            .content
+            .as_widget_mut()
+            .layout(&mut tree.children[0], renderer, &limits);
         layout::Node::with_children(limits.max(), vec![child])
     }
 
-    fn operate(&mut self, tree: &mut Tree, layout: Layout<'_>, renderer: &cosmic::Renderer, op: &mut dyn Operation) {
+    fn operate(
+        &mut self,
+        tree: &mut Tree,
+        layout: Layout<'_>,
+        renderer: &cosmic::Renderer,
+        op: &mut dyn Operation,
+    ) {
         if let Some(child) = layout.children().next() {
-            self.content.as_widget_mut().operate(&mut tree.children[0], child, renderer, op);
+            self.content
+                .as_widget_mut()
+                .operate(&mut tree.children[0], child, renderer, op);
         }
     }
 
@@ -155,7 +174,11 @@ impl<Message: Clone> Widget<Message, cosmic::Theme, cosmic::Renderer> for Surfac
         _viewport: &Rectangle,
         _renderer: &cosmic::Renderer,
     ) -> mouse::Interaction {
-        if cursor.is_over(layout.bounds()) { mouse::Interaction::Crosshair } else { mouse::Interaction::None }
+        if cursor.is_over(layout.bounds()) {
+            mouse::Interaction::Crosshair
+        } else {
+            mouse::Interaction::None
+        }
     }
 
     fn draw(
@@ -169,12 +192,20 @@ impl<Message: Clone> Widget<Message, cosmic::Theme, cosmic::Renderer> for Surfac
         viewport: &Rectangle,
     ) {
         if let Some(child) = layout.children().next() {
-            self.content.as_widget().draw(&tree.children[0], renderer, theme, style, child, cursor, viewport);
+            self.content.as_widget().draw(
+                &tree.children[0],
+                renderer,
+                theme,
+                style,
+                child,
+                cursor,
+                viewport,
+            );
         }
-        if let Some(start) = PENDING.lock().ok().and_then(|mut p| p.take()) {
-            if let Ok(mut v) = REDRAW_MS.lock() {
-                v.push(start.elapsed().as_secs_f64() * 1000.0);
-            }
+        if let Some(start) = PENDING.lock().ok().and_then(|mut p| p.take())
+            && let Ok(mut v) = REDRAW_MS.lock()
+        {
+            v.push(start.elapsed().as_secs_f64() * 1000.0);
         }
     }
 
@@ -187,11 +218,19 @@ impl<Message: Clone> Widget<Message, cosmic::Theme, cosmic::Renderer> for Surfac
         translation: Vector,
     ) -> Option<overlay::Element<'b, Message, cosmic::Theme, cosmic::Renderer>> {
         let child = layout.children().next()?;
-        self.content.as_widget_mut().overlay(&mut tree.children[0], child, renderer, viewport, translation)
+        self.content.as_widget_mut().overlay(
+            &mut tree.children[0],
+            child,
+            renderer,
+            viewport,
+            translation,
+        )
     }
 }
 
-impl<'a, Message: Clone + 'a> From<Surface<'a, Message>> for Element<'a, Message, cosmic::Theme, cosmic::Renderer> {
+impl<'a, Message: Clone + 'a> From<Surface<'a, Message>>
+    for Element<'a, Message, cosmic::Theme, cosmic::Renderer>
+{
     fn from(s: Surface<'a, Message>) -> Self {
         Element::new(s)
     }

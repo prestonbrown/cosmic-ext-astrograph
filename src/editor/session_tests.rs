@@ -1,17 +1,40 @@
 use super::*;
 use crate::editor::io::Format;
 
-const NONE: Mods = Mods { ctrl: false, shift: false, alt: false };
-const SHIFT: Mods = Mods { ctrl: false, shift: true, alt: false };
-const CTRL: Mods = Mods { ctrl: true, shift: false, alt: false };
+const NONE: Mods = Mods {
+    ctrl: false,
+    shift: false,
+    alt: false,
+};
+const SHIFT: Mods = Mods {
+    ctrl: false,
+    shift: true,
+    alt: false,
+};
+const CTRL: Mods = Mods {
+    ctrl: true,
+    shift: false,
+    alt: false,
+};
 
 fn white(w: u32, h: u32) -> Picture {
-    Picture { width: w, height: h, channels: 3, data: vec![255; (w * h * 3) as usize], format: Format::Png, color_chunks: vec![] }
+    Picture {
+        width: w,
+        height: h,
+        channels: 3,
+        data: vec![255; (w * h * 3) as usize],
+        format: Format::Png,
+        color_chunks: vec![],
+    }
 }
 
 /// A 200 x 100 picture in a 200 x 100 window: window pixels are picture pixels.
 fn session() -> Session {
-    let mut s = Session::new(white(200, 100), PathBuf::from("/nonexistent/a.png"), Text::load(None).expect("font"));
+    let mut s = Session::new(
+        white(200, 100),
+        PathBuf::from("/nonexistent/a.png"),
+        Text::load(None).expect("font"),
+    );
     s.resize(200.0, 100.0);
     s
 }
@@ -23,7 +46,10 @@ fn drag(s: &mut Session, from: (f32, f32), to: (f32, f32), mods: Mods) {
 }
 
 fn ch(c: char) -> Key<'static> {
-    Key::Char { typed: Box::leak(c.to_string().into_boxed_str()), letter: c }
+    Key::Char {
+        typed: Box::leak(c.to_string().into_boxed_str()),
+        letter: c,
+    }
 }
 
 fn p(x: f32, y: f32) -> Pt {
@@ -36,7 +62,13 @@ fn a_rectangle_is_drawn_by_dragging_and_one_undo_removes_it() {
     s.set_tool(Tool::Rect);
     drag(&mut s, (10.0, 10.0), (60.0, 40.0), NONE);
     assert_eq!(s.doc.marks.len(), 1);
-    assert_eq!(s.doc.marks[0].shape, Shape::Rect { a: p(10.0, 10.0), b: p(60.0, 40.0) });
+    assert_eq!(
+        s.doc.marks[0].shape,
+        Shape::Rect {
+            a: p(10.0, 10.0),
+            b: p(60.0, 40.0)
+        }
+    );
     assert!(s.dirty());
     s.key(CTRL, ch('z'));
     assert!(s.doc.marks.is_empty());
@@ -48,18 +80,37 @@ fn shift_locks_a_line_to_45_degrees_and_a_box_to_a_square() {
     let mut s = session();
     s.set_tool(Tool::Line);
     drag(&mut s, (10.0, 10.0), (60.0, 14.0), SHIFT);
-    let Shape::Line { to, .. } = s.doc.marks[0].shape else { panic!() };
+    let Shape::Line { to, .. } = s.doc.marks[0].shape else {
+        panic!()
+    };
     // length sqrt(50^2 + 4^2) = 50.16, flat
-    assert!((to.x - 60.16).abs() < 0.01 && (to.y - 10.0).abs() < 0.01, "{to:?}");
+    assert!(
+        (to.x - 60.16).abs() < 0.01 && (to.y - 10.0).abs() < 0.01,
+        "{to:?}"
+    );
     s.set_tool(Tool::Ellipse);
     drag(&mut s, (100.0, 20.0), (150.0, 30.0), SHIFT);
-    assert_eq!(s.doc.marks[1].shape, Shape::Ellipse { a: p(100.0, 20.0), b: p(150.0, 70.0) });
+    assert_eq!(
+        s.doc.marks[1].shape,
+        Shape::Ellipse {
+            a: p(100.0, 20.0),
+            b: p(150.0, 70.0)
+        }
+    );
 }
 
 #[test]
 fn a_click_without_a_drag_draws_nothing_and_leaves_no_undo_step() {
     let mut s = session();
-    for tool in [Tool::Arrow, Tool::Line, Tool::Rect, Tool::Ellipse, Tool::Pen, Tool::Highlighter, Tool::Redact] {
+    for tool in [
+        Tool::Arrow,
+        Tool::Line,
+        Tool::Rect,
+        Tool::Ellipse,
+        Tool::Pen,
+        Tool::Highlighter,
+        Tool::Redact,
+    ] {
         s.set_tool(tool);
         s.press(30.0, 30.0, Button::Left);
         s.release(31.0, 30.0, NONE);
@@ -77,7 +128,9 @@ fn the_pen_follows_the_pointer() {
         s.motion(10.0 + i as f32 * 5.0, 10.0 + (i % 2) as f32 * 4.0, NONE);
     }
     s.release(60.0, 10.0, NONE);
-    let Shape::Pen { pts } = &s.doc.marks[0].shape else { panic!() };
+    let Shape::Pen { pts } = &s.doc.marks[0].shape else {
+        panic!()
+    };
     assert_eq!(pts.first(), Some(&p(10.0, 10.0)));
     assert_eq!(pts.last(), Some(&p(60.0, 10.0)));
     assert!(pts.len() >= 10);
@@ -91,10 +144,22 @@ fn select_moves_a_mark_and_one_undo_puts_it_back() {
     s.key(NONE, ch('s'));
     assert_eq!(s.tool, Tool::Select);
     drag(&mut s, (50.0, 20.0), (70.0, 35.0), NONE); // on the top edge
-    assert_eq!(s.doc.marks[0].shape, Shape::Rect { a: p(40.0, 35.0), b: p(100.0, 75.0) });
+    assert_eq!(
+        s.doc.marks[0].shape,
+        Shape::Rect {
+            a: p(40.0, 35.0),
+            b: p(100.0, 75.0)
+        }
+    );
     assert_eq!(s.selected, Some(s.doc.marks[0].id));
     s.undo();
-    assert_eq!(s.doc.marks[0].shape, Shape::Rect { a: p(20.0, 20.0), b: p(80.0, 60.0) });
+    assert_eq!(
+        s.doc.marks[0].shape,
+        Shape::Rect {
+            a: p(20.0, 20.0),
+            b: p(80.0, 60.0)
+        }
+    );
 }
 
 #[test]
@@ -124,7 +189,13 @@ fn a_handle_resizes_the_selected_mark() {
     s.press(40.0, 40.0, Button::Left);
     s.release(40.0, 40.0, NONE);
     drag(&mut s, (80.0, 60.0), (120.0, 90.0), NONE);
-    assert_eq!(s.doc.marks[0].shape, Shape::Redact { a: p(20.0, 20.0), b: p(120.0, 90.0) });
+    assert_eq!(
+        s.doc.marks[0].shape,
+        Shape::Redact {
+            a: p(20.0, 20.0),
+            b: p(120.0, 90.0)
+        }
+    );
 }
 
 #[test]
@@ -136,7 +207,12 @@ fn steps_number_themselves_and_renumber_when_one_is_deleted() {
         s.release(x, 50.0, NONE);
     }
     let ids: Vec<u32> = s.doc.marks.iter().map(|m| m.id).collect();
-    assert_eq!(ids.iter().map(|i| s.doc.step_number(*i)).collect::<Vec<_>>(), [Some(1), Some(2), Some(3)]);
+    assert_eq!(
+        ids.iter()
+            .map(|i| s.doc.step_number(*i))
+            .collect::<Vec<_>>(),
+        [Some(1), Some(2), Some(3)]
+    );
     s.set_tool(Tool::Select);
     s.press(80.0, 50.0, Button::Left);
     s.release(80.0, 50.0, NONE);
@@ -205,11 +281,27 @@ fn crop_is_dragged_clamped_to_the_picture_and_undone() {
     let mut s = session();
     s.set_tool(Tool::Crop);
     drag(&mut s, (-20.0, 10.0), (120.0, 140.0), NONE);
-    assert_eq!(s.doc.crop, Some(Rect { x0: 0.0, y0: 10.0, x1: 120.0, y1: 100.0 }));
+    assert_eq!(
+        s.doc.crop,
+        Some(Rect {
+            x0: 0.0,
+            y0: 10.0,
+            x1: 120.0,
+            y1: 100.0
+        })
+    );
     // A stray click keeps the crop that was there.
     s.press(50.0, 50.0, Button::Left);
     s.release(51.0, 51.0, NONE);
-    assert_eq!(s.doc.crop, Some(Rect { x0: 0.0, y0: 10.0, x1: 120.0, y1: 100.0 }));
+    assert_eq!(
+        s.doc.crop,
+        Some(Rect {
+            x0: 0.0,
+            y0: 10.0,
+            x1: 120.0,
+            y1: 100.0
+        })
+    );
     s.key(NONE, Key::Escape);
     assert_eq!(s.doc.crop, None);
     s.undo();
@@ -222,12 +314,18 @@ fn the_wheel_zooms_around_the_pointer_and_the_middle_button_pans() {
     s.wheel(50.0, 25.0, 3.0);
     assert!(s.viewport.zoom > 1.4);
     let under = s.at(50.0, 25.0);
-    assert!((under.x - 50.0).abs() < 0.01 && (under.y - 25.0).abs() < 0.01, "{under:?}");
+    assert!(
+        (under.x - 50.0).abs() < 0.01 && (under.y - 25.0).abs() < 0.01,
+        "{under:?}"
+    );
     let center = s.viewport.center;
     s.press(100.0, 50.0, Button::Middle);
     s.motion(120.0, 50.0, NONE);
     s.release(120.0, 50.0, NONE);
-    assert!(s.viewport.center.x < center.x, "dragging right moves the picture right");
+    assert!(
+        s.viewport.center.x < center.x,
+        "dragging right moves the picture right"
+    );
     assert!(s.doc.marks.is_empty());
 }
 
@@ -269,7 +367,11 @@ fn saving_writes_flat_pixels_over_the_original_and_keeps_no_marks() {
     let mut pic = white(20, 10);
     pic.data[0..3].copy_from_slice(&[9, 8, 7]);
     std::fs::write(&path, io::encode(&pic).unwrap()).unwrap();
-    let mut s = Session::new(io::open(&path).unwrap(), path.clone(), Text::load(None).expect("font"));
+    let mut s = Session::new(
+        io::open(&path).unwrap(),
+        path.clone(),
+        Text::load(None).expect("font"),
+    );
     s.resize(20.0, 10.0);
     s.set_tool(Tool::Redact);
     s.style.color = [1, 2, 3];
@@ -281,8 +383,15 @@ fn saving_writes_flat_pixels_over_the_original_and_keeps_no_marks() {
     assert_eq!(&back.data[0..3], &[1, 2, 3]);
     assert_eq!(&back.data[3 * 20..3 * 20 + 3], &[1, 2, 3]);
     assert_eq!(&back.data[5 * 3..5 * 3 + 3], &[255, 255, 255]);
-    assert_eq!(s.picture().data, back.data, "the session holds exactly what was saved");
-    let names: Vec<_> = std::fs::read_dir(dir.path()).unwrap().map(|e| e.unwrap().file_name()).collect();
+    assert_eq!(
+        s.picture().data,
+        back.data,
+        "the session holds exactly what was saved"
+    );
+    let names: Vec<_> = std::fs::read_dir(dir.path())
+        .unwrap()
+        .map(|e| e.unwrap().file_name())
+        .collect();
     assert_eq!(names, ["a.png"]);
 }
 
@@ -315,5 +424,8 @@ fn the_frame_shows_the_marks_and_the_selection_but_the_export_shows_only_marks()
     // The selection's outline is drawn 5 pixels outside the redaction's edge, in the accent color.
     assert_ne!(at(50, 15), vec![255, 255, 255]);
     let out = s.export();
-    assert_eq!(&out.data[(15 * 200 + 50) * 3..(15 * 200 + 50) * 3 + 3], &[255, 255, 255]);
+    assert_eq!(
+        &out.data[(15 * 200 + 50) * 3..(15 * 200 + 50) * 3 + 3],
+        &[255, 255, 255]
+    );
 }

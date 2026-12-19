@@ -52,7 +52,12 @@ mod tests {
 
     fn add(doc: &mut Doc, h: &mut History, x: f32) {
         h.record(doc.clone());
-        doc.add(Shape::Step { at: Pt::new(x, 0.0) }, Style::default());
+        doc.add(
+            Shape::Step {
+                at: Pt::new(x, 0.0),
+            },
+            Style::default(),
+        );
     }
 
     #[test]

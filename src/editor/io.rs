@@ -50,7 +50,9 @@ impl fmt::Display for OpenError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             OpenError::Missing => f.write_str("This file is gone. It was moved or deleted."),
-            OpenError::NotAPicture => f.write_str("This file is not a picture the editor can open."),
+            OpenError::NotAPicture => {
+                f.write_str("This file is not a picture the editor can open.")
+            }
             OpenError::Unreadable(why) => write!(f, "This file cannot be read: {why}."),
         }
     }
@@ -75,8 +77,19 @@ pub fn open(path: &Path) -> Result<Picture, OpenError> {
     } else {
         (3, decoded.into_rgb8().into_raw())
     };
-    let color_chunks = if format == Format::Png { png_color_chunks(&bytes) } else { Vec::new() };
-    Ok(Picture { width, height, channels, data, format, color_chunks })
+    let color_chunks = if format == Format::Png {
+        png_color_chunks(&bytes)
+    } else {
+        Vec::new()
+    };
+    Ok(Picture {
+        width,
+        height,
+        channels,
+        data,
+        format,
+        color_chunks,
+    })
 }
 
 fn plain(e: &io::Error) -> String {
@@ -112,7 +125,8 @@ fn png_color_chunks(png: &[u8]) -> Vec<u8> {
 pub fn encode(pic: &Picture) -> io::Result<Vec<u8>> {
     match pic.format {
         Format::Png | Format::Other => {
-            let mut png = save::encode_png(pic.pixels(), PixelRect::new(0, 0, pic.width, pic.height))?;
+            let mut png =
+                save::encode_png(pic.pixels(), PixelRect::new(0, 0, pic.width, pic.height))?;
             let at = PNG_HEADER_LEN + IHDR_CHUNK_LEN;
             if !pic.color_chunks.is_empty() && png.len() >= at {
                 png.splice(at..at, pic.color_chunks.iter().copied());
@@ -123,7 +137,10 @@ pub fn encode(pic: &Picture) -> io::Result<Vec<u8>> {
             let rgb: Vec<u8> = if pic.channels == 3 {
                 pic.data.clone()
             } else {
-                pic.data.chunks_exact(4).flat_map(|p| [p[0], p[1], p[2]]).collect()
+                pic.data
+                    .chunks_exact(4)
+                    .flat_map(|p| [p[0], p[1], p[2]])
+                    .collect()
             };
             let mut out = Vec::new();
             image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, 95)
@@ -155,7 +172,9 @@ impl fmt::Display for SaveError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             SaveError::Vanished => f.write_str("The file is gone. Use Save as to keep your marks."),
-            SaveError::ReadOnly => f.write_str("This folder is read-only. Use Save as to pick another."),
+            SaveError::ReadOnly => {
+                f.write_str("This folder is read-only. Use Save as to pick another.")
+            }
             SaveError::Other(why) => write!(f, "Saving failed: {why}. Your marks are still here."),
         }
     }
@@ -181,7 +200,14 @@ mod tests {
 
     fn rgb(w: u32, h: u32, format: Format) -> Picture {
         let data = (0..w * h * 3).map(|i| (i * 7 % 251) as u8).collect();
-        Picture { width: w, height: h, channels: 3, data, format, color_chunks: Vec::new() }
+        Picture {
+            width: w,
+            height: h,
+            channels: 3,
+            data,
+            format,
+            color_chunks: Vec::new(),
+        }
     }
 
     #[test]
@@ -191,7 +217,10 @@ mod tests {
         let path = dir.path().join("a.png");
         fs::write(&path, encode(&pic).unwrap()).unwrap();
         let back = open(&path).unwrap();
-        assert_eq!((back.width, back.height, back.channels, back.format), (5, 4, 3, Format::Png));
+        assert_eq!(
+            (back.width, back.height, back.channels, back.format),
+            (5, 4, 3, Format::Png)
+        );
         assert_eq!(back.data, pic.data);
     }
 
@@ -199,7 +228,14 @@ mod tests {
     fn an_alpha_png_keeps_its_alpha_and_straight_colors() {
         let dir = tempfile::tempdir().unwrap();
         let data = vec![10, 20, 30, 0, 200, 100, 50, 128];
-        let pic = Picture { width: 2, height: 1, channels: 4, data: data.clone(), format: Format::Png, color_chunks: vec![] };
+        let pic = Picture {
+            width: 2,
+            height: 1,
+            channels: 4,
+            data: data.clone(),
+            format: Format::Png,
+            color_chunks: vec![],
+        };
         let path = dir.path().join("a.png");
         fs::write(&path, encode(&pic).unwrap()).unwrap();
         let back = open(&path).unwrap();
@@ -210,8 +246,12 @@ mod tests {
     fn color_chunks_survive_and_other_metadata_does_not() {
         let plain = encode(&rgb(3, 3, Format::Png)).unwrap();
         // Hand-built gAMA chunk (gamma 1/2.2 = 45455) and a tEXt chunk, as a file from some other program has.
-        let gama = [0, 0, 0, 4, b'g', b'A', b'M', b'A', 0, 0, 0xb1, 0x8f, 0x0b, 0xfc, 0x61, 0x05];
-        let text = [0, 0, 0, 5, b't', b'E', b'X', b't', b'a', 0, b'b', b'c', b'd', 0, 0, 0, 0];
+        let gama = [
+            0, 0, 0, 4, b'g', b'A', b'M', b'A', 0, 0, 0xb1, 0x8f, 0x0b, 0xfc, 0x61, 0x05,
+        ];
+        let text = [
+            0, 0, 0, 5, b't', b'E', b'X', b't', b'a', 0, b'b', b'c', b'd', 0, 0, 0, 0,
+        ];
         let mut original = plain[..33].to_vec();
         original.extend_from_slice(&gama);
         original.extend_from_slice(&text);
@@ -244,7 +284,10 @@ mod tests {
         let path = dir.path().join("a.jpg");
         fs::write(&path, encode(&pic).unwrap()).unwrap();
         let back = open(&path).unwrap();
-        assert_eq!((back.format, back.width, back.height), (Format::Jpeg, 16, 16));
+        assert_eq!(
+            (back.format, back.width, back.height),
+            (Format::Jpeg, 16, 16)
+        );
         assert!(back.data.iter().all(|v| (118..=122).contains(v)));
     }
 
@@ -270,7 +313,10 @@ mod tests {
         fs::write(&path, b"old").unwrap();
         save_over(&path, b"new", true).unwrap();
         assert_eq!(fs::read(&path).unwrap(), b"new");
-        let names: Vec<_> = fs::read_dir(dir.path()).unwrap().map(|e| e.unwrap().file_name()).collect();
+        let names: Vec<_> = fs::read_dir(dir.path())
+            .unwrap()
+            .map(|e| e.unwrap().file_name())
+            .collect();
         assert_eq!(names, ["a.png"]);
     }
 
@@ -300,7 +346,13 @@ mod tests {
 
     #[test]
     fn other_formats_are_saved_as_a_png_beside_the_original() {
-        assert_eq!(target_for(Path::new("/x/a.webp"), Format::Other), Path::new("/x/a.png"));
-        assert_eq!(target_for(Path::new("/x/a.jpg"), Format::Jpeg), Path::new("/x/a.jpg"));
+        assert_eq!(
+            target_for(Path::new("/x/a.webp"), Format::Other),
+            Path::new("/x/a.png")
+        );
+        assert_eq!(
+            target_for(Path::new("/x/a.jpg"), Format::Jpeg),
+            Path::new("/x/a.jpg")
+        );
     }
 }

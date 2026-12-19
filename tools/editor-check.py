@@ -1,0 +1,437 @@
+"""The editor's end-to-end check: drives the real window in a vdesk virtual desktop with pointer and key events
+and compares the saved file's pixels with hand-written expectations.
+
+usage: editor-check.py EDITOR_BINARY WORKDIR SHOTDIR [scenario ...]
+Scenarios: marks (draw, select, move, delete, undo, redact, crop, save, reopen), close (the unsaved-marks prompt),
+narrow (600 px wide, light and dark), perf (pointer event to redraw on a 5120x2160 picture).
+"""
+import importlib.util
+import os
+import re
+import shutil
+import socket
+import struct
+import subprocess
+import sys
+import time
+import zlib
+
+BIN, WORK, SHOTS = sys.argv[1], sys.argv[2], sys.argv[3]
+SCENARIOS = sys.argv[4:] or ["marks", "close", "narrow", "perf"]
+HERE = os.path.dirname(os.path.abspath(__file__))
+NAME = os.environ.get("VDESK_NAME", "astroedit")
+RUN = f"/run/user/{os.getuid()}/vdesk-{NAME}"
+for var in ("WAYLAND_DISPLAY", "DISPLAY", "DBUS_SESSION_BUS_ADDRESS"):
+    os.environ.pop(var, None)
+os.environ["VDESK_NAME"] = NAME
+os.makedirs(WORK, exist_ok=True)
+os.makedirs(SHOTS, exist_ok=True)
+
+spec = importlib.util.spec_from_file_location("fixture", os.path.join(HERE, "editor-fixture.py"))
+fixture = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(fixture)
+
+failures = []
+
+
+def check(ok, what):
+    print(("ok   " if ok else "FAIL ") + what, flush=True)
+    if not ok:
+        failures.append(what)
+
+
+def sh(*cmd, **kw):
+    return subprocess.run(cmd, check=kw.pop("check", True), capture_output=True, text=True, **kw)
+
+
+def read_png(path):
+    d = open(path, "rb").read()
+    pos, idat, w = 8, b"", 0
+    ch = 3
+    while pos < len(d):
+        n = struct.unpack(">I", d[pos:pos + 4])[0]
+        kind = d[pos + 4:pos + 8]
+        body = d[pos + 8:pos + 8 + n]
+        if kind == b"IHDR":
+            w, h, depth, color = struct.unpack(">IIBB", body[:10])
+            assert depth == 8 and color in (2, 6), (depth, color)
+            ch = 3 if color == 2 else 4
+        elif kind == b"IDAT":
+            idat += body
+        pos += 12 + n
+    raw = zlib.decompress(idat)
+    stride = w * ch
+    rows, prev = [], bytearray(stride)
+    for y in range(h):
+        f = raw[y * (stride + 1)]
+        line = bytearray(raw[y * (stride + 1) + 1:(y + 1) * (stride + 1)])
+        for i in range(stride):
+            a = line[i - ch] if i >= ch else 0
+            b = prev[i]
+            c = prev[i - ch] if i >= ch else 0
+            if f == 1:
+                line[i] = (line[i] + a) & 255
+            elif f == 2:
+                line[i] = (line[i] + b) & 255
+            elif f == 3:
+                line[i] = (line[i] + (a + b) // 2) & 255
+            elif f == 4:
+                p = a + b - c
+                pa, pb, pc = abs(p - a), abs(p - b), abs(p - c)
+                pr = a if pa <= pb and pa <= pc else (b if pb <= pc else c)
+                line[i] = (line[i] + pr) & 255
+        rows.append(line)
+        prev = line
+    return w, h, ch, rows
+
+
+class Rig:
+    def __init__(self, size, config=None):
+        self.w, self.h = size
+        sh("vdesk", "stop", check=False)
+        sh("vdesk", "start", f"{self.w}x{self.h}")
+        wl = sh("vdesk", "sh", "sh", "-c", "echo $XDG_RUNTIME_DIR/$WAYLAND_DISPLAY").stdout.strip()
+        assert wl != f"/run/user/{os.getuid()}/wayland-1", "refusing the live session"
+        self.sock = os.path.join(WORK, "vinput.sock")
+        if os.path.exists(self.sock):
+            os.unlink(self.sock)
+        self.vinput = subprocess.Popen(
+            ["python3", "-I", os.path.join(HERE, "vinput.py"), wl, str(self.w), str(self.h), "--listen", self.sock],
+            stdout=open(os.path.join(WORK, "vinput.log"), "w"), stderr=subprocess.STDOUT, start_new_session=True)
+        for _ in range(50):
+            if os.path.exists(self.sock):
+                break
+            time.sleep(0.1)
+        self.config = config
+        self.cursor = None
+
+    def stop(self):
+        self.vinput.terminate()
+        sh("vdesk", "stop", check=False)
+
+    def launch(self, path, dark=True, perf=False, binary=None, opens=True):
+        cfg = os.path.join(WORK, "config-dark" if dark else "config-light")
+        mode = os.path.join(cfg, "cosmic", "com.system76.CosmicTheme.Mode", "v1")
+        os.makedirs(mode, exist_ok=True)
+        open(os.path.join(mode, "is_dark"), "w").write("true" if dark else "false")
+        state = os.path.join(WORK, "state")
+        os.makedirs(state, exist_ok=True)
+        env = ["env", f"XDG_CONFIG_HOME={cfg}", f"XDG_STATE_HOME={state}", "ASTROGRAPH_EDITOR_TRACE=1"]
+        if perf:
+            env.append("ASTROGRAPH_EDITOR_PERF=1")
+        self.mark = os.path.getsize(f"{RUN}/run.log") if os.path.exists(f"{RUN}/run.log") else 0
+        out = sh("vdesk", "run", *env, binary or BIN, path).stdout
+        self.pid = int(re.search(r"started pid (\d+)", out)[1])
+        self.wait_log("opened|open failed")
+        if not opens:
+            time.sleep(0.5)
+            return
+        self.wait_log("Resized")
+        time.sleep(0.8)
+        m = re.findall(r"Resized\(Size \{ width: ([\d.]+), height: ([\d.]+) \}\)", self.log())
+        self.surface = (float(m[-1][0]), float(m[-1][1]))
+        self.calibrate()
+
+    def log(self):
+        with open(f"{RUN}/run.log", errors="replace") as f:
+            if os.path.getsize(f"{RUN}/run.log") < self.mark:
+                self.mark = 0
+            f.seek(self.mark)
+            return f.read()
+
+    def wait_log(self, pattern, timeout=20):
+        end = time.time() + timeout
+        while time.time() < end:
+            if re.search(pattern, self.log()):
+                return True
+            time.sleep(0.1)
+        return False
+
+    def send(self, *lines, settle=0.0):
+        s = socket.socket(socket.AF_UNIX)
+        s.settimeout(10)
+        s.connect(self.sock)
+        f = s.makefile("rw")
+        for line in lines:
+            f.write(line + "\n")
+            f.flush()
+            ans = f.readline().strip()
+            assert ans == "done", (line, ans)
+        s.close()
+        time.sleep(settle)
+
+    def calibrate(self):
+        """Finds where the picture area's top left is on screen from the editor's own pointer trace."""
+        self.send("move 300 300", "move 310 320")
+        self.wait_log(r"Move\(", timeout=30)
+        time.sleep(0.3)
+        m = re.findall(r"Move\(Point \{ x: ([\d.]+), y: ([\d.]+) \}\)", self.log())
+        x, y = float(m[-1][0]), float(m[-1][1])
+        self.origin = (310 - x, 320 - y)
+
+    def to_screen(self, p, pic):
+        sw, sh_ = self.surface
+        s = min(sw / pic[0], sh_ / pic[1], 1.0)
+        return (self.origin[0] + sw / 2 + (p[0] - pic[0] / 2) * s, self.origin[1] + sh_ / 2 + (p[1] - pic[1] / 2) * s)
+
+    def drag(self, a, b, pic, steps=4, mods=()):
+        (ax, ay), (bx, by) = self.to_screen(a, pic), self.to_screen(b, pic)
+        cmds = [f"press {m}" for m in mods]
+        cmds += [f"move {ax:.0f} {ay:.0f}", "down"]
+        for i in range(1, steps + 1):
+            cmds.append(f"move {ax + (bx - ax) * i / steps:.0f} {ay + (by - ay) * i / steps:.0f}")
+        cmds += ["up"] + [f"release {m}" for m in reversed(mods)]
+        self.send(*cmds, settle=0.25)
+
+    def click(self, p, pic):
+        x, y = self.to_screen(p, pic)
+        self.send(f"move {x:.0f} {y:.0f}", "down", "up", settle=0.25)
+
+    def shot(self, name):
+        path = os.path.join(SHOTS, name)
+        sh("vdesk", "shot", path)
+        return path
+
+    def running(self):
+        """True while the editor this rig started is alive (a zombie is not)."""
+        try:
+            with open(f"/proc/{self.pid}/stat") as f:
+                return f.read().rsplit(")", 1)[1].split()[0] != "Z"
+        except OSError:
+            return False
+
+    def close_editor(self):
+        """Stops the editor this rig started, by its process id."""
+        if self.running():
+            os.kill(self.pid, 15)
+        time.sleep(0.5)
+
+
+def near(a, b, tol):
+    return all(abs(x - y) <= tol for x, y in zip(a, b))
+
+
+def px(rows, ch, x, y):
+    return tuple(rows[y][x * ch:x * ch + 3])
+
+
+RED = (0xe5, 0x39, 0x35)
+
+
+def scenario_marks():
+    print("== marks", flush=True)
+    pw, ph = 1600, 900
+    pic = (pw, ph)
+    d = os.path.join(WORK, "marks")
+    shutil.rmtree(d, ignore_errors=True)
+    os.makedirs(d)
+    path = os.path.join(d, "a.png")
+    sh("python3", "-I", os.path.join(HERE, "editor-fixture.py"), path, str(pw), str(ph))
+    rig = Rig((1200, 800))
+    try:
+        rig.launch(path)
+        r = rig
+        # Arrow, line, rectangle, ellipse.
+        r.send("key a"); r.drag((100, 100), (400, 100), pic)
+        r.send("key l"); r.drag((100, 780), (400, 780), pic)
+        r.send("key r"); r.drag((100, 500), (300, 650), pic)
+        r.send("key e"); r.drag((1250, 150), (1450, 300), pic)
+        # Pen and highlighter.
+        r.send("key p"); r.drag((1000, 600), (1100, 650), pic); r.drag((1100, 650), (1200, 600), pic)
+        r.send("key h"); r.drag((900, 800), (1300, 800), pic)
+        # Text: type, then finish.
+        r.send("key t"); r.click((900, 350), pic); r.send("text hi", "key esc", settle=0.3)
+        # Steps number themselves.
+        r.send("key n"); r.click((1300, 400), pic); r.click((1400, 400), pic)
+        # A rectangle moved with Select, one deleted and brought back with undo.
+        r.send("key r"); r.drag((600, 500), (750, 600), pic); r.drag((600, 700), (700, 760), pic)
+        r.send("key s")
+        r.click((675, 500), pic)  # select the first (top edge)
+        r.drag((675, 500), (675, 600), pic)  # moved down by 100
+        r.click((650, 700), pic); r.send("key delete", settle=0.2)
+        r.send("chord ctrl+z", settle=0.2)  # the deletion is undone
+        # Redactions: solid, then blocks (the Blocks button is in the style panel).
+        r.send("key b"); r.drag((200, 300), (500, 400), pic)
+        bx = r.w - 134
+        r.send(f"move {bx} 227", "down", "up", settle=0.2)
+        r.drag((900, 100), (1100, 250), pic)
+        r.shot("marks.png")
+        # Crop to most of the picture, then save.
+        r.send("key c"); r.drag((50, 50), (1500, 850), pic)
+        r.send("chord ctrl+s", settle=1.0)
+        check(r.wait_log("saved \\d+x\\d+"), "Ctrl+S saved")
+        r.shot("saved.png")
+        w, h, ch, rows = read_png(path)
+        check(abs(w - 1450) <= 4 and abs(h - 800) <= 4, f"crop gave {w}x{h}, about 1450x800")
+        ox, oy = 50, 50  # crop origin within the picture (+-2)
+        orig = lambda x, y: fixture.pixel(x + ox, y + oy, pw, ph)
+        # Solid redaction (picture 200..500 x 300..400): interior exactly the redaction color.
+        inner = [px(rows, ch, x - ox, y - oy) for x in range(210, 490, 7) for y in range(310, 390, 7)]
+        check(all(p == RED for p in inner), "solid redaction interior is exactly its color")
+        # Blocks (900..1100 x 100..250): gray, and varied.
+        g = [px(rows, ch, x - ox, y - oy) for x in range(910, 1090, 5) for y in range(110, 240, 5)]
+        check(all(p[0] == p[1] == p[2] for p in g) and len({p[0] for p in g}) >= 8,
+              "block redaction is varied grays")
+        check(all(48 <= p[0] < 208 for p in g), "block grays are in range 48..207")
+        # Untouched picture stays equal to the original (gradient, +-3 for the crop's rounding).
+        far = [(150, 420), (800, 100), (1000, 500), (1450, 700), (1500, 100)]
+        check(all(near(px(rows, ch, x - ox, y - oy), orig(x - ox, y - oy), 3) for x, y in far),
+              "pixels no mark touches are the original's")
+        # Arrow and line shafts are red, a few pixels off them are not.
+        has_red = lambda x, y, rad=5: any(near(px(rows, ch, xx - ox, yy - oy), RED, 12)
+                                          for xx in range(x - rad, x + rad + 1) for yy in range(y - rad, y + rad + 1))
+        check(has_red(250, 100, 3), "arrow shaft is drawn")
+        check(has_red(250, 780, 3), "line is drawn")
+        check(has_red(200, 500, 4) and not has_red(200, 575, 8), "rectangle outline only")
+        check(has_red(1350, 150, 4) and not has_red(1350, 225, 8), "ellipse outline only")
+        # Moved rectangle: its top edge is now at y=600 and no longer at 500.
+        check(has_red(675, 600, 4) and not has_red(675, 500, 4), "Select moved the rectangle")
+        check(has_red(650, 700, 4), "undo brought back the deleted rectangle")
+        check(has_red(1050, 625, 5), "pen stroke is drawn")
+        # Highlighter: background mixed with red at alpha 100/255.
+        hx, hy = 1100, 800
+        bg = orig(hx - ox, hy - oy)
+        want = tuple(round(b * (155 / 255) + c * (100 / 255)) for b, c in zip(bg, RED))
+        check(near(px(rows, ch, hx - ox, hy - oy), want, 6), f"highlighter blends: {px(rows, ch, hx-ox, hy-oy)} vs {want}")
+        # Steps: two red circles of radius 21, numbers inside.
+        check(has_red(1300, 400 - 18, 2) and has_red(1400, 400 - 18, 2), "step circles are drawn")
+        # Text ink near (900, 350).
+        ink = sum(1 for x in range(900, 960) for y in range(350, 385)
+                  if not near(px(rows, ch, x - ox, y - oy), orig(x - ox, y - oy), 25))
+        check(ink > 30, f"text has ink ({ink} pixels)")
+        # The folder holds only the picture: no copy, no temp file.
+        check(sorted(os.listdir(d)) == ["a.png"], f"folder holds {sorted(os.listdir(d))}")
+        r.close_editor()
+        # Reopen: the file opens at the cropped size and the marks are part of it.
+        r.launch(path)
+        check(re.search(rf"opened {w}x{h}", r.log()) is not None, "reopened at the saved size")
+        r.shot("reopened.png")
+        r.send("chord ctrl+z", settle=0.2)
+        r.close_editor()
+    finally:
+        rig.stop()
+
+
+def scenario_close():
+    print("== close", flush=True)
+    pic = (1600, 900)
+    d = os.path.join(WORK, "close")
+    shutil.rmtree(d, ignore_errors=True)
+    os.makedirs(d)
+    path = os.path.join(d, "a.png")
+    sh("python3", "-I", os.path.join(HERE, "editor-fixture.py"), path, "1600", "900")
+    before = open(path, "rb").read()
+    rig = Rig((1200, 800))
+    try:
+        r = rig
+        r.launch(path)
+        r.send("key r"); r.drag((100, 500), (300, 650), pic)
+        r.send("chord ctrl+q", settle=0.6)
+        r.shot("close-prompt.png")
+        # Cancel (leftmost of the buttons is found by the screenshot-checked layout below).
+        r.send("key esc", settle=0.3)
+        check(open(path, "rb").read() == before, "Esc on the prompt cancels and changes nothing")
+        r.send("chord ctrl+q", settle=0.6)
+        bx, by = CLOSE_BUTTONS["discard"]
+        r.send(f"move {bx} {by}", "down", "up", settle=0.8)
+        r.shot("after-discard.png")
+        check(not r.running(), "Discard closes the window")
+        check(open(path, "rb").read() == before, "Discard leaves the file alone")
+        # Save closes too and writes.
+        r.launch(path)
+        r.send("key r"); r.drag((100, 500), (300, 650), pic)
+        r.send("chord ctrl+q", settle=0.6)
+        bx, by = CLOSE_BUTTONS["save"]
+        r.send(f"move {bx} {by}", "down", "up", settle=1.0)
+        check(open(path, "rb").read() != before, "Save writes the file")
+        check(not r.running(), "Save closes the window")
+        # Problems: a missing file, a non-picture, and no marks lost on a failed save.
+        for name, content in (("gone.png", None), ("text.png", b"hello")):
+            p = os.path.join(d, name)
+            if content is not None:
+                open(p, "wb").write(content)
+            r.launch(p, opens=False)
+            r.shot(f"error-{name}")
+            check(r.wait_log("open failed"), f"{name}: a plain message, no crash")
+            r.close_editor()
+        # The file vanishes while editing: Save says so and the marks stay.
+        r.launch(path)
+        r.send("key r"); r.drag((100, 500), (300, 650), pic)
+        os.unlink(path)
+        r.send("chord ctrl+s", settle=0.6)
+        check(not os.path.exists(path), "a vanished file is not recreated by Save")
+        r.shot("vanished.png")
+        r.send("chord ctrl+z", settle=0.3)
+        r.close_editor()
+    finally:
+        rig.stop()
+
+
+CLOSE_BUTTONS = {"save": (829, 449), "discard": (379, 449), "cancel": (752, 449)}
+
+
+def scenario_narrow():
+    print("== narrow", flush=True)
+    d = os.path.join(WORK, "narrow")
+    shutil.rmtree(d, ignore_errors=True)
+    os.makedirs(d)
+    path = os.path.join(d, "a.png")
+    sh("python3", "-I", os.path.join(HERE, "editor-fixture.py"), path, "1600", "900")
+    pic = (1600, 900)
+    for size, tag in (((1200, 800), "1200"), ((600, 800), "600")):
+        for dark in (True, False):
+            rig = Rig(size)
+            try:
+                rig.launch(path, dark=dark)
+                shade = "dark" if dark else "light"
+                rig.send("key b"); rig.drag((200, 300), (500, 400), pic)
+                rig.send("key a"); rig.drag((700, 700), (1000, 500), pic)
+                rig.send("key s"); rig.click((250, 300), pic)
+                rig.shot(f"editor-{tag}-{shade}.png")
+                if size[0] < 700:
+                    rig.send(f"move {size[0] - 150} 60", "down", "up", settle=0.4)
+                    rig.shot(f"editor-{tag}-{shade}-style.png")
+                rig.send("chord ctrl+z", "chord ctrl+z", settle=0.2)
+                rig.close_editor()
+            finally:
+                rig.stop()
+
+
+def scenario_perf():
+    print("== perf", flush=True)
+    d = os.path.join(WORK, "perf")
+    os.makedirs(d, exist_ok=True)
+    path = os.path.join(d, "big.png")
+    if not os.path.exists(path):
+        sh("python3", "-I", os.path.join(HERE, "editor-fixture.py"), path, "5120", "2160")
+    pic = (5120, 2160)
+    rig = Rig((1200, 800))
+    try:
+        r = rig
+        r.launch(path, perf=True)
+        r.send("key b"); r.drag((600, 600), (1400, 900), pic)
+        r.send("key s"); r.click((1000, 750), pic)
+        # A long drag in many small steps, the way a hand moves.
+        sx, sy = r.to_screen((1000, 750), pic)
+        cmds = [f"move {sx:.0f} {sy:.0f}", "down"]
+        for i in range(1, 121):
+            cmds += [f"move {sx + i * 3:.0f} {sy + (i % 40) * 2:.0f}", "wait 0.02"]
+        cmds.append("up")
+        r.send(*cmds, settle=0.5)
+        r.send("chord ctrl+z", "chord ctrl+z", settle=0.3)
+        r.send("chord ctrl+q", settle=1.0)
+        m = re.search(r"redraw n=(\d+) p50=([\d.]+)ms p95=([\d.]+)ms max=([\d.]+)ms", r.log())
+        check(m is not None, "the editor reported its redraw times")
+        if m:
+            n, p50, p95, mx = int(m[1]), float(m[2]), float(m[3]), float(m[4])
+            print(f"measured: pointer event to redraw on 5120x2160, {n} events: p50 {p50} ms, p95 {p95} ms, max {mx} ms",
+                  flush=True)
+            check(p95 <= 16.0, f"p95 {p95} ms is within 16 ms")
+    finally:
+        rig.stop()
+
+
+for name in SCENARIOS:
+    globals()["scenario_" + name]()
+print("editor-check: " + ("FAILED: " + "; ".join(failures) if failures else "ok"), flush=True)
+sys.exit(1 if failures else 0)

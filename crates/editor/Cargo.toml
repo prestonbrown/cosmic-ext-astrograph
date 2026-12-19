@@ -1,0 +1,16 @@
+[package]
+name = "cosmic-ext-astrograph-editor"
+version = "0.1.0"
+edition = "2024"
+license = "GPL-3.0-or-later"
+description = "The markup editor window of Astrograph"
+repository = "https://github.com/prestonbrown/cosmic-ext-astrograph"
+
+# A package of its own: libcosmic turns on features (text shaping, tokio) in crates it shares with the service, and
+# the service must not get them. Build it with `cargo build -p cosmic-ext-astrograph-editor`.
+[dependencies]
+cosmic-ext-astrograph = { path = "../.." }
+chrono = { version = "0.4", default-features = false, features = ["std", "clock"] }
+# Software renderer only: the GPU renderer starts later and uses more memory.
+libcosmic = { git = "https://github.com/pop-os/libcosmic.git", default-features = false, features = ["winit", "wayland", "tokio", "multi-window"] }
+tokio = { version = "1", features = ["rt"] }

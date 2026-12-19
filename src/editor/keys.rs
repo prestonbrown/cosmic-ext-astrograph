@@ -47,14 +47,19 @@ impl Tool {
     }
 
     pub fn from_key(c: char) -> Option<Tool> {
-        Tool::ALL.into_iter().find(|t| t.key() == c.to_ascii_lowercase())
+        Tool::ALL
+            .into_iter()
+            .find(|t| t.key() == c.to_ascii_lowercase())
     }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Key<'a> {
     /// A key that types text: the text it types, and the letter on the key (lowercase).
-    Char { typed: &'a str, letter: char },
+    Char {
+        typed: &'a str,
+        letter: char,
+    },
     Escape,
     Enter,
     Backspace,
@@ -119,9 +124,9 @@ pub fn route(editing_text: bool, mods: Mods, key: Key) -> Vec<Cmd> {
         Key::Char { letter: 'c', .. } if mods.ctrl => vec![Copy],
         Key::Char { letter: 's', .. } if mods.ctrl && mods.shift => vec![SaveAs],
         Key::Char { letter: 's', .. } if mods.ctrl => vec![Save],
-        Key::Char { letter, .. } if !mods.ctrl && !mods.alt => {
-            self::Tool::from_key(letter).map(|t| vec![Cmd::Tool(t)]).unwrap_or_default()
-        }
+        Key::Char { letter, .. } if !mods.ctrl && !mods.alt => self::Tool::from_key(letter)
+            .map(|t| vec![Cmd::Tool(t)])
+            .unwrap_or_default(),
         Key::Delete | Key::Backspace => vec![DeleteSelected],
         Key::Escape => vec![Deselect],
         _ => vec![],
@@ -134,11 +139,22 @@ mod tests {
 
     fn ch(c: char) -> Key<'static> {
         // Leaks one tiny string per call; fine in tests.
-        Key::Char { typed: Box::leak(c.to_string().into_boxed_str()), letter: c }
+        Key::Char {
+            typed: Box::leak(c.to_string().into_boxed_str()),
+            letter: c,
+        }
     }
 
-    const CTRL: Mods = Mods { ctrl: true, shift: false, alt: false };
-    const NONE: Mods = Mods { ctrl: false, shift: false, alt: false };
+    const CTRL: Mods = Mods {
+        ctrl: true,
+        shift: false,
+        alt: false,
+    };
+    const NONE: Mods = Mods {
+        ctrl: false,
+        shift: false,
+        alt: false,
+    };
 
     #[test]
     fn every_tool_has_its_own_key_from_the_design() {
@@ -151,19 +167,52 @@ mod tests {
     #[test]
     fn the_command_keys() {
         assert_eq!(route(false, CTRL, ch('z')), vec![Cmd::Undo]);
-        assert_eq!(route(false, Mods { shift: true, ..CTRL }, ch('z')), vec![Cmd::Redo]);
+        assert_eq!(
+            route(
+                false,
+                Mods {
+                    shift: true,
+                    ..CTRL
+                },
+                ch('z')
+            ),
+            vec![Cmd::Redo]
+        );
         assert_eq!(route(false, CTRL, ch('c')), vec![Cmd::Copy]);
         assert_eq!(route(false, CTRL, ch('s')), vec![Cmd::Save]);
-        assert_eq!(route(false, Mods { shift: true, ..CTRL }, ch('s')), vec![Cmd::SaveAs]);
+        assert_eq!(
+            route(
+                false,
+                Mods {
+                    shift: true,
+                    ..CTRL
+                },
+                ch('s')
+            ),
+            vec![Cmd::SaveAs]
+        );
         assert_eq!(route(false, NONE, Key::Delete), vec![Cmd::DeleteSelected]);
-        assert_eq!(route(false, NONE, Key::Backspace), vec![Cmd::DeleteSelected]);
+        assert_eq!(
+            route(false, NONE, Key::Backspace),
+            vec![Cmd::DeleteSelected]
+        );
     }
 
     #[test]
     fn a_tool_letter_types_instead_of_switching_while_editing_text() {
         assert_eq!(route(true, NONE, ch('s')), vec![Cmd::Type("s".into())]);
         assert_eq!(route(true, NONE, ch('b')), vec![Cmd::Type("b".into())]);
-        assert_eq!(route(true, Mods { shift: true, ..NONE }, ch('a')), vec![Cmd::Type("a".into())]);
+        assert_eq!(
+            route(
+                true,
+                Mods {
+                    shift: true,
+                    ..NONE
+                },
+                ch('a')
+            ),
+            vec![Cmd::Type("a".into())]
+        );
     }
 
     #[test]
@@ -171,7 +220,14 @@ mod tests {
         assert_eq!(route(true, CTRL, ch('c')), vec![Cmd::FinishText, Cmd::Copy]);
         assert_eq!(route(true, CTRL, ch('s')), vec![Cmd::FinishText, Cmd::Save]);
         assert_eq!(
-            route(true, Mods { shift: true, ..CTRL }, ch('s')),
+            route(
+                true,
+                Mods {
+                    shift: true,
+                    ..CTRL
+                },
+                ch('s')
+            ),
             vec![Cmd::FinishText, Cmd::SaveAs]
         );
     }
@@ -179,7 +235,17 @@ mod tests {
     #[test]
     fn undo_while_typing_only_drops_this_edit() {
         assert_eq!(route(true, CTRL, ch('z')), vec![Cmd::CancelText]);
-        assert_eq!(route(true, Mods { shift: true, ..CTRL }, ch('z')), vec![]);
+        assert_eq!(
+            route(
+                true,
+                Mods {
+                    shift: true,
+                    ..CTRL
+                },
+                ch('z')
+            ),
+            vec![]
+        );
     }
 
     #[test]

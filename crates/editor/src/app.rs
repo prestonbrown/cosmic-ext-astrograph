@@ -25,12 +25,17 @@ pub const APP_ID: &str = "io.github.prestonbrown.cosmic-ext-astrograph.editor";
 /// Below this window width the style controls move into a popover.
 pub const NARROW: f32 = 700.0;
 const FIRST_SAVE_NOTE: &str = "Saved over the original. Marks are now part of the picture and no copy of what was under them is kept.";
-const CLIPBOARD_NOTE: &str = " A clipboard history may still hold the original if it was copied earlier.";
+const CLIPBOARD_NOTE: &str =
+    " A clipboard history may still hold the original if it was copied earlier.";
 
 #[derive(Clone, Debug)]
 pub enum Message {
     Input(Input),
-    Key { key: IcedKey, modifiers: Modifiers, text: Option<String> },
+    Key {
+        key: IcedKey,
+        modifiers: Modifiers,
+        text: Option<String>,
+    },
     Mods(Modifiers),
     Tool(Tool),
     Color(Color),
@@ -96,11 +101,17 @@ pub fn run(file: PathBuf) -> i32 {
 }
 
 fn stamp() -> String {
-    chrono::Local::now().format("%Y-%m-%d %H:%M:%S%.3f").to_string()
+    chrono::Local::now()
+        .format("%Y-%m-%d %H:%M:%S%.3f")
+        .to_string()
 }
 
 fn mods_of(m: Modifiers) -> Mods {
-    Mods { ctrl: m.control(), shift: m.shift(), alt: m.alt() }
+    Mods {
+        ctrl: m.control(),
+        shift: m.shift(),
+        alt: m.alt(),
+    }
 }
 
 /// The editor's view of a key press, or `None` for keys it ignores.
@@ -112,7 +123,11 @@ fn key_of<'a>(key: &'a IcedKey, text: &'a Option<String>) -> Key<'a> {
         IcedKey::Named(Named::Delete) => Key::Delete,
         IcedKey::Character(c) => Key::Char {
             typed: text.as_deref().unwrap_or(""),
-            letter: c.chars().next().map(|ch| ch.to_ascii_lowercase()).unwrap_or(' '),
+            letter: c
+                .chars()
+                .next()
+                .map(|ch| ch.to_ascii_lowercase())
+                .unwrap_or(' '),
         },
         _ => Key::Other,
     }
@@ -134,17 +149,25 @@ impl App {
         if std::env::var_os("ASTROGRAPH_EDITOR_PERF").is_some()
             && let Some((n, p50, p95, max)) = redraw_summary()
         {
-            eprintln!("{} redraw n={n} p50={p50:.2}ms p95={p95:.2}ms max={max:.2}ms", stamp());
+            eprintln!(
+                "{} redraw n={n} p50={p50:.2}ms p95={p95:.2}ms max={max:.2}ms",
+                stamp()
+            );
         }
         cosmic::iced::exit()
     }
 
     fn banner(&mut self, text: impl Into<String>, error: bool) {
-        self.banner = Some(Banner { text: text.into(), error });
+        self.banner = Some(Banner {
+            text: text.into(),
+            error,
+        });
     }
 
     fn copy_task(&self) -> Task<Message> {
-        let Some(s) = &self.session else { return Task::none() };
+        let Some(s) = &self.session else {
+            return Task::none();
+        };
         let png = match s.png() {
             Ok(p) => Arc::new(p),
             Err(e) => return cosmic::task::message(Message::Copied(Err(e.to_string()))),
@@ -160,7 +183,9 @@ impl App {
 
     /// Saves over the original, or to `to`. Returns whether it worked.
     fn save(&mut self, to: Option<PathBuf>) -> bool {
-        let Some(s) = &mut self.session else { return false };
+        let Some(s) = &mut self.session else {
+            return false;
+        };
         let redacted = s.has_redaction();
         match s.save(to) {
             Ok(_) => {
@@ -198,7 +223,11 @@ impl App {
                 Task::none()
             }
             Cmd::SaveAs => {
-                let path = self.session.as_ref().map(|s| s.path.display().to_string()).unwrap_or_default();
+                let path = self
+                    .session
+                    .as_ref()
+                    .map(|s| s.path.display().to_string())
+                    .unwrap_or_default();
                 self.dialog = Some(Dialog::SaveAs(path));
                 Task::none()
             }
@@ -206,7 +235,12 @@ impl App {
         }
     }
 
-    fn on_key(&mut self, key: IcedKey, modifiers: Modifiers, text: Option<String>) -> Task<Message> {
+    fn on_key(
+        &mut self,
+        key: IcedKey,
+        modifiers: Modifiers,
+        text: Option<String>,
+    ) -> Task<Message> {
         let mods = mods_of(modifiers);
         self.mods = mods;
         if self.dialog.is_some() {
@@ -216,17 +250,31 @@ impl App {
             return Task::none();
         }
         let k = key_of(&key, &text);
-        if mods.ctrl && matches!(k, Key::Char { letter: 'q' | 'w', .. }) {
+        if mods.ctrl
+            && matches!(
+                k,
+                Key::Char {
+                    letter: 'q' | 'w',
+                    ..
+                }
+            )
+        {
             return cosmic::task::message(Message::CloseRequested);
         }
-        let Some(session) = &mut self.session else { return Task::none() };
+        let Some(session) = &mut self.session else {
+            return Task::none();
+        };
         if mods.ctrl && !session.editing_text() {
             match k {
                 Key::Char { letter: '0', .. } => {
-                    session.viewport.fit(session.picture().width, session.picture().height);
+                    session
+                        .viewport
+                        .fit(session.picture().width, session.picture().height);
                     return Task::none();
                 }
-                Key::Char { letter: '=' | '+', .. } => {
+                Key::Char {
+                    letter: '=' | '+', ..
+                } => {
                     let (w, h) = (session.viewport.width, session.viewport.height);
                     session.wheel(w / 2.0, h / 2.0, 3.0);
                     return Task::none();
@@ -263,14 +311,22 @@ impl Application for App {
     }
 
     fn init(mut core: Core, flags: Flags) -> (Self, Task<Message>) {
-        let name = flags.file.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        let name = flags
+            .file
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default();
         core.set_header_title(name);
         core.set_keyboard_nav(false);
         let (session, open_error) = match (io::open(&flags.file), Text::load(None)) {
             (Ok(pic), Ok(font)) => {
                 eprintln!("{} opened {}x{}", stamp(), pic.width, pic.height);
                 let mut s = Session::new(pic, flags.file.clone(), font);
-                s.background = if cosmic::theme::is_dark() { [0x1b, 0x1b, 0x1b] } else { [0xd8, 0xd8, 0xd8] };
+                s.background = if cosmic::theme::is_dark() {
+                    [0x1b, 0x1b, 0x1b]
+                } else {
+                    [0xd8, 0xd8, 0xd8]
+                };
                 (Some(s), None)
             }
             (Err(e), _) => {
@@ -304,10 +360,19 @@ impl Application for App {
 
     fn subscription(&self) -> Subscription<Message> {
         event::listen_with(|e, status, _| match e {
-            IcedEvent::Keyboard(keyboard::Event::KeyPressed { key, modifiers, text, .. }) => {
+            IcedEvent::Keyboard(keyboard::Event::KeyPressed {
+                key,
+                modifiers,
+                text,
+                ..
+            }) => {
                 // Keys a text field took (the Save as path) are not ours.
                 let taken = status == event::Status::Captured;
-                (!taken).then(|| Message::Key { key, modifiers, text: text.map(|t| t.to_string()) })
+                (!taken).then(|| Message::Key {
+                    key,
+                    modifiers,
+                    text: text.map(|t| t.to_string()),
+                })
             }
             IcedEvent::Keyboard(keyboard::Event::ModifiersChanged(m)) => Some(Message::Mods(m)),
             IcedEvent::Window(window::Event::CloseRequested) => Some(Message::CloseRequested),
@@ -333,7 +398,21 @@ impl Application for App {
                     }
                 }
             }
-            Message::Key { key, modifiers, text } => task = self.on_key(key, modifiers, text),
+            Message::Key {
+                key,
+                modifiers,
+                text,
+            } => {
+                if self.trace {
+                    eprintln!(
+                        "{} key {key:?} ctrl={} shift={}",
+                        stamp(),
+                        modifiers.control(),
+                        modifiers.shift()
+                    );
+                }
+                task = self.on_key(key, modifiers, text)
+            }
             Message::Mods(m) => self.mods = mods_of(m),
             Message::Tool(t) => {
                 if let Some(s) = &mut self.session {
@@ -418,9 +497,13 @@ impl App {
 
 /// The picture area for `panel`.
 pub fn surface(app: &App) -> Element<'_, Message> {
-    let image = widget::image(app.handle.clone().unwrap_or_else(|| Handle::from_rgba(1, 1, vec![0, 0, 0, 0])))
-        .content_fit(cosmic::iced::ContentFit::Fill)
-        .width(cosmic::iced::Length::Fill)
-        .height(cosmic::iced::Length::Fill);
+    let image = widget::image(
+        app.handle
+            .clone()
+            .unwrap_or_else(|| Handle::from_rgba(1, 1, vec![0, 0, 0, 0])),
+    )
+    .content_fit(cosmic::iced::ContentFit::Fill)
+    .width(cosmic::iced::Length::Fill)
+    .height(cosmic::iced::Length::Fill);
     Surface::new(image, Message::Input).into()
 }

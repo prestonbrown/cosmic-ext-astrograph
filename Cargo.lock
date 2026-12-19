@@ -942,13 +942,11 @@ dependencies = [
  "cosmic-shortcuts",
  "image",
  "libc",
- "libcosmic",
  "png 0.18.1",
  "resvg",
  "ron",
  "serde",
  "tempfile",
- "tokio",
  "wayland-client",
  "wayland-cursor",
  "wayland-protocols",
@@ -956,6 +954,16 @@ dependencies = [
  "wayland-server",
  "xkbcommon 0.9.0",
  "zbus",
+]
+
+[[package]]
+name = "cosmic-ext-astrograph-editor"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "cosmic-ext-astrograph",
+ "libcosmic",
+ "tokio",
 ]
 
 [[package]]

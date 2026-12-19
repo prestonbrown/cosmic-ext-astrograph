@@ -128,17 +128,41 @@ pub enum RedactStyle {
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Shape {
-    Arrow { from: Pt, to: Pt },
-    Line { from: Pt, to: Pt },
-    Rect { a: Pt, b: Pt },
-    Ellipse { a: Pt, b: Pt },
-    Pen { pts: Vec<Pt> },
-    Highlight { pts: Vec<Pt> },
+    Arrow {
+        from: Pt,
+        to: Pt,
+    },
+    Line {
+        from: Pt,
+        to: Pt,
+    },
+    Rect {
+        a: Pt,
+        b: Pt,
+    },
+    Ellipse {
+        a: Pt,
+        b: Pt,
+    },
+    Pen {
+        pts: Vec<Pt>,
+    },
+    Highlight {
+        pts: Vec<Pt>,
+    },
     /// `at` is the top left corner of the text.
-    Text { at: Pt, text: String },
+    Text {
+        at: Pt,
+        text: String,
+    },
     /// `at` is the center of the circle; the number comes from the order of steps in the list.
-    Step { at: Pt },
-    Redact { a: Pt, b: Pt },
+    Step {
+        at: Pt,
+    },
+    Redact {
+        a: Pt,
+        b: Pt,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -308,7 +332,12 @@ mod tests {
     use super::*;
 
     fn step(doc: &mut Doc, x: f32) -> u32 {
-        doc.add(Shape::Step { at: Pt::new(x, 0.0) }, Style::default())
+        doc.add(
+            Shape::Step {
+                at: Pt::new(x, 0.0),
+            },
+            Style::default(),
+        )
     }
 
     #[test]
@@ -335,7 +364,13 @@ mod tests {
     #[test]
     fn other_marks_do_not_count_as_steps() {
         let mut d = Doc::default();
-        d.add(Shape::Line { from: Pt::default(), to: Pt::new(1.0, 1.0) }, Style::default());
+        d.add(
+            Shape::Line {
+                from: Pt::default(),
+                to: Pt::new(1.0, 1.0),
+            },
+            Style::default(),
+        );
         let s = step(&mut d, 3.0);
         assert_eq!(d.step_number(s), Some(1));
         assert_eq!(d.step_number(d.marks[0].id), None);
@@ -353,8 +388,14 @@ mod tests {
     fn text_bounds_follow_lines_and_size() {
         let mark = Mark {
             id: 1,
-            shape: Shape::Text { at: Pt::new(5.0, 7.0), text: "abc\nde".into() },
-            style: Style { text_size: 20.0, ..Style::default() },
+            shape: Shape::Text {
+                at: Pt::new(5.0, 7.0),
+                text: "abc\nde".into(),
+            },
+            style: Style {
+                text_size: 20.0,
+                ..Style::default()
+            },
         };
         let b = mark.bounds(&Fixed);
         assert_eq!((b.x0, b.y0, b.x1, b.y1), (5.0, 7.0, 35.0, 57.0));
@@ -364,16 +405,28 @@ mod tests {
     fn translating_moves_every_point() {
         let mut m = Mark {
             id: 1,
-            shape: Shape::Pen { pts: vec![Pt::new(1.0, 2.0), Pt::new(3.0, 4.0)] },
+            shape: Shape::Pen {
+                pts: vec![Pt::new(1.0, 2.0), Pt::new(3.0, 4.0)],
+            },
             style: Style::default(),
         };
         m.translate(10.0, -1.0);
-        assert_eq!(m.shape, Shape::Pen { pts: vec![Pt::new(11.0, 1.0), Pt::new(13.0, 3.0)] });
+        assert_eq!(
+            m.shape,
+            Shape::Pen {
+                pts: vec![Pt::new(11.0, 1.0), Pt::new(13.0, 3.0)]
+            }
+        );
     }
 
     #[test]
     fn pixels_covering_rounds_outward() {
-        let r = Rect { x0: 1.2, y0: 2.9, x1: 4.0, y1: 5.01 };
+        let r = Rect {
+            x0: 1.2,
+            y0: 2.9,
+            x1: 4.0,
+            y1: 5.01,
+        };
         assert_eq!(r.pixels_covering(), (1, 2, 4, 6));
     }
 }

@@ -18,7 +18,44 @@ screen is saved to Pictures/Screenshots and copied to the clipboard.
 
 An item edits only its own modules. A change to a type in `geometry` made by another item is agreed first.
 
+## M3: editor
+
+Done when `cosmic-ext-astrograph edit FILE` opens a picture, every tool draws, and Save writes flattened pixels over
+the original. Copy text and Pin are later items.
+
+| Item | Contents | State |
+|---|---|---|
+| 3a Data | `editor/marks`, `history`, `hit`, `constrain`, `keys`: marks, undo, hit testing, handles, Shift, step numbering, key routing (text editing rules), no interface types | done |
+| 3b Renderer | `editor/render`: one renderer for the window and the file; marks on a transparent layer, composited only where they cover; redactions write opaque pixels; crop; `editor/io`, `save::replace` | done |
+| 3c Session | `editor/session`, `view`, `chrome`: pointer and key input to marks, zoom and pan, frame for the window, save | done |
+| 3d Window | `crates/editor`: libcosmic window, own package and program; `edit` starts it | done |
+| 3e Package | `just install`, editor desktop entry ("Open with", hidden from the app list), deb check | done |
+| 3f Check | `tools/editor-check.sh`: marks, close prompt, errors, 600 and 1200 px, light and dark, pointer-to-redraw timing in vdesk | done |
+
+Interfaces and decisions:
+
+- The editor is a separate package (`crates/editor`) built with `cargo build -p cosmic-ext-astrograph-editor`, so
+  libcosmic's feature choices for shared crates (resvg text shaping, zbus on tokio) never reach the service. `just
+  build-release` builds both.
+- Marks are drawn on a transparent layer and composited over the picture's own bytes only where the layer has
+  alpha. Untouched pixels, semi-transparent ones included, stay byte for byte. A redaction writes opaque pixels
+  covering whole pixels (rounded outward) and never blends.
+- Block redactions: 8 x 8 cells counted from the mark's top left, each gray from the mark's id and the cell alone.
+- Saving: PNG keeps its color chunks (`iCCP`, `sRGB`, `gAMA`, `cHRM`, `cICP`) and nothing else; JPEG is re-encoded at
+  quality 95 with no metadata; other formats are saved as a PNG beside the original. After a save the window holds
+  only the saved pixels.
+- Typing into a Text mark: every plain key types; Ctrl+C and Ctrl+S finish the text first and then act on the
+  picture; Ctrl+Z drops the current edit; Esc or Ctrl+Enter finishes.
+
+Hand-written test values (picture 20 x 10): a solid redaction from (2.5, 3.5) to (10.5, 6.2) covers pixels
+x 2..=10, y 3..=6. A crop from (2.4, 1.6) to (7.5, 5.4) keeps x 2, y 2, width 6, height 3. Red at alpha 128 over
+gray 100 gives (178, 50, 50).
+
 ## Known, for later
+
+- Editor: a copy to the clipboard lasts while the editor window is open. The editor is not a clipboard holder after
+  it exits.
+- Editor: Open another file, EXIF orientation, 16-bit PNG and JPEG color profiles are not handled.
 
 - `Screen::show` failing part-way drops the remaining `Pending` surfaces without destroying them.
 - A selection in progress restarts on a screen change, not only one still opening.

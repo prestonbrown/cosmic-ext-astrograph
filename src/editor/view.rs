@@ -32,13 +32,19 @@ impl Viewport {
 
     /// Window pixels per picture pixel.
     pub fn scale(&self, pic_w: u32, pic_h: u32) -> f32 {
-        let fit = (self.width / pic_w as f32).min(self.height / pic_h as f32).min(1.0);
+        let fit = (self.width / pic_w as f32)
+            .min(self.height / pic_h as f32)
+            .min(1.0);
         (fit * self.zoom).clamp(0.01, MAX_SCALE)
     }
 
     pub fn view(&self, pic_w: u32, pic_h: u32) -> View {
         let s = self.scale(pic_w, pic_h);
-        View { scale: s, ox: self.center.x * s - self.width / 2.0, oy: self.center.y * s - self.height / 2.0 }
+        View {
+            scale: s,
+            ox: self.center.x * s - self.width / 2.0,
+            oy: self.center.y * s - self.height / 2.0,
+        }
     }
 
     /// Zooms by `factor` keeping the picture pixel under window point (`x`, `y`) where it is.
@@ -48,7 +54,10 @@ impl Viewport {
         let max_zoom = MAX_SCALE / fit.max(0.01);
         self.zoom = (self.zoom * factor).clamp(MIN_ZOOM, max_zoom);
         let s = self.scale(pic_w, pic_h);
-        self.center = Pt::new(before.x - (x - self.width / 2.0) / s, before.y - (y - self.height / 2.0) / s);
+        self.center = Pt::new(
+            before.x - (x - self.width / 2.0) / s,
+            before.y - (y - self.height / 2.0) / s,
+        );
         self.clamp_center(pic_w, pic_h);
     }
 
@@ -80,7 +89,12 @@ pub struct Display {
 
 impl Display {
     pub fn new() -> Display {
-        Display { key: None, base: Vec::new(), source: None, mips: Vec::new() }
+        Display {
+            key: None,
+            base: Vec::new(),
+            source: None,
+            mips: Vec::new(),
+        }
     }
 
     /// The window-sized straight-alpha RGBA pixels of the picture under `bg` for this view.
@@ -110,16 +124,26 @@ impl Display {
             self.source = Pixmap::from_vec(data, size);
         }
         while self.mips.len() < level {
-            let prev = if self.mips.is_empty() { self.source.as_ref() } else { self.mips.last() };
+            let prev = if self.mips.is_empty() {
+                self.source.as_ref()
+            } else {
+                self.mips.last()
+            };
             let half = prev.map(halve).expect("source exists");
             self.mips.push(half);
         }
-        if level == 0 { self.source.as_ref().expect("source") } else { &self.mips[level - 1] }
+        if level == 0 {
+            self.source.as_ref().expect("source")
+        } else {
+            &self.mips[level - 1]
+        }
     }
 
     fn rebuild(&mut self, pic: &Picture, view: View, w: u32, h: u32, bg: [u8; 3]) {
         let mut target = Pixmap::new(w.max(1), h.max(1)).expect("window size");
-        target.fill(resvg::tiny_skia::Color::from_rgba8(bg[0], bg[1], bg[2], 255));
+        target.fill(resvg::tiny_skia::Color::from_rgba8(
+            bg[0], bg[1], bg[2], 255,
+        ));
         // Halve the picture until one step of resampling is no more than a factor of two.
         let mut level = 0;
         let mut s = view.scale;
@@ -128,8 +152,15 @@ impl Display {
             level += 1;
         }
         let src = self.level(pic, level);
-        let quality = if view.scale >= 2.0 { FilterQuality::Nearest } else { FilterQuality::Bilinear };
-        let paint = PixmapPaint { quality, ..PixmapPaint::default() };
+        let quality = if view.scale >= 2.0 {
+            FilterQuality::Nearest
+        } else {
+            FilterQuality::Bilinear
+        };
+        let paint = PixmapPaint {
+            quality,
+            ..PixmapPaint::default()
+        };
         let tf = Transform::from_row(s, 0.0, 0.0, s, -view.ox, -view.oy);
         target.draw_pixmap(0, 0, src.as_ref(), &paint, tf, None);
         self.base = unpremultiply(target.data());
@@ -185,7 +216,11 @@ mod tests {
     use crate::editor::io::Format;
 
     fn vp(w: f32, h: f32) -> Viewport {
-        Viewport { width: w, height: h, ..Viewport::new(1000, 500) }
+        Viewport {
+            width: w,
+            height: h,
+            ..Viewport::new(1000, 500)
+        }
     }
 
     #[test]
@@ -221,10 +256,21 @@ mod tests {
     #[test]
     fn the_resampled_picture_sits_where_the_view_says() {
         let data = vec![200u8; 8 * 8 * 3];
-        let pic = Picture { width: 8, height: 8, channels: 3, data, format: Format::Png, color_chunks: vec![] };
+        let pic = Picture {
+            width: 8,
+            height: 8,
+            channels: 3,
+            data,
+            format: Format::Png,
+            color_chunks: vec![],
+        };
         let mut d = Display::new();
         // Window 20 x 12 at actual size shows the picture centered: its left edge at x = 6, top at y = 2.
-        let view = View { scale: 1.0, ox: -6.0, oy: -2.0 };
+        let view = View {
+            scale: 1.0,
+            ox: -6.0,
+            oy: -2.0,
+        };
         let base = d.base(&pic, view, 20, 12, [10, 20, 30]).to_vec();
         let at = |x: usize, y: usize| base[(y * 20 + x) * 4..(y * 20 + x) * 4 + 4].to_vec();
         assert_eq!(at(5, 5), vec![10, 20, 30, 255]);
@@ -236,7 +282,9 @@ mod tests {
     #[test]
     fn halving_averages_blocks_of_four() {
         let mut p = Pixmap::new(2, 2).unwrap();
-        p.data_mut().copy_from_slice(&[0, 0, 0, 255, 100, 100, 100, 255, 200, 200, 200, 255, 100, 100, 100, 255]);
+        p.data_mut().copy_from_slice(&[
+            0, 0, 0, 255, 100, 100, 100, 255, 200, 200, 200, 255, 100, 100, 100, 255,
+        ]);
         assert_eq!(halve(&p).data(), &[100, 100, 100, 255]);
     }
 }

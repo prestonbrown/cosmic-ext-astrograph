@@ -18,7 +18,9 @@ fn near_polyline(pts: &[Pt], p: Pt, reach: f32) -> bool {
     match pts {
         [] => false,
         [one] => one.dist(p) <= reach,
-        _ => pts.windows(2).any(|w| dist_to_segment(p, w[0], w[1]) <= reach),
+        _ => pts
+            .windows(2)
+            .any(|w| dist_to_segment(p, w[0], w[1]) <= reach),
     }
 }
 
@@ -100,8 +102,20 @@ const MIN_TEXT: f32 = 6.0;
 pub fn drag_handle(mark: &mut Mark, handle: Handle, to: Pt, shift: bool, m: &dyn Measure) {
     if let Shape::Arrow { from, to: end } | Shape::Line { from, to: end } = &mut mark.shape {
         match handle {
-            Handle::Start => *from = if shift { constrain::straight(*end, to) } else { to },
-            _ => *end = if shift { constrain::straight(*from, to) } else { to },
+            Handle::Start => {
+                *from = if shift {
+                    constrain::straight(*end, to)
+                } else {
+                    to
+                }
+            }
+            _ => {
+                *end = if shift {
+                    constrain::straight(*from, to)
+                } else {
+                    to
+                }
+            }
         }
         return;
     }
@@ -112,7 +126,11 @@ pub fn drag_handle(mark: &mut Mark, handle: Handle, to: Pt, shift: bool, m: &dyn
         Handle::BottomLeft => Pt::new(old.x1, old.y0),
         _ => Pt::new(old.x0, old.y0),
     };
-    let to = if shift { constrain::square(fixed, to) } else { to };
+    let to = if shift {
+        constrain::square(fixed, to)
+    } else {
+        to
+    };
     let mut new = Rect::from_corners(fixed, to);
     new.x1 = new.x1.max(new.x0 + MIN_SIZE);
     new.y1 = new.y1.max(new.y0 + MIN_SIZE);
@@ -129,7 +147,11 @@ fn fit_to(mark: &mut Mark, old: &Rect, new: &Rect) {
         }
         Shape::Pen { pts } | Shape::Highlight { pts } => {
             let map = |v: f32, o0: f32, o1: f32, n0: f32, n1: f32| {
-                if o1 - o0 <= 0.0 { (n0 + n1) / 2.0 } else { n0 + (v - o0) / (o1 - o0) * (n1 - n0) }
+                if o1 - o0 <= 0.0 {
+                    (n0 + n1) / 2.0
+                } else {
+                    n0 + (v - o0) / (o1 - o0) * (n1 - n0)
+                }
             };
             for p in pts.iter_mut() {
                 *p = Pt::new(
@@ -158,7 +180,15 @@ mod tests {
     use crate::editor::marks::{Fixed, Style};
 
     fn mark(shape: Shape) -> Mark {
-        Mark { id: 1, shape, style: Style { thickness: 4.0, text_size: 20.0, ..Style::default() } }
+        Mark {
+            id: 1,
+            shape,
+            style: Style {
+                thickness: 4.0,
+                text_size: 20.0,
+                ..Style::default()
+            },
+        }
     }
 
     fn p(x: f32, y: f32) -> Pt {
@@ -167,7 +197,10 @@ mod tests {
 
     #[test]
     fn a_line_is_hit_within_half_its_width_plus_tolerance() {
-        let m = mark(Shape::Line { from: p(0.0, 0.0), to: p(100.0, 0.0) });
+        let m = mark(Shape::Line {
+            from: p(0.0, 0.0),
+            to: p(100.0, 0.0),
+        });
         // reach = 4/2 + 3 = 5
         assert!(hit(&m, p(50.0, 5.0), 3.0, &Fixed));
         assert!(!hit(&m, p(50.0, 5.5), 3.0, &Fixed));
@@ -176,7 +209,10 @@ mod tests {
 
     #[test]
     fn a_rectangle_is_hit_on_its_outline_not_inside() {
-        let m = mark(Shape::Rect { a: p(10.0, 10.0), b: p(110.0, 60.0) });
+        let m = mark(Shape::Rect {
+            a: p(10.0, 10.0),
+            b: p(110.0, 60.0),
+        });
         assert!(hit(&m, p(60.0, 10.0), 0.0, &Fixed));
         assert!(hit(&m, p(110.0, 40.0), 0.0, &Fixed));
         assert!(!hit(&m, p(60.0, 35.0), 0.0, &Fixed));
@@ -184,7 +220,10 @@ mod tests {
 
     #[test]
     fn an_ellipse_is_hit_on_its_outline_not_inside() {
-        let m = mark(Shape::Ellipse { a: p(0.0, 0.0), b: p(100.0, 100.0) });
+        let m = mark(Shape::Ellipse {
+            a: p(0.0, 0.0),
+            b: p(100.0, 100.0),
+        });
         assert!(hit(&m, p(100.0, 50.0), 0.0, &Fixed));
         assert!(hit(&m, p(50.0, 0.0), 0.0, &Fixed));
         assert!(!hit(&m, p(50.0, 50.0), 0.0, &Fixed));
@@ -193,28 +232,48 @@ mod tests {
 
     #[test]
     fn a_pen_stroke_is_hit_along_every_segment() {
-        let m = mark(Shape::Pen { pts: vec![p(0.0, 0.0), p(50.0, 0.0), p(50.0, 50.0)] });
+        let m = mark(Shape::Pen {
+            pts: vec![p(0.0, 0.0), p(50.0, 0.0), p(50.0, 50.0)],
+        });
         assert!(hit(&m, p(50.0, 25.0), 1.0, &Fixed));
         assert!(!hit(&m, p(25.0, 25.0), 1.0, &Fixed));
     }
 
     #[test]
     fn text_step_and_redaction_are_hit_anywhere_inside() {
-        let t = mark(Shape::Text { at: p(0.0, 0.0), text: "ab".into() });
+        let t = mark(Shape::Text {
+            at: p(0.0, 0.0),
+            text: "ab".into(),
+        });
         assert!(hit(&t, p(19.0, 24.0), 0.0, &Fixed));
         assert!(!hit(&t, p(21.0, 10.0), 0.0, &Fixed));
         let s = mark(Shape::Step { at: p(50.0, 50.0) });
         assert!(hit(&s, p(50.0, 64.0), 0.0, &Fixed)); // radius 15
         assert!(!hit(&s, p(50.0, 66.0), 0.0, &Fixed));
-        let r = mark(Shape::Redact { a: p(0.0, 0.0), b: p(10.0, 10.0) });
+        let r = mark(Shape::Redact {
+            a: p(0.0, 0.0),
+            b: p(10.0, 10.0),
+        });
         assert!(hit(&r, p(5.0, 5.0), 0.0, &Fixed));
     }
 
     #[test]
     fn the_topmost_mark_wins() {
         let mut d = Doc::default();
-        let below = d.add(Shape::Redact { a: p(0.0, 0.0), b: p(50.0, 50.0) }, Style::default());
-        let above = d.add(Shape::Redact { a: p(20.0, 20.0), b: p(80.0, 80.0) }, Style::default());
+        let below = d.add(
+            Shape::Redact {
+                a: p(0.0, 0.0),
+                b: p(50.0, 50.0),
+            },
+            Style::default(),
+        );
+        let above = d.add(
+            Shape::Redact {
+                a: p(20.0, 20.0),
+                b: p(80.0, 80.0),
+            },
+            Style::default(),
+        );
         assert_eq!(topmost(&d, p(30.0, 30.0), 0.0, &Fixed), Some(above));
         assert_eq!(topmost(&d, p(10.0, 10.0), 0.0, &Fixed), Some(below));
         assert_eq!(topmost(&d, p(90.0, 90.0), 0.0, &Fixed), None);
@@ -222,49 +281,101 @@ mod tests {
 
     #[test]
     fn dragging_a_corner_keeps_the_opposite_corner() {
-        let mut m = mark(Shape::Rect { a: p(10.0, 10.0), b: p(50.0, 40.0) });
+        let mut m = mark(Shape::Rect {
+            a: p(10.0, 10.0),
+            b: p(50.0, 40.0),
+        });
         drag_handle(&mut m, Handle::TopLeft, p(0.0, 20.0), false, &Fixed);
-        assert_eq!(m.shape, Shape::Rect { a: p(0.0, 20.0), b: p(50.0, 40.0) });
+        assert_eq!(
+            m.shape,
+            Shape::Rect {
+                a: p(0.0, 20.0),
+                b: p(50.0, 40.0)
+            }
+        );
         // Dragging past the fixed corner flips the box instead of inverting it.
         drag_handle(&mut m, Handle::BottomRight, p(-30.0, 5.0), false, &Fixed);
-        assert_eq!(m.shape, Shape::Rect { a: p(-30.0, 5.0), b: p(0.0, 20.0) });
+        assert_eq!(
+            m.shape,
+            Shape::Rect {
+                a: p(-30.0, 5.0),
+                b: p(0.0, 20.0)
+            }
+        );
     }
 
     #[test]
     fn shift_keeps_a_dragged_box_square() {
-        let mut m = mark(Shape::Ellipse { a: p(0.0, 0.0), b: p(10.0, 10.0) });
+        let mut m = mark(Shape::Ellipse {
+            a: p(0.0, 0.0),
+            b: p(10.0, 10.0),
+        });
         drag_handle(&mut m, Handle::BottomRight, p(40.0, 25.0), true, &Fixed);
-        assert_eq!(m.shape, Shape::Ellipse { a: p(0.0, 0.0), b: p(40.0, 40.0) });
+        assert_eq!(
+            m.shape,
+            Shape::Ellipse {
+                a: p(0.0, 0.0),
+                b: p(40.0, 40.0)
+            }
+        );
     }
 
     #[test]
     fn dragging_a_line_end_moves_only_that_end() {
-        let mut m = mark(Shape::Arrow { from: p(0.0, 0.0), to: p(10.0, 0.0) });
+        let mut m = mark(Shape::Arrow {
+            from: p(0.0, 0.0),
+            to: p(10.0, 0.0),
+        });
         drag_handle(&mut m, Handle::End, p(30.0, 40.0), false, &Fixed);
-        assert_eq!(m.shape, Shape::Arrow { from: p(0.0, 0.0), to: p(30.0, 40.0) });
+        assert_eq!(
+            m.shape,
+            Shape::Arrow {
+                from: p(0.0, 0.0),
+                to: p(30.0, 40.0)
+            }
+        );
     }
 
     #[test]
     fn resizing_a_pen_stroke_scales_its_points() {
-        let mut m = mark(Shape::Pen { pts: vec![p(0.0, 0.0), p(10.0, 5.0), p(20.0, 10.0)] });
+        let mut m = mark(Shape::Pen {
+            pts: vec![p(0.0, 0.0), p(10.0, 5.0), p(20.0, 10.0)],
+        });
         drag_handle(&mut m, Handle::BottomRight, p(40.0, 30.0), false, &Fixed);
-        assert_eq!(m.shape, Shape::Pen { pts: vec![p(0.0, 0.0), p(20.0, 15.0), p(40.0, 30.0)] });
+        assert_eq!(
+            m.shape,
+            Shape::Pen {
+                pts: vec![p(0.0, 0.0), p(20.0, 15.0), p(40.0, 30.0)]
+            }
+        );
     }
 
     #[test]
     fn resizing_text_scales_its_size_by_the_height_change() {
         // One line at 20 px is 25 tall; stretching to 50 tall doubles the size.
-        let mut m = mark(Shape::Text { at: p(0.0, 0.0), text: "ab".into() });
+        let mut m = mark(Shape::Text {
+            at: p(0.0, 0.0),
+            text: "ab".into(),
+        });
         drag_handle(&mut m, Handle::BottomRight, p(40.0, 50.0), false, &Fixed);
         assert_eq!(m.style.text_size, 40.0);
     }
 
     #[test]
     fn handles_are_the_ends_of_a_line_and_the_corners_of_a_box() {
-        let l = mark(Shape::Line { from: p(1.0, 2.0), to: p(3.0, 4.0) });
+        let l = mark(Shape::Line {
+            from: p(1.0, 2.0),
+            to: p(3.0, 4.0),
+        });
         assert_eq!(handles(&l, &Fixed).len(), 2);
-        let r = mark(Shape::Redact { a: p(0.0, 0.0), b: p(8.0, 6.0) });
-        assert_eq!(handle_at(&r, p(8.5, 6.0), 1.0, &Fixed), Some(Handle::BottomRight));
+        let r = mark(Shape::Redact {
+            a: p(0.0, 0.0),
+            b: p(8.0, 6.0),
+        });
+        assert_eq!(
+            handle_at(&r, p(8.5, 6.0), 1.0, &Fixed),
+            Some(Handle::BottomRight)
+        );
         assert_eq!(handle_at(&r, p(4.0, 3.0), 1.0, &Fixed), None);
     }
 }

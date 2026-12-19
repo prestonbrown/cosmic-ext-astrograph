@@ -9,8 +9,8 @@ use resvg::tiny_skia::{
     Color, FillRule, LineCap, LineJoin, Paint, PathBuilder, Pixmap, Stroke, Transform,
 };
 
-use super::marks::{Doc, Mark, Measure, Pt, RedactStyle, Rect, Shape, LINE_HEIGHT_FACTOR};
 use super::io::Picture;
+use super::marks::{Doc, LINE_HEIGHT_FACTOR, Mark, Measure, Pt, Rect, RedactStyle, Shape};
 use crate::overlay::canvas::Canvas;
 use crate::overlay::text::Text;
 
@@ -31,7 +31,11 @@ pub struct View {
 impl View {
     /// One layer pixel per picture pixel, with the layer's top left at picture pixel (`x`, `y`).
     pub fn actual(x: i32, y: i32) -> View {
-        View { scale: 1.0, ox: x as f32, oy: y as f32 }
+        View {
+            scale: 1.0,
+            ox: x as f32,
+            oy: y as f32,
+        }
     }
 
     pub fn to_layer(&self, p: Pt) -> Pt {
@@ -71,7 +75,12 @@ pub fn render_layer(doc: &Doc, view: View, w: u32, h: u32, text: &Text) -> Pixma
 fn draw_mark(layer: &mut Pixmap, doc: &Doc, mark: &Mark, view: View, text: &Text) {
     let tf = view.transform();
     let color = mark.style.color;
-    let stroke = |cap, join| Stroke { width: mark.stroke_width(), line_cap: cap, line_join: join, ..Stroke::default() };
+    let stroke = |cap, join| Stroke {
+        width: mark.stroke_width(),
+        line_cap: cap,
+        line_join: join,
+        ..Stroke::default()
+    };
     let round = stroke(LineCap::Round, LineJoin::Round);
     match &mark.shape {
         Shape::Line { from, to } => {
@@ -82,15 +91,30 @@ fn draw_mark(layer: &mut Pixmap, doc: &Doc, mark: &Mark, view: View, text: &Text
         Shape::Arrow { from, to } => draw_arrow(layer, mark, *from, *to, tf),
         Shape::Rect { a, b } => {
             let r = Rect::from_corners(*a, *b);
-            if let Some(rect) = resvg::tiny_skia::Rect::from_ltrb(r.x0, r.y0, r.x1.max(r.x0 + 0.01), r.y1.max(r.y0 + 0.01)) {
+            if let Some(rect) = resvg::tiny_skia::Rect::from_ltrb(
+                r.x0,
+                r.y0,
+                r.x1.max(r.x0 + 0.01),
+                r.y1.max(r.y0 + 0.01),
+            ) {
                 let path = PathBuilder::from_rect(rect);
-                layer.stroke_path(&path, &paint(color, 255, true), &stroke(LineCap::Butt, LineJoin::Miter), tf, None);
+                layer.stroke_path(
+                    &path,
+                    &paint(color, 255, true),
+                    &stroke(LineCap::Butt, LineJoin::Miter),
+                    tf,
+                    None,
+                );
             }
         }
         Shape::Ellipse { a, b } => {
             let r = Rect::from_corners(*a, *b);
-            if let Some(rect) = resvg::tiny_skia::Rect::from_ltrb(r.x0, r.y0, r.x1.max(r.x0 + 0.01), r.y1.max(r.y0 + 0.01))
-                && let Some(path) = PathBuilder::from_oval(rect)
+            if let Some(rect) = resvg::tiny_skia::Rect::from_ltrb(
+                r.x0,
+                r.y0,
+                r.x1.max(r.x0 + 0.01),
+                r.y1.max(r.y0 + 0.01),
+            ) && let Some(path) = PathBuilder::from_oval(rect)
             {
                 layer.stroke_path(&path, &paint(color, 255, true), &round, tf, None);
             }
@@ -117,7 +141,15 @@ fn draw_mark(layer: &mut Pixmap, doc: &Doc, mark: &Mark, view: View, text: &Text
                 let (ascent, descent) = text.vertical(size * view.scale);
                 let pad = (size * LINE_HEIGHT_FACTOR * view.scale - (ascent - descent)) / 2.0;
                 let p = view.to_layer(top);
-                paint_text(layer, text, p.x, p.y + pad.max(0.0) + ascent, line, size * view.scale, color);
+                paint_text(
+                    layer,
+                    text,
+                    p.x,
+                    p.y + pad.max(0.0) + ascent,
+                    line,
+                    size * view.scale,
+                    color,
+                );
             }
         }
         Shape::Step { at } => {
@@ -127,8 +159,20 @@ fn draw_mark(layer: &mut Pixmap, doc: &Doc, mark: &Mark, view: View, text: &Text
                 let px = mark.style.text_size * view.scale;
                 let width = text.advance(&label, px);
                 let c = view.to_layer(*at);
-                let ink = if luma(color) > 150.0 { [0, 0, 0] } else { [255, 255, 255] };
-                paint_text(layer, text, c.x - width / 2.0, c.y + px * 0.35, &label, px, ink);
+                let ink = if luma(color) > 150.0 {
+                    [0, 0, 0]
+                } else {
+                    [255, 255, 255]
+                };
+                paint_text(
+                    layer,
+                    text,
+                    c.x - width / 2.0,
+                    c.y + px * 0.35,
+                    &label,
+                    px,
+                    ink,
+                );
             }
         }
         Shape::Redact { a, b } => redact(layer, mark, Rect::from_corners(*a, *b), view),
@@ -154,7 +198,13 @@ fn line_path(pts: &[Pt]) -> Option<resvg::tiny_skia::Path> {
 
 fn dot(layer: &mut Pixmap, at: Pt, r: f32, color: [u8; 3], alpha: u8, tf: Transform) {
     if let Some(path) = PathBuilder::from_circle(at.x, at.y, r.max(0.1)) {
-        layer.fill_path(&path, &paint(color, alpha, true), FillRule::Winding, tf, None);
+        layer.fill_path(
+            &path,
+            &paint(color, alpha, true),
+            FillRule::Winding,
+            tf,
+            None,
+        );
     }
 }
 
@@ -167,7 +217,12 @@ fn draw_arrow(layer: &mut Pixmap, mark: &Mark, from: Pt, to: Pt, tf: Transform) 
     let head = (mark.stroke_width() * 4.5).max(14.0).min(len * 0.8);
     let base = Pt::new(to.x - ux * head * 0.9, to.y - uy * head * 0.9);
     let color = mark.style.color;
-    let shaft = Stroke { width: mark.stroke_width(), line_cap: LineCap::Round, line_join: LineJoin::Round, ..Stroke::default() };
+    let shaft = Stroke {
+        width: mark.stroke_width(),
+        line_cap: LineCap::Round,
+        line_join: LineJoin::Round,
+        ..Stroke::default()
+    };
     if let Some(path) = line_path(&[from, base]) {
         layer.stroke_path(&path, &paint(color, 255, true), &shaft, tf, None);
     }
@@ -184,16 +239,33 @@ fn draw_arrow(layer: &mut Pixmap, mark: &Mark, from: Pt, to: Pt, tf: Transform) 
 }
 
 /// Draws text with its left end at `x` and baseline at `baseline`, in layer pixels.
-fn paint_text(layer: &mut Pixmap, text: &Text, x: f32, baseline: f32, s: &str, px: f32, color: [u8; 3]) {
+fn paint_text(
+    layer: &mut Pixmap,
+    text: &Text,
+    x: f32,
+    baseline: f32,
+    s: &str,
+    px: f32,
+    color: [u8; 3],
+) {
     let (w, h) = (layer.width() as usize, layer.height() as usize);
     let mut canvas = Canvas::new(layer.data_mut(), w, h);
     // The canvas stores blue first; handing it red and blue swapped writes this layer's RGBA order.
-    text.paint(&mut canvas, x, baseline, s, px, [color[2], color[1], color[0], 255]);
+    text.paint(
+        &mut canvas,
+        x,
+        baseline,
+        s,
+        px,
+        [color[2], color[1], color[0], 255],
+    );
 }
 
 /// A gray from 48 to 207 for one block, from the mark's id and the block's place alone.
 fn block_gray(id: u32, i: i32, j: i32) -> u8 {
-    let mut h = id.wrapping_mul(0x9E37_79B1) ^ (i as u32).wrapping_mul(0x85EB_CA6B) ^ (j as u32).wrapping_mul(0xC2B2_AE35);
+    let mut h = id.wrapping_mul(0x9E37_79B1)
+        ^ (i as u32).wrapping_mul(0x85EB_CA6B)
+        ^ (j as u32).wrapping_mul(0xC2B2_AE35);
     h ^= h >> 16;
     h = h.wrapping_mul(0x7FEB_352D);
     h ^= h >> 15;
@@ -264,11 +336,21 @@ pub fn composite(base: &mut [u8], channels: u8, layer: &Pixmap) {
 /// nearest pixel and limited to the picture; no crop, or one with nothing inside, keeps it all.
 pub fn crop_pixels(doc: &Doc, w: u32, h: u32) -> (u32, u32, u32, u32) {
     let kept = doc.crop.and_then(|c| {
-        let r = Rect { x0: c.x0.round(), y0: c.y0.round(), x1: c.x1.round(), y1: c.y1.round() };
+        let r = Rect {
+            x0: c.x0.round(),
+            y0: c.y0.round(),
+            x1: c.x1.round(),
+            y1: c.y1.round(),
+        };
         r.clamp_to(w as f32, h as f32)
     });
     match kept {
-        Some(r) => (r.x0 as u32, r.y0 as u32, (r.x1 - r.x0) as u32, (r.y1 - r.y0) as u32),
+        Some(r) => (
+            r.x0 as u32,
+            r.y0 as u32,
+            (r.x1 - r.x0) as u32,
+            (r.y1 - r.y0) as u32,
+        ),
         None => (0, 0, w, h),
     }
 }
@@ -286,7 +368,14 @@ pub fn export(pic: &Picture, doc: &Doc, text: &Text) -> Picture {
         let layer = render_layer(doc, View::actual(cx as i32, cy as i32), cw, ch, text);
         composite(&mut data, pic.channels, &layer);
     }
-    Picture { width: cw, height: ch, channels: pic.channels, data, format: pic.format, color_chunks: pic.color_chunks.clone() }
+    Picture {
+        width: cw,
+        height: ch,
+        channels: pic.channels,
+        data,
+        format: pic.format,
+        color_chunks: pic.color_chunks.clone(),
+    }
 }
 
 #[cfg(test)]

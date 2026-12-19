@@ -107,8 +107,17 @@ def ms():
     return int((time.time() - t0) * 1000)
 
 
+MODS = {"shift": 1, "ctrl": 4, "alt": 8, "super": 64}
+held = 0
+
+
 def key(name, down):
+    """Sends the key and, for a modifier, the modifier state: apps read Ctrl and Shift from that, not from keys."""
+    global held
     req(7, 1, struct.pack("<III", ms(), CODES[name], 1 if down else 0))
+    if name in MODS:
+        held = held | MODS[name] if down else held & ~MODS[name]
+        req(7, 2, struct.pack("<IIII", held, 0, 0, 0))
     time.sleep(0.012)
 
 

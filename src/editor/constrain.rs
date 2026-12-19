@@ -59,26 +59,51 @@ mod tests {
     #[test]
     fn a_nearly_flat_line_becomes_flat_with_its_length() {
         // length sqrt(10^2 + 3^2) = 10.4403
-        assert!(near(straight(Pt::new(0.0, 0.0), Pt::new(10.0, 3.0)), 10.4403, 0.0));
-        assert!(near(straight(Pt::new(5.0, 5.0), Pt::new(5.0, 20.0)), 5.0, 20.0));
+        assert!(near(
+            straight(Pt::new(0.0, 0.0), Pt::new(10.0, 3.0)),
+            10.4403,
+            0.0
+        ));
+        assert!(near(
+            straight(Pt::new(5.0, 5.0), Pt::new(5.0, 20.0)),
+            5.0,
+            20.0
+        ));
     }
 
     #[test]
     fn a_diagonal_stays_diagonal_in_either_direction() {
         // length sqrt(10^2 + 9^2) = 13.4536; each side 9.5131
-        assert!(near(straight(Pt::new(0.0, 0.0), Pt::new(10.0, 9.0)), 9.5131, 9.5131));
-        assert!(near(straight(Pt::new(0.0, 0.0), Pt::new(-10.0, 9.0)), -9.5131, 9.5131));
+        assert!(near(
+            straight(Pt::new(0.0, 0.0), Pt::new(10.0, 9.0)),
+            9.5131,
+            9.5131
+        ));
+        assert!(near(
+            straight(Pt::new(0.0, 0.0), Pt::new(-10.0, 9.0)),
+            -9.5131,
+            9.5131
+        ));
     }
 
     #[test]
     fn a_zero_length_line_is_left_alone() {
-        assert_eq!(straight(Pt::new(2.0, 2.0), Pt::new(2.0, 2.0)), Pt::new(2.0, 2.0));
+        assert_eq!(
+            straight(Pt::new(2.0, 2.0), Pt::new(2.0, 2.0)),
+            Pt::new(2.0, 2.0)
+        );
     }
 
     #[test]
     fn a_box_grows_to_its_longer_side_in_the_drag_direction() {
-        assert_eq!(square(Pt::new(10.0, 10.0), Pt::new(40.0, 25.0)), Pt::new(40.0, 40.0));
-        assert_eq!(square(Pt::new(10.0, 10.0), Pt::new(0.0, -30.0)), Pt::new(-30.0, -30.0));
+        assert_eq!(
+            square(Pt::new(10.0, 10.0), Pt::new(40.0, 25.0)),
+            Pt::new(40.0, 40.0)
+        );
+        assert_eq!(
+            square(Pt::new(10.0, 10.0), Pt::new(0.0, -30.0)),
+            Pt::new(-30.0, -30.0)
+        );
     }
 
     #[test]
