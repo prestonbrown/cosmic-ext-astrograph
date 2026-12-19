@@ -17,7 +17,8 @@ mod input;
 mod scratch;
 
 use client::{Options, TestWindow, alpha_pixel, pattern};
-use cosmic_ext_astrograph::settings::Settings;
+use cosmic_ext_astrograph::overlay::{Item, toolbar_rects};
+use cosmic_ext_astrograph::settings::{SaveTo, Settings, Timer, settings_path};
 use input::Input;
 use scratch::*;
 use std::fs;
@@ -271,6 +272,371 @@ fn an_error_while_saving_reaches_the_user_as_a_notification() {
     );
     // The picture is still on the clipboard.
     assert!(rig.s.paste().is_some());
+    rig.wait_idle();
+    rig.finish();
+}
+
+fn answered() -> Settings {
+    Settings {
+        keys_offer_answered: true,
+        ..Settings::default()
+    }
+}
+
+fn set_scale(scale: f64) {
+    let name = {
+        let mut c = cosmic_ext_astrograph::capture::Capturer::connect().expect("connect");
+        c.screens(false).unwrap().remove(0).0
+    };
+    let status = std::process::Command::new("cosmic-randr")
+        .args(["mode", "--scale", &scale.to_string(), &name, "1920", "1080"])
+        .status()
+        .expect("run cosmic-randr");
+    assert!(status.success());
+    std::thread::sleep(Duration::from_millis(900));
+}
+
+impl Rig {
+    fn logical(scale: f64) -> (i32, i32) {
+        ((1920.0 / scale).round() as i32, (1080.0 / scale).round() as i32)
+    }
+
+    /// The middle of a toolbar button in outer pixels.
+    fn center(item: Item, scale: f64, panel: bool, offer: bool) -> (f64, f64) {
+        let rects = toolbar_rects(Rig::logical(scale), scale, panel, offer);
+        let (_, r) = rects.iter().find(|(i, _)| *i == item).expect("a button");
+        (
+            ((f64::from(r.x) + f64::from(r.w) / 2.0) * scale).round(),
+            ((f64::from(r.y) + f64::from(r.h) / 2.0) * scale).round(),
+        )
+    }
+
+    fn click_item(&mut self, item: Item, scale: f64, panel: bool, offer: bool) {
+        let (x, y) = Rig::center(item, scale, panel, offer);
+        self.input.send(&format!("move {x} {y}"));
+        self.input.send("wait 0.35");
+        self.input.send("down");
+        self.input.send("wait 0.05");
+        self.input.send("up");
+        self.input.send("wait 0.2");
+    }
+
+    fn saved(&self) -> Settings {
+        Settings::load(&settings_path(&self.s.p("config"))).settings
+    }
+
+    fn wait_status(&self, want: &str) {
+        let deadline = Instant::now() + Duration::from_secs(15);
+        while self.status() != want {
+            assert!(Instant::now() < deadline, "never {want}:\n{}", self.s.log());
+            std::thread::sleep(Duration::from_millis(30));
+        }
+    }
+}
+
+#[test]
+#[ignore = "needs a nested cosmic-comp: tools/toolbar-check.sh"]
+fn the_screen_button_takes_the_whole_screen_at_every_scale_without_the_toolbar() {
+    for scale in [1.0, 1.25, 1.5, 2.0] {
+        set_scale(scale);
+        let mut rig = Rig::start(&answered());
+        rig.open("region");
+        rig.click_item(Item::Screen, scale, false, false);
+        rig.wait_files(1);
+        // Every pixel is the pattern: no toolbar, no label, no dimming.
+        assert_crop_is_pattern(&rig.newest(), (0, 0), (1920, 1080));
+        rig.wait_idle();
+        rig.finish();
+    }
+    set_scale(1.0);
+}
+
+#[test]
+#[ignore = "needs a nested cosmic-comp: tools/toolbar-check.sh"]
+fn the_window_button_switches_to_window_mode_and_a_click_takes_the_window() {
+    let mut rig = Rig::start_with(
+        &answered(),
+        Options {
+            seed: SEED,
+            fullscreen: true,
+            alpha: true,
+        },
+    );
+    rig.open("region");
+    rig.click_item(Item::Window, 1.0, false, false);
+    rig.input.send("move 600 400");
+    rig.input.send("wait 0.3");
+    rig.input.send("down");
+    rig.input.send("up");
+    rig.wait_files(1);
+    let bytes = rig.newest();
+    let (w, h, color, _) = decode(&bytes);
+    assert_eq!((w, h, color), (1920, 1080, png::ColorType::Rgba));
+    rig.wait_idle();
+    rig.finish();
+}
+
+#[test]
+#[ignore = "needs a nested cosmic-comp: tools/toolbar-check.sh"]
+fn the_region_button_returns_from_window_mode_and_a_drag_takes_a_region() {
+    let mut rig = Rig::start(&answered());
+    rig.open("window");
+    rig.click_item(Item::Region, 1.0, false, false);
+    rig.drag((300.0, 300.0), (500.0, 420.0));
+    rig.wait_files(1);
+    assert_crop_is_pattern(&rig.newest(), (300, 300), (200, 120));
+    rig.wait_idle();
+    rig.finish();
+}
+
+#[test]
+#[ignore = "needs a nested cosmic-comp: tools/toolbar-check.sh"]
+fn options_changed_in_the_panel_are_saved_at_once_and_kept_after_a_restart() {
+    let mut rig = Rig::start(&answered());
+    rig.open("region");
+    rig.click_item(Item::Options, 1.0, false, false);
+    rig.click_item(Item::Save(cosmic_ext_astrograph::overlay::Dest::Clipboard), 1.0, true, false);
+    rig.click_item(Item::Timer(Timer::Secs10), 1.0, true, false);
+    rig.click_item(Item::ShowPointer, 1.0, true, false);
+    rig.click_item(Item::Remember, 1.0, true, false);
+    let got = rig.saved();
+    assert_eq!(got.save_to, SaveTo::Clipboard);
+    assert_eq!(got.timer, Timer::Secs10);
+    assert!(got.show_pointer && got.remember_selection);
+    rig.run("cancel");
+    rig.wait_idle();
+    // A new service reads them back.
+    terminate(&mut rig.svc);
+    let svc2 = rig.s.serve();
+    rig.svc = svc2;
+    rig.open("region");
+    rig.input.send("press ctrl");
+    rig.input.send("release ctrl");
+    rig.run("cancel");
+    rig.wait_idle();
+    let again = rig.saved();
+    assert_eq!((again.save_to, again.timer), (SaveTo::Clipboard, Timer::Secs10));
+    rig.finish();
+}
+
+#[test]
+#[ignore = "needs a nested cosmic-comp: tools/toolbar-check.sh"]
+fn the_clipboard_choice_in_the_panel_applies_to_the_picture_being_taken() {
+    let mut rig = Rig::start(&answered());
+    rig.open("region");
+    rig.click_item(Item::Options, 1.0, false, false);
+    rig.click_item(Item::Save(cosmic_ext_astrograph::overlay::Dest::Clipboard), 1.0, true, false);
+    rig.click_item(Item::Options, 1.0, true, false);
+    rig.drag((200.0, 200.0), (400.0, 380.0));
+    rig.wait_idle();
+    assert!(rig.s.shots().is_empty(), "nothing is saved to a file");
+    assert_crop_is_pattern(&rig.s.paste().expect("copied"), (200, 200), (200, 180));
+    rig.finish();
+}
+
+#[test]
+#[ignore = "needs a nested cosmic-comp: tools/toolbar-check.sh"]
+fn escape_closes_the_panel_first_and_cancels_second() {
+    let mut rig = Rig::start(&answered());
+    rig.open("region");
+    rig.input.send("move 900 500");
+    rig.input.send("wait 0.3");
+    rig.input.send("key o");
+    rig.input.send("wait 0.3");
+    rig.input.send("key esc");
+    rig.input.send("wait 0.5");
+    assert_eq!(rig.status(), "selecting", "the first Escape only closed the panel");
+    rig.input.send("key esc");
+    rig.wait_status("idle");
+    assert!(rig.s.shots().is_empty());
+    rig.finish();
+}
+
+#[test]
+#[ignore = "needs a nested cosmic-comp: tools/toolbar-check.sh"]
+fn a_press_on_the_toolbar_never_starts_a_drag() {
+    let mut rig = Rig::start(&answered());
+    rig.open("region");
+    // The bar's left padding is on the toolbar but on no button.
+    let rects = toolbar_rects((1920, 1080), 1.0, false, false);
+    let (_, screen) = rects.iter().find(|(i, _)| *i == Item::Screen).unwrap();
+    let (x, y) = (f64::from(screen.x - 4), f64::from(screen.y + 16));
+    rig.input.send(&format!("move {x} {y}"));
+    rig.input.send("wait 0.4");
+    rig.input.send("down");
+    rig.input.send("move 700 500");
+    rig.input.send("move 900 600");
+    rig.input.send("up");
+    rig.input.send("wait 0.6");
+    assert_eq!(rig.status(), "selecting");
+    assert!(rig.s.shots().is_empty());
+    rig.run("cancel");
+    rig.finish();
+}
+
+#[test]
+#[ignore = "needs a nested cosmic-comp: tools/toolbar-check.sh"]
+fn a_drag_across_the_toolbar_is_not_interrupted() {
+    let mut rig = Rig::start(&answered());
+    rig.open("region");
+    // From above the bar to below it, so the drag passes under the toolbar and ends on it.
+    rig.drag((700.0, 900.0), (1200.0, 1040.0));
+    rig.wait_files(1);
+    assert_crop_is_pattern(&rig.newest(), (700, 900), (500, 140));
+    rig.wait_idle();
+    rig.finish();
+}
+
+#[test]
+#[ignore = "needs a nested cosmic-comp: tools/toolbar-check.sh"]
+fn a_timer_waits_then_takes_the_picture_without_the_countdown() {
+    let settings = Settings {
+        timer: Timer::Secs5,
+        ..answered()
+    };
+    let mut rig = Rig::start(&settings);
+    rig.open("region");
+    // The region covers the middle of the screen, where the countdown is drawn.
+    let began = Instant::now();
+    rig.drag((600.0, 300.0), (1300.0, 800.0));
+    rig.wait_files(1);
+    let waited = began.elapsed();
+    assert!(waited >= Duration::from_millis(4800), "{waited:?}");
+    assert_crop_is_pattern(&rig.newest(), (600, 300), (700, 500));
+    rig.wait_idle();
+    rig.finish();
+}
+
+#[test]
+#[ignore = "needs a nested cosmic-comp: tools/toolbar-check.sh"]
+fn the_same_key_stops_a_countdown_and_nothing_is_saved() {
+    let settings = Settings {
+        timer: Timer::Secs5,
+        ..answered()
+    };
+    let mut rig = Rig::start(&settings);
+    rig.open("region");
+    rig.input.send("move 600 300");
+    rig.input.send("wait 0.4");
+    rig.input.send("key enter");
+    // Enter took the whole screen; the countdown is running.
+    std::thread::sleep(Duration::from_millis(1500));
+    assert_eq!(rig.status(), "selecting");
+    rig.run("region");
+    rig.wait_status("idle");
+    std::thread::sleep(Duration::from_secs(5));
+    assert!(rig.s.shots().is_empty(), "the stopped countdown still took a picture");
+    rig.finish();
+}
+
+#[test]
+#[ignore = "needs a nested cosmic-comp: tools/toolbar-check.sh"]
+fn a_timed_window_capture_of_a_closed_window_says_so() {
+    let settings = Settings {
+        timer: Timer::Secs5,
+        ..answered()
+    };
+    let mut rig = Rig::start(&settings);
+    let (_daemon, rx) = notification_daemon(&rig.s.bus);
+    rig.open("window");
+    rig.input.send("move 700 500");
+    rig.input.send("wait 0.4");
+    rig.input.send("down");
+    rig.input.send("up");
+    std::thread::sleep(Duration::from_millis(1200));
+    drop(std::mem::replace(
+        &mut rig._window,
+        TestWindow::open(Options {
+            seed: 9,
+            fullscreen: false,
+            alpha: false,
+        }),
+    ));
+    let n = rx.recv_timeout(Duration::from_secs(15)).expect("a notification");
+    assert_eq!(n.summary, "Could not take the screenshot");
+    assert!(rig.s.shots().is_empty());
+    rig.finish();
+}
+
+#[test]
+#[ignore = "needs a nested cosmic-comp: tools/toolbar-check.sh"]
+fn remember_last_selection_draws_the_region_again_and_enter_takes_it() {
+    let settings = Settings {
+        remember_selection: true,
+        ..answered()
+    };
+    let mut rig = Rig::start(&settings);
+    rig.open("region");
+    rig.drag((300.0, 200.0), (700.0, 500.0));
+    rig.wait_files(1);
+    rig.wait_idle();
+    let r = rig.saved().last_region.expect("the region was written");
+    assert_eq!((r.x, r.y, r.w, r.h), (300.0, 200.0, 400.0, 300.0));
+    assert_eq!(r.screen_size, (1920, 1080));
+    rig.open("region");
+    rig.input.send("move 900 700");
+    rig.input.send("wait 0.4");
+    rig.input.send("key enter");
+    rig.wait_files(2);
+    let shots = rig.s.shots();
+    let bytes = fs::read(rig.s.shots_dir().join(&shots[1])).unwrap();
+    assert_crop_is_pattern(&bytes, (300, 200), (400, 300));
+    rig.wait_idle();
+    rig.finish();
+}
+
+#[test]
+#[ignore = "needs a nested cosmic-comp: tools/toolbar-check.sh"]
+fn a_remembered_region_from_a_screen_of_another_size_is_not_drawn() {
+    let mut s = Settings {
+        remember_selection: true,
+        ..answered()
+    };
+    let name = {
+        let mut c = cosmic_ext_astrograph::capture::Capturer::connect().expect("connect");
+        c.screens(false).unwrap().remove(0).0
+    };
+    s.last_region = Some(
+        cosmic_ext_astrograph::settings::RememberedRegion::new(
+            &name,
+            cosmic_ext_astrograph::geometry::Rect::new(300.0, 200.0, 400.0, 300.0),
+        )
+        .on_screen_of_size((1280, 720)),
+    );
+    let mut rig = Rig::start(&s);
+    rig.open("region");
+    rig.input.send("move 900 700");
+    rig.input.send("wait 0.4");
+    rig.input.send("key enter");
+    rig.wait_files(1);
+    // With no region on show, Enter takes the whole screen.
+    assert_crop_is_pattern(&rig.newest(), (0, 0), (1920, 1080));
+    rig.wait_idle();
+    rig.finish();
+}
+
+#[test]
+#[ignore = "needs a nested cosmic-comp: tools/toolbar-check.sh"]
+fn not_now_ends_the_first_run_offer_for_good_and_set_up_binds_the_keys() {
+    let mut rig = Rig::start(&Settings::default());
+    rig.open("region");
+    rig.click_item(Item::NotNow, 1.0, false, true);
+    assert!(rig.saved().keys_offer_answered);
+    rig.run("cancel");
+    rig.wait_idle();
+    assert!(!rig.s.p("config/cosmic/com.system76.CosmicSettings.Shortcuts/v1/custom").exists());
+    rig.finish();
+
+    let mut rig = Rig::start(&Settings::default());
+    rig.open("region");
+    rig.click_item(Item::SetUp, 1.0, false, true);
+    assert!(rig.saved().keys_offer_answered);
+    let custom = fs::read_to_string(
+        rig.s.p("config/cosmic/com.system76.CosmicSettings.Shortcuts/v1/custom"),
+    )
+    .expect("the shortcuts file");
+    assert!(custom.contains("region"), "{custom}");
+    rig.run("cancel");
     rig.wait_idle();
     rig.finish();
 }

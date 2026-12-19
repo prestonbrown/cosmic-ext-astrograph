@@ -49,7 +49,7 @@ mod text;
 mod theme;
 mod toolbar;
 
-pub use bar_layout::Item;
+pub use bar_layout::{Dest, Item};
 pub use error::Error;
 pub use layout::IRect;
 pub use selector::OverlaySelector;
