@@ -1,0 +1,193 @@
+# Astrograph
+
+Screenshots for the COSMIC desktop. It takes a picture of a region, a window or a whole
+screen, saves it as a PNG and copies it to the clipboard.
+
+This is an early version (0.1.0). It has been tested in a nested COSMIC compositor and not yet
+on many real desktops.
+
+![A region selected over a frozen screen, with the toolbar below it](docs/images/region.png)
+
+![Window mode: the window under the pointer is highlighted](docs/images/window.png)
+
+![The Options panel: save folder, timer, pointer, remember last selection](docs/images/options.png)
+
+The pictures use a made-up window.
+
+## What it does
+
+- **Region.** The screen freezes and dims. Drag a rectangle; releasing takes the picture. The
+  size in pixels shows beside the pointer, with a magnifier for exact edges.
+- **Window.** Press Space to switch to window mode, or run `cosmic-ext-astrograph window`. The
+  window under the pointer is highlighted and a click takes it. The picture is the window's own
+  contents, so anything covering it is left out, and its shadow is not included.
+- **Screen.** Press Enter with no region drawn, use the Screen button, or run
+  `cosmic-ext-astrograph screen [NAME]`. Without a name, the screen of the active window.
+- **Timer.** None, 5 s or 10 s. The frozen picture goes away, a countdown shows on the live
+  screen, and the picture is taken at zero.
+- **Clipboard.** Every picture is also copied to the clipboard, as a PNG. Hold Ctrl when you
+  release or click to copy only and save no file.
+- **Options**, in the toolbar (or press O): where to save, the timer, show pointer, and
+  remember the last selection.
+- Files are named `Screenshot 2026-12-18 at 20.42.10.png`, with ` (2)` added when the name is
+  taken. No window titles or user names go into the file.
+
+Pictures are saved at the screen's real pixels, whatever its scale. A region stays on one screen.
+
+## Install
+
+Download `cosmic-ext-astrograph_0.1.0_amd64.deb` from the
+[releases page](https://github.com/prestonbrown/cosmic-ext-astrograph/releases) and install it:
+
+```sh
+sudo apt install ./cosmic-ext-astrograph_0.1.0_amd64.deb
+```
+
+The release page also has `SHA256SUMS`. The package is built on Ubuntu 24.04 and its install and
+removal are checked on Ubuntu 24.04 and Debian 13 (amd64). It is a COSMIC program, so it does
+nothing useful elsewhere.
+
+The service starts with your next COSMIC session. To use it now, run
+`cosmic-ext-astrograph region`; the first run starts the service.
+
+### Build from source
+
+You need a Rust toolchain that supports edition 2024, `just`, `pkg-config`, and the development
+packages `libxkbcommon-dev` and `libwayland-dev`.
+
+```sh
+git clone https://github.com/prestonbrown/cosmic-ext-astrograph
+cd cosmic-ext-astrograph
+just package                       # builds ../cosmic-ext-astrograph_<version>_amd64.deb
+sudo apt install ../cosmic-ext-astrograph_*_amd64.deb
+```
+
+`just build-release` builds only the binary, in `target/release/`. `just install` copies the
+files under `/usr`. A package built on a newer distribution needs that distribution's C library
+(glibc); the release package is built on Ubuntu 24.04 for that reason.
+
+## Keys
+
+The first time you open the selection, a line in the toolbar area asks "Use Super+Shift+S and
+Print Screen for this?". **Set up** does what `cosmic-ext-astrograph keys install` does;
+**Not now** never asks again.
+
+| Key | Runs |
+|---|---|
+| Super + Shift + S | `cosmic-ext-astrograph region` |
+| Print Screen | the same: COSMIC's Screenshot action is pointed at Astrograph |
+
+A key that is already bound is left alone. `keys install --replace` takes it anyway, and
+`keys install --mac` also binds Super+Shift+3 (screen), 4 (region) and 5 (region); COSMIC uses
+those to move a window to a workspace.
+
+**To undo it:** run `cosmic-ext-astrograph keys remove`. It restores what the keys and the
+Screenshot action were before, from a record in `~/.local/state/cosmic-ext-astrograph/`.
+`keys status` shows what is bound. By hand, in
+`~/.config/cosmic/com.system76.CosmicSettings.Shortcuts/v1/`, delete the Astrograph line from
+`custom` and the `Screenshot:` line from `system_actions`.
+
+**Run `keys remove` before you uninstall the package.** The Screenshot action keeps pointing at
+`cosmic-ext-astrograph region`, and with the program gone Print Screen does nothing.
+
+While selecting:
+
+| Key | Does |
+|---|---|
+| Drag, release | Take that region |
+| Space | Switch between region and window |
+| Hold Space while dragging | Move the region |
+| Hold Shift / Alt while dragging | Lock one direction / resize from the center |
+| Hold Ctrl on release or click | Copy only, save no file |
+| Arrows, Shift + arrows | Nudge a drawn region by 1 / 10 pixels |
+| Enter | Take the whole screen, or the drawn region |
+| Tab | In window mode, pick the next window under the pointer |
+| F6 | Move the keyboard to the toolbar and back |
+| O | Open and close Options |
+| Esc | Close Options, then cancel |
+
+With the focus on the toolbar, Tab, Shift+Tab and the arrows move, and Enter and Space press.
+Pressing the shortcut again also closes the selection.
+
+## Commands
+
+```
+cosmic-ext-astrograph serve             run the service (the autostart entry does this)
+cosmic-ext-astrograph region            open the selection; again to close it
+cosmic-ext-astrograph window            open it in window mode
+cosmic-ext-astrograph screen [NAME]     take a whole screen, print the saved file
+cosmic-ext-astrograph cancel | status | quit
+cosmic-ext-astrograph keys install [--replace] [--mac] | remove | status
+cosmic-ext-astrograph --version | --help
+```
+
+`region`, `window` and `screen` start the service when none is running. `quit` stops it, and it
+starts again at your next login or the next `region`. The launcher entry in the app menu has
+actions for region, window and screen. `man cosmic-ext-astrograph` has the details.
+
+## Where things are
+
+| Where | What |
+|---|---|
+| `~/Pictures/Screenshots/` | Saved pictures (the Pictures folder from your user directories) |
+| `~/.config/cosmic-ext-astrograph/settings.ron` | Options, the last region, whether the key offer was answered |
+| `~/.local/state/cosmic-ext-astrograph/` | The service log (timings and errors, no window titles or picture contents) and the record `keys remove` reads |
+| `$XDG_RUNTIME_DIR/cosmic-ext-astrograph.sock` | The service's socket |
+
+`settings.ron` also has `copy_to_clipboard`; set it to `false` to stop copying saved pictures.
+It is not in the Options panel.
+
+## What it connects to
+
+Nothing on the network. The program talks to:
+
+- the Wayland compositor, to capture screens and windows and to put the picture on the clipboard;
+- its own service, over the socket above;
+- the session D-Bus, for a notification when a capture fails, and for the folder chooser of the
+  desktop portal when you pick **Other folder**.
+
+## Known limits
+
+- COSMIC only. It uses COSMIC's capture and window-list protocols.
+- No Flatpak: cosmic-comp refuses capture and overlay surfaces to sandboxed apps.
+- A region stays on one screen.
+- **Other folder** closes the selection to open the folder chooser; press the key again afterward.
+- Every picture also goes to the clipboard, so a clipboard history keeps it.
+- Not yet checked on a real COSMIC session: two screens with different scales, unplugging a
+  screen during a selection, HDR and night light. The list is in `docs/COSMIC-CHECKLIST.md`.
+
+## Planned
+
+Markup of the saved picture (arrows, text, redaction), a thumbnail after the capture, and screen
+recording. None of it is in this version.
+
+## Uninstall
+
+```sh
+cosmic-ext-astrograph keys remove
+cosmic-ext-astrograph quit
+sudo apt remove cosmic-ext-astrograph
+```
+
+`apt remove` keeps the autostart entry in `/etc/xdg/autostart`, which does nothing without the
+program; `apt purge` removes it. Your pictures, settings and log stay where they are.
+
+## Development
+
+- `just test`: unit tests and the speed log parser's tests.
+- `tools/check-deb-local.sh`: builds the .deb in an Ubuntu 24.04 container and installs and
+  removes it on Ubuntu 24.04 and Debian 13 (needs Docker).
+- `scripts/gen-third-party.py`: rewrites `THIRD-PARTY-LICENSES.md`.
+- `tools/speed-gate.sh`: checks the time to the frozen selection and to a saved file at
+  3440x1440 and 5120x2160 against the budgets in `docs/DESIGN.md`, in a nested compositor.
+- `tools/overlay-check.sh`, `tools/service-check.sh`, `tools/toolbar-check.sh`,
+  `tools/capture-check.sh`: end-to-end tests in a nested compositor.
+- `docs/DESIGN.md` covers the design, `docs/PLAN.md` the work items, and
+  `docs/COSMIC-CHECKLIST.md` the checks that need a real COSMIC session.
+
+Licenses of the Rust crates Astrograph is built from are in `THIRD-PARTY-LICENSES.md`.
+
+License: GPL-3.0-or-later.
+
+COSMIC is a trademark of System76, Inc. Astrograph is an independent project and is not
+affiliated with or endorsed by System76.
