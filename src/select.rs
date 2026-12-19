@@ -18,19 +18,33 @@ pub struct Screen {
     pub height: f64,
     /// Real pixels per logical unit.
     pub scale: f64,
+    /// The size of the screen's picture in real pixels: the one size a saved region is cut from and a size
+    /// label is computed against.
+    pub pixels: (u32, u32),
 }
 
 impl Screen {
+    /// A screen whose picture is its logical size times the scale, to the nearest pixel.
+    #[cfg(test)]
+    pub fn new(width: f64, height: f64, scale: f64) -> Screen {
+        Screen {
+            width,
+            height,
+            scale,
+            pixels: (
+                (width * scale).round() as u32,
+                (height * scale).round() as u32,
+            ),
+        }
+    }
+
     pub fn bounds(&self) -> Rect {
         Rect::new(0.0, 0.0, self.width, self.height)
     }
 
     /// Size of the screen's picture in real pixels.
     pub fn pixel_size(&self) -> (u32, u32) {
-        (
-            (self.width * self.scale).round() as u32,
-            (self.height * self.scale).round() as u32,
-        )
+        self.pixels
     }
 
     /// The pixels `rect` covers in this screen's picture.
@@ -616,16 +630,8 @@ mod tests {
     fn setup() -> Setup {
         Setup {
             screens: vec![
-                Screen {
-                    width: 1000.0,
-                    height: 500.0,
-                    scale: 1.0,
-                },
-                Screen {
-                    width: 800.0,
-                    height: 600.0,
-                    scale: 2.0,
-                },
+                Screen::new(1000.0, 500.0, 1.0),
+                Screen::new(800.0, 600.0, 2.0),
             ],
             windows: vec![
                 Window {
@@ -1243,6 +1249,21 @@ mod tests {
             remembered: None,
         });
         assert_eq!(s.outcome(), Some(&Outcome::Cancel));
+    }
+
+    #[test]
+    fn the_size_shown_is_computed_against_the_pictures_own_size() {
+        // 1707 x 1.5 = 2560.5 rounds to 2561, but the compositor's picture is 2560 wide.
+        let mut st = setup();
+        st.screens[0] = Screen {
+            width: 1707.0,
+            height: 960.0,
+            scale: 1.5,
+            pixels: (2560, 1440),
+        };
+        let mut s = Selection::new(st);
+        drag(&mut s, p(0.0, 0.0), p(1707.0, 960.0));
+        assert_eq!(s.view().size_px, Some((2560, 1440)));
     }
 
     #[test]

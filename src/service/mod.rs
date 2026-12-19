@@ -270,7 +270,12 @@ fn region_pixels(
 impl Worker {
     fn run(mut self, queue: Receiver<Job>) {
         for job in queue {
-            match job {
+            let reply = match &job {
+                Job::Screen { reply, .. } => Some(reply.clone()),
+                Job::Select(_) => None,
+            };
+            // A panic costs the job, not the service: the phase is freed and the client gets an answer.
+            let caught = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| match job {
                 Job::Screen { name, reply } => {
                     let answer = self.screen(name.as_deref());
                     *self.shared.phase.lock().unwrap() = Phase::Idle;
@@ -279,6 +284,13 @@ impl Worker {
                 Job::Select(mode) => {
                     self.select(mode);
                     *self.shared.phase.lock().unwrap() = Phase::Idle;
+                }
+            }));
+            if caught.is_err() {
+                crate::log!("a job panicked; the service is idle again");
+                *self.shared.phase.lock().unwrap() = Phase::Idle;
+                if let Some(reply) = reply {
+                    let _ = reply.send(Reply::Error("the capture failed unexpectedly".into()));
                 }
             }
         }

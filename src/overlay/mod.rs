@@ -645,6 +645,7 @@ impl Overlay {
                     width: f64::from(s.logical.0),
                     height: f64::from(s.logical.1),
                     scale: s.scale,
+                    pixels: s.pixel_size(),
                 })
                 .collect(),
             windows: window_list.clone(),

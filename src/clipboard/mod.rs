@@ -320,6 +320,16 @@ fn setup(png: Arc<Vec<u8>>, only: Option<Protocol>) -> Result<Setup, String> {
     Ok((conn, queue, state, held, used))
 }
 
+fn transfers_empty(state: &State) -> bool {
+    state.transfers.as_ref().is_none_or(Transfers::is_empty)
+}
+
+/// Whether the thread has more to do. A source another copy replaced is cancelled, but a paste that already began
+/// is finished first; `Transfers` drops a reader that stalls.
+fn keep_serving(cancelled: bool, no_transfers: bool) -> bool {
+    !cancelled || !no_transfers
+}
+
 fn serve(png: Arc<Vec<u8>>, only: Option<Protocol>, ready: mpsc::Sender<Result<(), String>>) {
     let (conn, mut queue, mut state, _held, used) = match setup(png, only) {
         Ok(parts) => parts,
@@ -331,11 +341,11 @@ fn serve(png: Arc<Vec<u8>>, only: Option<Protocol>, ready: mpsc::Sender<Result<(
     crate::log!("clipboard offered through {}", used.name());
     let _ = ready.send(Ok(()));
     drop(ready);
-    while !state.cancelled {
+    while keep_serving(state.cancelled, transfers_empty(&state)) {
         if queue.dispatch_pending(&mut state).is_err() || queue.flush().is_err() {
             return;
         }
-        if state.cancelled {
+        if !keep_serving(state.cancelled, transfers_empty(&state)) {
             break;
         }
         let Some(guard) = queue.prepare_read() else {
@@ -371,6 +381,15 @@ fn serve(png: Arc<Vec<u8>>, only: Option<Protocol>, ready: mpsc::Sender<Result<(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_replaced_source_finishes_the_pastes_under_way_and_then_ends() {
+        // (cancelled, no transfers left) -> keeps going
+        assert!(keep_serving(false, true), "offered and idle");
+        assert!(keep_serving(false, false), "offered and pasting");
+        assert!(keep_serving(true, false), "replaced, a paste still running");
+        assert!(!keep_serving(true, true), "replaced and done");
+    }
 
     #[test]
     fn the_protocol_override_knows_two_words() {

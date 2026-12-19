@@ -96,6 +96,7 @@ struct FakeScreens {
     screens: Vec<(&'static str, u32, u32, f64)>,
     active: Option<&'static str>,
     last_active: Option<&'static str>,
+    panic_once: bool,
     fail: Option<capture::Error>,
     gate: Option<Arc<Gate>>,
     pointer_asked: Arc<Mutex<Vec<bool>>>,
@@ -104,6 +105,9 @@ struct FakeScreens {
 impl ScreenSource for FakeScreens {
     fn screens(&mut self, pointer: bool) -> Result<Vec<ScreenResult>, capture::Error> {
         self.pointer_asked.lock().unwrap().push(pointer);
+        if std::mem::take(&mut self.panic_once) {
+            panic!("scripted panic");
+        }
         if let Some(g) = &self.gate {
             g.wait();
         }
@@ -188,6 +192,7 @@ pub(crate) struct Setup {
     screens: Option<Vec<(&'static str, u32, u32, f64)>>,
     active: Option<&'static str>,
     last_active: Option<&'static str>,
+    screens_panic_once: bool,
     capture_error: Option<capture::Error>,
     gate: Option<Arc<Gate>>,
     selector: Option<FakeSelector>,
@@ -220,6 +225,7 @@ pub(crate) fn rig(setup: Setup) -> Rig {
             screens: setup.screens.unwrap_or_else(|| vec![("DP-1", 6, 4, 1.0)]),
             active: setup.active,
             last_active: setup.last_active,
+            panic_once: setup.screens_panic_once,
             fail: setup.capture_error,
             gate: setup.gate,
             pointer_asked: pointer_asked.clone(),
@@ -803,6 +809,38 @@ fn a_failed_selection_notifies_and_the_service_keeps_working() {
         !n[1].1.contains("window system"),
         "internals stay in the log"
     );
+    assert_eq!(
+        r.service.handle(Request::Screen(None)),
+        Reply::Ok(format!("saved {SHOT} and copied"))
+    );
+}
+
+#[test]
+fn a_panic_during_a_selection_does_not_leave_the_service_busy() {
+    // An empty script makes the fake selector panic.
+    let r = rig(Setup {
+        selector: Some(selector_with(vec![])),
+        ..Setup::default()
+    });
+    r.service.handle(Request::Region);
+    r.wait_idle();
+    assert_eq!(
+        r.service.handle(Request::Screen(None)),
+        Reply::Ok(format!("saved {SHOT} and copied"))
+    );
+}
+
+#[test]
+fn a_panic_during_a_screen_capture_answers_with_an_error_and_frees_the_service() {
+    let r = rig(Setup {
+        screens_panic_once: true,
+        ..Setup::default()
+    });
+    assert!(matches!(
+        r.service.handle(Request::Screen(None)),
+        Reply::Error(_)
+    ));
+    assert_eq!(r.service.handle(Request::Status), Reply::Ok("idle".into()));
     assert_eq!(
         r.service.handle(Request::Screen(None)),
         Reply::Ok(format!("saved {SHOT} and copied"))
