@@ -1008,9 +1008,10 @@ mod tests {
         assert!(install(&e.setup, false, true).is_err());
         assert_eq!((e.custom(), e.actions()), (custom, actions));
         assert_eq!(fs::read_to_string(&e.setup.receipt).unwrap(), record);
-        let mut open = fs::metadata(&file).unwrap().permissions();
-        open.set_readonly(false);
-        fs::set_permissions(&file, open).unwrap();
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(&file, fs::Permissions::from_mode(0o644)).unwrap();
+        }
         remove(&e.setup).unwrap();
         assert_eq!(e.actions(), FLAME);
     }
