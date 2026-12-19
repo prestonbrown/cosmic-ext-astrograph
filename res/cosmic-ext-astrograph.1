@@ -43,18 +43,29 @@ Stop the service and wait until it has exited. Does nothing if it is not running
 Bind Super+Shift+S to
 .B region
 and point COSMIC's Screenshot action (Print Screen) at it, remembering what was there.
+Print Screen runs Astrograph while it is installed and otherwise the command it ran before,
+or cosmic\-screenshot; a canceled selection does not start that command.
 A key that is already bound is left alone unless
 .B \-\-replace
 is given.
+Both shortcut files and the record are read before anything is written; if a write fails the
+files are put back.
 .B \-\-mac
 adds Super+Shift+3 (screen), 4 (region) and 5 (region).
 .TP
 .B keys remove
-Give the keys back as they were before
-.BR "keys install" .
+Give the keys back as they were before the first
+.BR "keys install" ,
+however often it ran. An entry changed since is left alone and stays in the record.
+Run it before uninstalling the package; if the package is removed first, Print Screen still takes a
+screenshot, but the entries stay until
+.B keys remove
+is run or the lines are deleted by hand.
 .TP
 .B keys status
-Show what is bound.
+Show what is bound and which entries
+.B keys remove
+would leave alone.
 .TP
 .BR \-\-version ", " \-V
 Print the version.

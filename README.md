@@ -77,18 +77,33 @@ Print Screen for this?". **Set up** does what `cosmic-ext-astrograph keys instal
 | Super + Shift + S | `cosmic-ext-astrograph region` |
 | Print Screen | the same: COSMIC's Screenshot action is pointed at Astrograph |
 
+Print Screen runs Astrograph while it is installed. Without the program it runs what the
+Screenshot action ran before, or COSMIC's own `cosmic-screenshot` if you had no override. A
+selection you cancel does not start that fallback. Super+Shift+S does the same only when it
+replaced a command of yours; a key that was free does nothing without the program.
+
 A key that is already bound is left alone. `keys install --replace` takes it anyway, and
 `keys install --mac` also binds Super+Shift+3 (screen), 4 (region) and 5 (region); COSMIC uses
 those to move a window to a workspace.
 
 **To undo it:** run `cosmic-ext-astrograph keys remove`. It restores what the keys and the
-Screenshot action were before, from a record in `~/.local/state/cosmic-ext-astrograph/`.
-`keys status` shows what is bound. By hand, in
+Screenshot action were before, from a record in `~/.local/state/cosmic-ext-astrograph/`, however
+many times you ran `keys install` and from wherever. An entry you changed yourself since is left
+as you set it, and the record stays until nothing is left over; `keys status` lists those.
+`keys status` also shows what is bound. By hand, in
 `~/.config/cosmic/com.system76.CosmicSettings.Shortcuts/v1/`, delete the Astrograph line from
 `custom` and the `Screenshot:` line from `system_actions`.
 
-**Run `keys remove` before you uninstall the package.** The Screenshot action keeps pointing at
-`cosmic-ext-astrograph region`, and with the program gone Print Screen does nothing.
+**Run `keys remove` before you uninstall the package.** It is a recommendation, not a
+requirement: if you uninstall first, Print Screen still takes a screenshot (your earlier command
+or `cosmic-screenshot`), but the Astrograph entries stay in the two files until you delete the lines by hand or
+reinstall the program and run `keys remove`.
+
+`keys install` reads both files and the record before it writes anything, and stores the record
+first. If a write fails, the files go back to what they were. COSMIC Settings can write the same
+files: if it does so while `keys install` or `keys remove` is working, the change is read again and
+the command starts over from the new content; a write landing in the few microseconds between the
+last read and the swap is lost.
 
 While selecting:
 
