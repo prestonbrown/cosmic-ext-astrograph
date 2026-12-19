@@ -25,7 +25,7 @@ PY
 nest() { "$ROOT/tools/nest.sh" "$@"; }
 client() { nest in "$BIN" "$@"; }
 rect() {   # item, scale, extra flags: prints center x y in outer pixels
-  python3 -I - "$1" "$2" "$("$RECTS" 1920 1080 "$2" "${@:3}" | grep "^$1 ")" << 'PY'
+  python3 -I - "$1" "$2" "$("$RECTS" "$W" "$H" "$2" "${@:3}" | grep "^$1 ")" << 'PY'
 import sys
 name, scale, line = sys.argv[1], float(sys.argv[2]), sys.argv[3].split()
 x, y, w, h = (float(v) for v in line[1:5])
