@@ -64,3 +64,5 @@ Logical to pixels, picture 3440 × 1440 unless noted:
 
 Names: 2026-12-18 20:42:10 gives `Screenshot 2026-12-18 at 20.42.10.png`; if it exists,
 `Screenshot 2026-12-18 at 20.42.10 (2).png`, then `(3)`.
+- `region` and `window` answer before the overlay opens, so without a compositor they exit 0 and only the log has the
+  error. `screen` reports it.
