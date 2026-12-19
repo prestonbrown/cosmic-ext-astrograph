@@ -12,6 +12,8 @@ pub mod overlay;
 pub mod portal;
 pub mod save;
 pub mod select;
+pub mod pin;
 pub mod serve;
 pub mod service;
 pub mod settings;
+pub mod thumb;

@@ -1,0 +1,236 @@
+//! What the thumbnail's buttons do to the file: open it in the editor, give it to another app, move it to the
+//! trash.
+
+use std::ffi::OsString;
+use std::fs;
+use std::io::{self, Write};
+use std::os::unix::ffi::OsStrExt;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+
+use chrono::NaiveDateTime;
+
+/// The path with every byte but letters, digits, `-._~` and `/` written as `%XX`.
+pub fn percent_encode(path: &Path) -> String {
+    let mut out = String::new();
+    for &b in path.as_os_str().as_bytes() {
+        if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'.' | b'_' | b'~' | b'/') {
+            out.push(b as char);
+        } else {
+            out.push_str(&format!("%{b:02X}"));
+        }
+    }
+    out
+}
+
+/// `file:///path`, as a `text/uri-list` line wants it.
+pub fn file_uri(path: &Path) -> String {
+    format!("file://{}", percent_encode(path))
+}
+
+/// The whole `text/uri-list` body for one file: the address and a CRLF.
+pub fn uri_list(path: &Path) -> String {
+    format!("{}\r\n", file_uri(path))
+}
+
+/// The command that opens `file` in the editor: this program's own `edit FILE`.
+pub fn editor_argv(program: &Path, file: &Path) -> Vec<OsString> {
+    vec![
+        program.as_os_str().to_owned(),
+        OsString::from("edit"),
+        file.as_os_str().to_owned(),
+    ]
+}
+
+/// Starts the editor for `file` and leaves it running on its own.
+pub fn open_in_editor(file: &Path) -> io::Result<()> {
+    let program = std::env::current_exe()?;
+    start(&editor_argv(&program, file))
+}
+
+/// Runs `argv` detached from this process's input and output.
+pub fn start(argv: &[OsString]) -> io::Result<()> {
+    let (program, args) = argv
+        .split_first()
+        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "empty command"))?;
+    let mut child = Command::new(program)
+        .args(args)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()?;
+    // Reaped on a thread so a finished editor leaves no zombie.
+    std::thread::spawn(move || {
+        let _ = child.wait();
+    });
+    Ok(())
+}
+
+/// Moves `file` into the user's trash folder under `data_home` (`~/.local/share`) as the freedesktop trash
+/// specification says, with the `.trashinfo` that lets a file manager put it back. Returns where it went. When the
+/// trash is on another file system the file is copied there and then removed.
+pub fn move_to_trash(
+    file: &Path,
+    data_home: &Path,
+    when: &NaiveDateTime,
+) -> io::Result<PathBuf> {
+    let files = data_home.join("Trash/files");
+    let infos = data_home.join("Trash/info");
+    fs::create_dir_all(&files)?;
+    fs::create_dir_all(&infos)?;
+    let absolute = fs::canonicalize(file)?;
+    let name = file
+        .file_name()
+        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "no file name"))?
+        .to_string_lossy()
+        .into_owned();
+    let (stem, ext) = match name.rfind('.').filter(|&i| i > 0) {
+        Some(i) => (name[..i].to_owned(), name[i..].to_owned()),
+        None => (name.clone(), String::new()),
+    };
+    // The info file is the claim on a name: creating it fails if another file already holds it.
+    let mut n = 1;
+    let (target, mut info) = loop {
+        let candidate = if n == 1 {
+            name.clone()
+        } else {
+            format!("{stem} ({n}){ext}")
+        };
+        let info_path = infos.join(format!("{candidate}.trashinfo"));
+        match fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&info_path)
+        {
+            Ok(f) if !files.join(&candidate).exists() => break (files.join(&candidate), f),
+            Ok(_) => {
+                let _ = fs::remove_file(&info_path);
+            }
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {}
+            Err(e) => return Err(e),
+        }
+        n += 1;
+    };
+    let text = format!(
+        "[Trash Info]\nPath={}\nDeletionDate={}\n",
+        percent_encode(&absolute),
+        when.format("%Y-%m-%dT%H:%M:%S")
+    );
+    let moved = info.write_all(text.as_bytes()).and_then(|()| {
+        match fs::rename(file, &target) {
+            Err(e) if e.raw_os_error() == Some(libc::EXDEV) => {
+                fs::copy(file, &target)?;
+                fs::remove_file(file)
+            }
+            other => other,
+        }
+    });
+    if let Err(e) = moved {
+        let _ = fs::remove_file(infos.join(format!(
+            "{}.trashinfo",
+            target.file_name().unwrap().to_string_lossy()
+        )));
+        return Err(e);
+    }
+    Ok(target)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use chrono::NaiveDate;
+
+    fn when() -> NaiveDateTime {
+        NaiveDate::from_ymd_opt(2026, 12, 19)
+            .unwrap()
+            .and_hms_opt(14, 5, 9)
+            .unwrap()
+    }
+
+    #[test]
+    fn a_path_becomes_a_file_address_with_everything_odd_escaped() {
+        assert_eq!(
+            file_uri(Path::new("/home/a/Pictures/Screenshot 2026-12-19 at 14.05.09.png")),
+            "file:///home/a/Pictures/Screenshot%202026-12-19%20at%2014.05.09.png"
+        );
+        assert_eq!(file_uri(Path::new("/x/a(1)&é")), "file:///x/a%281%29%26%C3%A9");
+        assert_eq!(uri_list(Path::new("/a")), "file:///a\r\n");
+    }
+
+    #[test]
+    fn the_editor_is_this_program_with_edit_and_the_file() {
+        let argv = editor_argv(Path::new("/usr/bin/cosmic-ext-astrograph"), Path::new("/p/a b.png"));
+        assert_eq!(
+            argv,
+            vec![
+                OsString::from("/usr/bin/cosmic-ext-astrograph"),
+                OsString::from("edit"),
+                OsString::from("/p/a b.png"),
+            ]
+        );
+    }
+
+    #[test]
+    fn start_runs_the_command_with_each_argument_whole() {
+        let dir = tempfile::tempdir().unwrap();
+        let out = dir.path().join("out file");
+        let argv: Vec<OsString> = ["/bin/sh", "-c", "printf '%s|%s' \"$1\" \"$2\" > \"$3\"", "sh", "one two", "three"]
+            .iter()
+            .map(OsString::from)
+            .chain([out.clone().into_os_string()])
+            .collect();
+        start(&argv).unwrap();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while std::time::Instant::now() < deadline && fs::read(&out).map_or(true, |v| v.is_empty()) {
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        assert_eq!(fs::read_to_string(&out).unwrap(), "one two|three");
+        assert!(start(&[]).is_err());
+        assert!(start(&[OsString::from("/nonexistent/program")]).is_err());
+    }
+
+    #[test]
+    fn trashing_moves_the_file_and_writes_the_info_that_restores_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let shot = dir.path().join("Screenshot 1.png");
+        fs::write(&shot, b"picture").unwrap();
+        let data = dir.path().join("data");
+        let target = move_to_trash(&shot, &data, &when()).unwrap();
+        assert_eq!(target, data.join("Trash/files/Screenshot 1.png"));
+        assert_eq!(fs::read(&target).unwrap(), b"picture");
+        assert!(!shot.exists());
+        let info = fs::read_to_string(data.join("Trash/info/Screenshot 1.png.trashinfo")).unwrap();
+        let canonical = fs::canonicalize(dir.path()).unwrap();
+        assert_eq!(
+            info,
+            format!(
+                "[Trash Info]\nPath={}/Screenshot%201.png\nDeletionDate=2026-12-19T14:05:09\n",
+                percent_encode(&canonical)
+            )
+        );
+    }
+
+    #[test]
+    fn a_second_file_with_the_same_name_gets_a_number_and_its_own_info() {
+        let dir = tempfile::tempdir().unwrap();
+        let data = dir.path().join("data");
+        for body in ["first", "second", "third"] {
+            let shot = dir.path().join("a.png");
+            fs::write(&shot, body).unwrap();
+            move_to_trash(&shot, &data, &when()).unwrap();
+        }
+        assert_eq!(fs::read_to_string(data.join("Trash/files/a.png")).unwrap(), "first");
+        assert_eq!(fs::read_to_string(data.join("Trash/files/a (2).png")).unwrap(), "second");
+        assert_eq!(fs::read_to_string(data.join("Trash/files/a (3).png")).unwrap(), "third");
+        assert!(data.join("Trash/info/a (3).png.trashinfo").exists());
+    }
+
+    #[test]
+    fn trashing_a_missing_file_fails_and_leaves_no_info_behind() {
+        let dir = tempfile::tempdir().unwrap();
+        let data = dir.path().join("data");
+        assert!(move_to_trash(&dir.path().join("gone.png"), &data, &when()).is_err());
+        let left = fs::read_dir(data.join("Trash/info")).map(|d| d.count()).unwrap_or(0);
+        assert_eq!(left, 0);
+    }
+}
