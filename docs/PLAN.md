@@ -7,7 +7,7 @@ screen is saved to Pictures/Screenshots and copied to the clipboard.
 
 | Item | Contents | Needs | State |
 |---|---|---|---|
-| 1a Core | `geometry`, `select`, `naming`, `save`, `settings` | – | in progress |
+| 1a Core | `geometry`, `select`, `naming`, `save`, `settings` | – | done, merged |
 | 1b Capture | `capture`: screens, windows, pointer, window positions | – | in progress |
 | 1c Shortcuts | `crates/cosmic-shortcuts` | – | done, merged |
 | 1d Overlay | Frozen screen, selection, label, magnifier, window highlight | 1a, 1b | |
