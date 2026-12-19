@@ -115,6 +115,7 @@ fn spawn(b: &str, command: &'static str) -> Request<'static> {
         binding: key(b),
         command,
         description: None,
+        owned: &[],
     }
 }
 
@@ -215,7 +216,7 @@ fn a_file_that_does_not_parse_is_never_rewritten() {
             keys: vec![KeyChange {
                 binding: "Super+Shift+S".into(),
                 ours: "Spawn(\"a\")".into(),
-                previous: None,
+                ..KeyChange::default()
             }],
             actions: vec![],
         };
@@ -226,7 +227,7 @@ fn a_file_that_does_not_parse_is_never_rewritten() {
     }
     let env = Env::new();
     env.put(&env.actions(), "( Launcher: \"x\" )");
-    assert!(take_over(&env.paths, "Screenshot", "a").is_err());
+    assert!(take_over(&env.paths, "Screenshot", "a", &[]).is_err());
     assert_eq!(env.actions_text(), "( Launcher: \"x\" )");
 }
 
@@ -623,7 +624,7 @@ const ACTIONS: &str = r#"{
 fn taking_over_screenshot_appends_it_and_giving_back_restores_the_file() {
     let env = Env::new();
     env.put(&env.actions(), ACTIONS);
-    let r = take_over(&env.paths, "Screenshot", "astro --toolbar").unwrap();
+    let r = take_over(&env.paths, "Screenshot", "astro --toolbar", &[]).unwrap();
     assert_eq!(
         env.actions_text(),
         r#"{
@@ -646,7 +647,7 @@ fn taking_over_replaces_an_existing_override_and_returns_it() {
         &env.actions(),
         "{\n    Screenshot: \"flameshot gui\", // mine\n    Terminal: \"kitty\",\n}\n",
     );
-    let r = take_over(&env.paths, "Screenshot", "astro \"x\"\nfi").unwrap();
+    let r = take_over(&env.paths, "Screenshot", "astro \"x\"\nfi", &[]).unwrap();
     assert_eq!(
         env.actions_text(),
         "{\n    Screenshot: \"astro \\\"x\\\"\\nfi\", // mine\n    Terminal: \"kitty\",\n}\n"
@@ -661,9 +662,9 @@ fn taking_over_replaces_an_existing_override_and_returns_it() {
 #[test]
 fn taking_over_without_a_file_creates_one_and_a_second_take_is_a_no_op() {
     let env = Env::new();
-    let r = take_over(&env.paths, "Screenshot", "astro").unwrap();
+    let r = take_over(&env.paths, "Screenshot", "astro", &[]).unwrap();
     assert_eq!(env.actions_text(), "{\n    Screenshot: \"astro\",\n}\n");
-    let again = take_over(&env.paths, "Screenshot", "astro").unwrap();
+    let again = take_over(&env.paths, "Screenshot", "astro", &[]).unwrap();
     assert!(again.is_empty());
     assert_eq!(env.actions_text(), "{\n    Screenshot: \"astro\",\n}\n");
     // The first receipt still goes back to "no override".
@@ -676,7 +677,7 @@ fn taking_over_without_a_file_creates_one_and_a_second_take_is_a_no_op() {
 fn giving_back_leaves_a_value_somebody_changed_meanwhile() {
     let env = Env::new();
     env.put(&env.actions(), ACTIONS);
-    let r = take_over(&env.paths, "Screenshot", "astro").unwrap();
+    let r = take_over(&env.paths, "Screenshot", "astro", &[]).unwrap();
     let theirs = env
         .actions_text()
         .replace("Screenshot: \"astro\"", "Screenshot: \"spectacle\"");
@@ -690,7 +691,7 @@ fn giving_back_leaves_a_value_somebody_changed_meanwhile() {
     );
     assert_eq!(env.actions_text(), theirs);
     // Removed by somebody else: also theirs to keep.
-    let r = take_over(&env.paths, "Terminal", "astro-term").unwrap();
+    let r = take_over(&env.paths, "Terminal", "astro-term", &[]).unwrap();
     env.put(&env.actions(), "{\n}\n");
     assert_eq!(
         undo(&env.paths, &r).unwrap().actions[0].1,
@@ -726,7 +727,7 @@ fn a_bad_action_name_is_refused() {
     let env = Env::new();
     for name in ["", "Screen shot", "A:B", "A\"}"] {
         assert!(
-            matches!(take_over(&env.paths, name, "x"), Err(Error::BadKey(_))),
+            matches!(take_over(&env.paths, name, "x", &[]), Err(Error::BadKey(_))),
             "{name:?}"
         );
     }
@@ -875,7 +876,7 @@ fn when_a_key_is_listed_twice_the_last_entry_is_the_one_in_effect() {
 fn giving_back_what_the_user_already_restored_changes_nothing() {
     let env = Env::new();
     env.put(&env.actions(), "{\n    Screenshot: \"flameshot gui\",\n}\n");
-    let r = take_over(&env.paths, "Screenshot", "astro").unwrap();
+    let r = take_over(&env.paths, "Screenshot", "astro", &[]).unwrap();
     let restored = "{\n    Screenshot: \"flameshot  gui\",\n}\n".replace("  ", " ");
     env.put(&env.actions(), &restored);
     let report = undo(&env.paths, &r).unwrap();

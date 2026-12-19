@@ -354,10 +354,13 @@ pub struct Request<'a> {
     pub command: &'a str,
     /// Shown in COSMIC Settings next to the shortcut.
     pub description: Option<&'a str>,
+    /// Commands that count as the caller's own on this key: replacing one
+    /// is no conflict and not a user's binding to remember.
+    pub owned: &'a [String],
 }
 
 /// A key this crate set, with what it replaced.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct KeyChange {
     /// `Super+Shift+4`.
     pub binding: String,
@@ -366,16 +369,42 @@ pub struct KeyChange {
     /// The custom entry this replaced, as `key: value` text; `None` when the
     /// key had no custom entry.
     pub previous: Option<String>,
+    /// Earlier `ours` values of the same key, from installs that were replaced since.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub was_ours: Vec<String>,
+    /// What this change replaced was the caller's own command, so `previous` is not the
+    /// user's. Only on a fresh change; a stored receipt never has it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub replaced_ours: bool,
+}
+
+impl KeyChange {
+    /// Whether `value` (raw action text) is something the caller wrote on this key.
+    fn is_ours(&self, value: &str) -> bool {
+        same_ron(value, &self.ours) || self.was_ours.iter().any(|w| same_ron(value, w))
+    }
 }
 
 /// A system action this crate pointed at its own command.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ActionChange {
     pub name: String,
     /// The command written.
     pub ours: String,
     /// The user's own override before; `None` when there was none.
     pub previous: Option<String>,
+    /// Earlier `ours` commands of the same action.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub was_ours: Vec<String>,
+    /// As [`KeyChange::replaced_ours`].
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub replaced_ours: bool,
+}
+
+impl ActionChange {
+    fn is_ours(&self, command: &str) -> bool {
+        self.ours == command || self.was_ours.iter().any(|w| w == command)
+    }
 }
 
 /// What a change did, enough to reverse it. The caller stores it
@@ -392,19 +421,79 @@ impl Receipt {
         self.keys.is_empty() && self.actions.is_empty()
     }
 
-    /// Adds the entries of `later` for keys and actions this receipt does not
-    /// cover yet; what an earlier receipt recorded is the state to go back to.
+    /// Folds `later` into this receipt so that undoing it goes back to what the user had
+    /// before the first change. A key or action seen before takes the new `ours` and keeps
+    /// the old one in `was_ours`; its `previous` stays unless `later` replaced something that
+    /// was not ours, which is then the user's latest state.
     pub fn merge(&mut self, later: Receipt) {
-        for k in later.keys {
-            if !self.keys.iter().any(|o| o.binding == k.binding) {
+        for mut k in later.keys {
+            let replaced_ours = std::mem::take(&mut k.replaced_ours);
+            let Some(o) = self.keys.iter_mut().find(|o| o.binding == k.binding) else {
+                if replaced_ours {
+                    k.previous = None;
+                }
                 self.keys.push(k);
+                continue;
+            };
+            let previous_was_ours = replaced_ours
+                || k.previous
+                    .as_deref()
+                    .and_then(entry_value)
+                    .is_some_and(|v| o.is_ours(&v));
+            if !previous_was_ours {
+                o.previous = k.previous;
             }
+            remember(&mut o.was_ours, &o.ours, &k.ours, k.was_ours);
+            o.ours = k.ours;
         }
-        for a in later.actions {
-            if !self.actions.iter().any(|o| o.name == a.name) {
+        for mut a in later.actions {
+            let replaced_ours = std::mem::take(&mut a.replaced_ours);
+            let Some(o) = self.actions.iter_mut().find(|o| o.name == a.name) else {
+                if replaced_ours {
+                    a.previous = None;
+                }
                 self.actions.push(a);
+                continue;
+            };
+            let previous_was_ours =
+                replaced_ours || a.previous.as_deref().is_some_and(|p| o.is_ours(p));
+            if !previous_was_ours {
+                o.previous = a.previous;
             }
+            remember(&mut o.was_ours, &o.ours, &a.ours, a.was_ours);
+            o.ours = a.ours;
         }
+    }
+
+    /// The commands this receipt wrote on `binding`, as plain command text.
+    pub fn key_commands(&self, binding: &str) -> Vec<String> {
+        self.keys
+            .iter()
+            .filter(|k| k.binding == binding)
+            .flat_map(|k| std::iter::once(&k.ours).chain(&k.was_ours))
+            .filter_map(|v| spawn_command(v))
+            .collect()
+    }
+
+    /// The commands this receipt wrote on the system action `name`.
+    pub fn action_commands(&self, name: &str) -> Vec<String> {
+        self.actions
+            .iter()
+            .filter(|a| a.name == name)
+            .flat_map(|a| std::iter::once(&a.ours).chain(&a.was_ours))
+            .cloned()
+            .collect()
+    }
+
+    /// Keeps only what `report` says was left alone, so a record that still has work to do
+    /// stays and one that is finished can be deleted.
+    pub fn keep_left_alone(&mut self, report: &UndoReport) {
+        let left = |list: &[(String, Undone)], name: &str| {
+            list.iter()
+                .any(|(n, u)| n == name && matches!(u, Undone::ChangedByOther { .. }))
+        };
+        self.keys.retain(|k| left(&report.keys, &k.binding));
+        self.actions.retain(|a| left(&report.actions, &a.name));
     }
 
     pub fn to_text(&self) -> String {
@@ -416,6 +505,27 @@ impl Receipt {
     }
 }
 
+/// Moves `old` (the previous `ours`) into `was_ours` next to `carried`, leaving out `new`.
+fn remember(was_ours: &mut Vec<String>, old: &str, new: &str, carried: Vec<String>) {
+    for c in std::iter::once(old.to_string()).chain(carried) {
+        if c != new && !was_ours.contains(&c) {
+            was_ours.push(c);
+        }
+    }
+    was_ours.retain(|c| c != new);
+}
+
+/// The command inside `Spawn("...")` action text.
+pub fn spawn_command(action: &str) -> Option<String> {
+    let inner = action
+        .trim()
+        .strip_prefix("Spawn")?
+        .trim_start()
+        .strip_prefix('(')?
+        .strip_suffix(')')?;
+    ron::from_str::<String>(inner.trim()).ok()
+}
+
 /// Binds every request in one write, or none of them. A key that already does
 /// something else makes the call fail with [`Error::Taken`] naming each such
 /// key and what it runs, unless `replace` is true, which overrides them in
@@ -423,68 +533,113 @@ impl Receipt {
 /// A key the user disabled is free. A key already bound to the same command
 /// is left alone.
 pub fn bind_set(paths: &Paths, requests: &[Request], replace: bool) -> Result<Receipt, Error> {
+    check_unique(requests)?;
+    let defaults = effective_defaults(paths);
+    let path = paths.custom();
+    let mut receipt = Receipt::default();
+    files::edit(&path, |text| {
+        let (new, r) = bind_text(&path, text, &defaults, requests, replace)?;
+        receipt = r;
+        Ok(Some(new))
+    })?;
+    Ok(receipt)
+}
+
+/// What [`bind_set`] would change, without writing anything.
+pub fn plan_bind_set(
+    paths: &Paths,
+    requests: &[Request],
+    replace: bool,
+) -> Result<Receipt, Error> {
+    check_unique(requests)?;
+    let path = paths.custom();
+    let text = files::read(&path)?;
+    bind_text(
+        &path,
+        text.as_deref(),
+        &effective_defaults(paths),
+        requests,
+        replace,
+    )
+    .map(|(_, receipt)| receipt)
+}
+
+fn check_unique(requests: &[Request]) -> Result<(), Error> {
     for (i, r) in requests.iter().enumerate() {
         if requests[..i].iter().any(|o| o.binding == r.binding) {
             return Err(Error::BadKey(format!("{} is listed twice", r.binding)));
         }
     }
-    let defaults = effective_defaults(paths);
-    let path = paths.custom();
-    let mut receipt = Receipt::default();
-    files::edit(&path, |text| {
-        let mut p = parse(&path, text)?;
-        let mut conflicts = Vec::new();
-        for r in requests {
-            let ours = spawn_value(r.command);
-            let existing = p.find_binding(&r.binding);
-            let current = match existing {
-                Some(i) => Some((Source::Custom, p.value(i).to_string())),
-                None => defaults
-                    .iter()
-                    .find(|(b, _)| *b == r.binding)
-                    .map(|(_, a)| (Source::Default, a.clone())),
-            };
-            if let Some((source, action)) = current
-                && !same_ron(&action, "Disable")
-                && !same_ron(&action, &ours)
-                && !replace
-            {
-                conflicts.push(Conflict {
-                    binding: r.binding.clone(),
-                    source,
-                    action,
-                });
-            }
-        }
-        if !conflicts.is_empty() {
-            return Err(Error::Taken(conflicts));
-        }
-        receipt = Receipt::default();
-        let bad = unparseable(&path);
-        for r in requests {
-            let ours = spawn_value(r.command);
-            let entry = format!("{}: {ours}", r.binding.to_ron(r.description));
-            let previous = match p.find_binding(&r.binding) {
-                Some(i) if same_ron(p.value(i), &ours) => continue,
-                Some(i) => {
-                    let previous = p.entry_text(i).to_string();
-                    p.replace_entry(i, &entry).map_err(&bad)?;
-                    Some(previous)
-                }
-                None => {
-                    p.append(&entry).map_err(&bad)?;
-                    None
-                }
-            };
-            receipt.keys.push(KeyChange {
-                binding: r.binding.to_string(),
-                ours,
-                previous,
+    Ok(())
+}
+
+fn is_owned(request: &Request, action: &str) -> bool {
+    spawn_command(action).is_some_and(|c| request.owned.contains(&c))
+}
+
+/// The new text of `custom` with every request bound, and what that changed.
+fn bind_text(
+    path: &Path,
+    text: Option<&str>,
+    defaults: &[(Binding, String)],
+    requests: &[Request],
+    replace: bool,
+) -> Result<(String, Receipt), Error> {
+    let mut p = parse(path, text)?;
+    let mut conflicts = Vec::new();
+    for r in requests {
+        let ours = spawn_value(r.command);
+        let existing = p.find_binding(&r.binding);
+        let current = match existing {
+            Some(i) => Some((Source::Custom, p.value(i).to_string())),
+            None => defaults
+                .iter()
+                .find(|(b, _)| *b == r.binding)
+                .map(|(_, a)| (Source::Default, a.clone())),
+        };
+        if let Some((source, action)) = current
+            && !same_ron(&action, "Disable")
+            && !same_ron(&action, &ours)
+            && !is_owned(r, &action)
+            && !replace
+        {
+            conflicts.push(Conflict {
+                binding: r.binding.clone(),
+                source,
+                action,
             });
         }
-        Ok(Some(p.text))
-    })?;
-    Ok(receipt)
+    }
+    if !conflicts.is_empty() {
+        return Err(Error::Taken(conflicts));
+    }
+    let mut receipt = Receipt::default();
+    let bad = unparseable(path);
+    for r in requests {
+        let ours = spawn_value(r.command);
+        let entry = format!("{}: {ours}", r.binding.to_ron(r.description));
+        let (previous, replaced_ours) = match p.find_binding(&r.binding) {
+            Some(i) if same_ron(p.value(i), &ours) => continue,
+            Some(i) => {
+                let previous = p.entry_text(i).to_string();
+                let replaced_ours = is_owned(r, p.value(i));
+                p.replace_entry(i, &entry).map_err(&bad)?;
+                (Some(previous), replaced_ours)
+            }
+            None => {
+                p.append(&entry).map_err(&bad)?;
+                (None, false)
+            }
+        };
+        receipt.keys.push(KeyChange {
+            binding: r.binding.to_string(),
+            ours,
+            previous,
+            was_ours: Vec::new(),
+            replaced_ours,
+        });
+    }
+    Ok((p.text, receipt))
 }
 
 /// The system defaults as (binding, action) pairs; unreadable means empty.
@@ -522,6 +677,7 @@ pub fn bind(
         binding: binding.clone(),
         command,
         description,
+        owned: &[],
     };
     bind_set(paths, &[request], replace)
 }
@@ -543,71 +699,103 @@ pub struct UndoReport {
     pub actions: Vec<(String, Undone)>,
 }
 
-/// Reverses a receipt. An entry is put back only while it still holds what
-/// this crate wrote; anything the user changed since is left alone and
-/// reported. Running it twice is harmless.
+/// Reverses a receipt. An entry is put back only while it still holds a command this
+/// crate wrote (the receipt's `ours` or any earlier one); anything the user changed
+/// since is left alone and reported. Running it twice is harmless.
 pub fn undo(paths: &Paths, receipt: &Receipt) -> Result<UndoReport, Error> {
     let mut report = UndoReport::default();
     if !receipt.keys.is_empty() {
         let path = paths.custom();
         files::edit(&path, |text| {
-            let mut p = parse(&path, text)?;
-            let bad = unparseable(&path);
-            report.keys.clear();
-            for k in &receipt.keys {
-                let binding = Binding::parse_stored(&k.binding)?;
-                let found = p.find_binding(&binding);
-                let current = found.map(|i| p.value(i).to_string());
-                let previous_value = k.previous.as_deref().and_then(entry_value);
-                let outcome = match (found, &current) {
-                    (Some(i), Some(c)) if same_ron(c, &k.ours) => {
-                        match &k.previous {
-                            Some(prev) => p.replace_entry(i, prev),
-                            None => p.remove(i),
-                        }
-                        .map_err(&bad)?;
-                        Undone::Restored
-                    }
-                    (_, c) if same_opt(c.as_deref(), previous_value.as_deref()) => {
-                        Undone::AlreadyRestored
-                    }
-                    (_, c) => Undone::ChangedByOther { current: c.clone() },
-                };
-                report.keys.push((k.binding.clone(), outcome));
-            }
-            Ok(Some(p.text))
+            let (new, outcomes) = undo_keys(&path, text, receipt)?;
+            report.keys = outcomes;
+            Ok(Some(new))
         })?;
     }
     if !receipt.actions.is_empty() {
         let path = paths.actions();
         files::edit(&path, |text| {
-            let mut p = parse(&path, text)?;
-            let bad = unparseable(&path);
-            report.actions.clear();
-            for a in &receipt.actions {
-                let found = p.find_name(&a.name);
-                let current = match found {
-                    Some(i) => Some(action_string(&path, p.value(i))?),
-                    None => None,
-                };
-                let outcome = match (found, &current) {
-                    (Some(i), Some(c)) if *c == a.ours => {
-                        match &a.previous {
-                            Some(prev) => p.replace_value(i, &ron_string(prev)),
-                            None => p.remove(i),
-                        }
-                        .map_err(&bad)?;
-                        Undone::Restored
-                    }
-                    (_, c) if *c == a.previous => Undone::AlreadyRestored,
-                    (_, c) => Undone::ChangedByOther { current: c.clone() },
-                };
-                report.actions.push((a.name.clone(), outcome));
-            }
-            Ok(Some(p.text))
+            let (new, outcomes) = undo_actions(&path, text, receipt)?;
+            report.actions = outcomes;
+            Ok(Some(new))
         })?;
     }
     Ok(report)
+}
+
+/// What [`undo`] would report, without writing anything.
+pub fn undo_preview(paths: &Paths, receipt: &Receipt) -> Result<UndoReport, Error> {
+    let mut report = UndoReport::default();
+    if !receipt.keys.is_empty() {
+        let path = paths.custom();
+        report.keys = undo_keys(&path, files::read(&path)?.as_deref(), receipt)?.1;
+    }
+    if !receipt.actions.is_empty() {
+        let path = paths.actions();
+        report.actions = undo_actions(&path, files::read(&path)?.as_deref(), receipt)?.1;
+    }
+    Ok(report)
+}
+
+fn undo_keys(
+    path: &Path,
+    text: Option<&str>,
+    receipt: &Receipt,
+) -> Result<(String, Vec<(String, Undone)>), Error> {
+    let mut p = parse(path, text)?;
+    let bad = unparseable(path);
+    let mut outcomes = Vec::new();
+    for k in &receipt.keys {
+        let binding = Binding::parse_stored(&k.binding)?;
+        let found = p.find_binding(&binding);
+        let current = found.map(|i| p.value(i).to_string());
+        let previous_value = k.previous.as_deref().and_then(entry_value);
+        let outcome = match (found, &current) {
+            (Some(i), Some(c)) if k.is_ours(c) => {
+                match &k.previous {
+                    Some(prev) => p.replace_entry(i, prev),
+                    None => p.remove(i),
+                }
+                .map_err(&bad)?;
+                Undone::Restored
+            }
+            (_, c) if same_opt(c.as_deref(), previous_value.as_deref()) => Undone::AlreadyRestored,
+            (_, c) => Undone::ChangedByOther { current: c.clone() },
+        };
+        outcomes.push((k.binding.clone(), outcome));
+    }
+    Ok((p.text, outcomes))
+}
+
+fn undo_actions(
+    path: &Path,
+    text: Option<&str>,
+    receipt: &Receipt,
+) -> Result<(String, Vec<(String, Undone)>), Error> {
+    let mut p = parse(path, text)?;
+    let bad = unparseable(path);
+    let mut outcomes = Vec::new();
+    for a in &receipt.actions {
+        let found = p.find_name(&a.name);
+        let current = match found {
+            Some(i) => Some(action_string(path, p.value(i))?),
+            None => None,
+        };
+        let outcome = match (found, &current) {
+            (Some(i), Some(c)) if a.is_ours(c) => {
+                match &a.previous {
+                    Some(prev) => p.replace_value(i, &ron_string(prev)),
+                    None => p.remove(i),
+                }
+                .map_err(&bad)?;
+                Undone::Restored
+            }
+            (_, c) if *c == a.previous => Undone::AlreadyRestored,
+            (_, c) => Undone::ChangedByOther { current: c.clone() },
+        };
+        outcomes.push((a.name.clone(), outcome));
+    }
+    Ok((p.text, outcomes))
 }
 
 fn same_opt(a: Option<&str>, b: Option<&str>) -> bool {
@@ -650,7 +838,7 @@ pub fn unbind(paths: &Paths, binding: &Binding, command: &str) -> Result<Undone,
         keys: vec![KeyChange {
             binding: binding.to_string(),
             ours: spawn_value(command),
-            previous: None,
+            ..KeyChange::default()
         }],
         actions: Vec::new(),
     };
@@ -690,39 +878,73 @@ pub fn system_action(paths: &Paths, name: &str) -> Result<Option<String>, Error>
 /// Points the system action `name` (such as `Screenshot`) at `command`,
 /// keeping the user's other entries. The receipt holds the user's earlier
 /// override. Already pointing at `command` is a no-op with an empty receipt.
-pub fn take_over(paths: &Paths, name: &str, command: &str) -> Result<Receipt, Error> {
+/// `owned` lists commands that count as the caller's own: replacing one is
+/// not the user's override to remember.
+pub fn take_over(
+    paths: &Paths,
+    name: &str,
+    command: &str,
+    owned: &[String],
+) -> Result<Receipt, Error> {
+    let path = paths.actions();
+    let mut receipt = Receipt::default();
+    files::edit(&path, |text| {
+        let (new, r) = take_over_text(&path, text, name, command, owned)?;
+        receipt = r;
+        Ok(new)
+    })?;
+    Ok(receipt)
+}
+
+/// What [`take_over`] would change, without writing anything.
+pub fn plan_take_over(
+    paths: &Paths,
+    name: &str,
+    command: &str,
+    owned: &[String],
+) -> Result<Receipt, Error> {
+    let path = paths.actions();
+    let text = files::read(&path)?;
+    take_over_text(&path, text.as_deref(), name, command, owned).map(|(_, r)| r)
+}
+
+fn take_over_text(
+    path: &Path,
+    text: Option<&str>,
+    name: &str,
+    command: &str,
+    owned: &[String],
+) -> Result<(Option<String>, Receipt), Error> {
     if !valid_action_name(name) {
         return Err(Error::BadKey(format!(
             "{name:?} is not a system action name"
         )));
     }
-    let path = paths.actions();
-    let mut receipt = Receipt::default();
-    files::edit(&path, |text| {
-        let mut p = parse(&path, text)?;
-        let bad = unparseable(&path);
-        let found = p.find_name(name);
-        let previous = match found {
-            Some(i) => Some(action_string(&path, p.value(i))?),
-            None => None,
-        };
-        if previous.as_deref() == Some(command) {
-            return Ok(None);
-        }
-        let value = ron_string(command);
-        match found {
-            Some(i) => p.replace_value(i, &value).map_err(&bad)?,
-            None => p.append(&format!("{name}: {value}")).map_err(&bad)?,
-        }
-        receipt = Receipt {
-            keys: Vec::new(),
-            actions: vec![ActionChange {
-                name: name.to_string(),
-                ours: command.to_string(),
-                previous,
-            }],
-        };
-        Ok(Some(p.text))
-    })?;
-    Ok(receipt)
+    let mut p = parse(path, text)?;
+    let bad = unparseable(path);
+    let found = p.find_name(name);
+    let previous = match found {
+        Some(i) => Some(action_string(path, p.value(i))?),
+        None => None,
+    };
+    if previous.as_deref() == Some(command) {
+        return Ok((None, Receipt::default()));
+    }
+    let value = ron_string(command);
+    match found {
+        Some(i) => p.replace_value(i, &value).map_err(&bad)?,
+        None => p.append(&format!("{name}: {value}")).map_err(&bad)?,
+    }
+    let replaced_ours = previous.as_ref().is_some_and(|c| owned.contains(c));
+    let receipt = Receipt {
+        keys: Vec::new(),
+        actions: vec![ActionChange {
+            name: name.to_string(),
+            ours: command.to_string(),
+            previous,
+            was_ours: Vec::new(),
+            replaced_ours,
+        }],
+    };
+    Ok((Some(p.text), receipt))
 }

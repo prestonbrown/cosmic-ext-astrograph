@@ -36,13 +36,33 @@ fn resolve(path: &Path) -> Result<PathBuf, Error> {
 
 static COUNTER: AtomicU32 = AtomicU32::new(0);
 
+/// How often an edit starts over after somebody else wrote the file in the middle of it.
+const ATTEMPTS: u32 = 5;
+
 /// Reads `path`, lets `edit` turn its text into new text (`None`: leave it),
 /// and replaces the file through a temp file in the same directory, keeping
-/// its permissions. Fails with [`Error::ChangedMeanwhile`] when the file
-/// changed between the read and the replacement. Returns whether it wrote.
+/// its permissions. The file is read again right before the swap; when it
+/// changed meanwhile (COSMIC Settings writes the same files), the edit starts
+/// over from what is there now, and after [`ATTEMPTS`] tries fails with
+/// [`Error::ChangedMeanwhile`]. What can still be lost is a write landing
+/// between that last read and the rename, a few microseconds wide. Returns
+/// whether it wrote.
 pub fn edit(
     path: &Path,
-    edit: impl FnOnce(Option<&str>) -> Result<Option<String>, Error>,
+    mut edit: impl FnMut(Option<&str>) -> Result<Option<String>, Error>,
+) -> Result<bool, Error> {
+    let mut tries = 1;
+    loop {
+        match edit_once(path, &mut edit) {
+            Err(Error::ChangedMeanwhile(_)) if tries < ATTEMPTS => tries += 1,
+            other => return other,
+        }
+    }
+}
+
+fn edit_once(
+    path: &Path,
+    edit: &mut impl FnMut(Option<&str>) -> Result<Option<String>, Error>,
 ) -> Result<bool, Error> {
     let target = resolve(path)?;
     let old = read(&target)?;
@@ -114,27 +134,58 @@ mod tests {
         let dir = scratch("race");
         let path = dir.join("custom");
         std::fs::write(&path, "{ A: 1 }").unwrap();
+        let mut writes = 0;
         let result = edit(&path, |_| {
-            std::fs::write(&path, "{ A: 2 }").unwrap();
-            Ok(Some("{ A: 3 }".to_string()))
+            writes += 1;
+            std::fs::write(&path, format!("{{ A: {} }}", writes + 1)).unwrap();
+            Ok(Some("{ A: 99 }".to_string()))
         });
         assert_eq!(result, Err(Error::ChangedMeanwhile(path.clone())));
-        assert_eq!(std::fs::read_to_string(&path).unwrap(), "{ A: 2 }");
+        assert_eq!(writes, ATTEMPTS);
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "{ A: 6 }");
         let left: Vec<_> = std::fs::read_dir(&dir).unwrap().collect();
         assert_eq!(left.len(), 1, "temp file left behind: {left:?}");
     }
 
     #[test]
-    fn a_file_created_by_somebody_else_in_the_meantime_is_not_overwritten() {
+    fn a_file_created_by_somebody_else_in_the_meantime_is_read_on_the_retry() {
         let dir = scratch("race-new");
         let path = dir.join("custom");
+        let mut first = true;
         let result = edit(&path, |old| {
-            assert_eq!(old, None);
-            std::fs::write(&path, "{ B: 1 }").unwrap();
-            Ok(Some("{ A: 1 }".to_string()))
+            if first {
+                assert_eq!(old, None);
+                std::fs::write(&path, "{ B: 1 }").unwrap();
+                first = false;
+            }
+            Ok(Some(format!("{{ A: 1 }} after {old:?}")))
         });
-        assert_eq!(result, Err(Error::ChangedMeanwhile(path.clone())));
-        assert_eq!(std::fs::read_to_string(&path).unwrap(), "{ B: 1 }");
+        assert_eq!(result, Ok(true));
+        assert_eq!(
+            std::fs::read_to_string(&path).unwrap(),
+            "{ A: 1 } after Some(\"{ B: 1 }\")"
+        );
+    }
+
+    #[test]
+    fn an_edit_that_lost_the_race_starts_over_from_what_the_other_writer_left() {
+        let dir = scratch("retry");
+        let path = dir.join("custom");
+        std::fs::write(&path, "{ A: 1 }").unwrap();
+        let mut seen = Vec::new();
+        let result = edit(&path, |old| {
+            let old = old.unwrap().to_string();
+            if seen.is_empty() {
+                std::fs::write(&path, "{ A: 1, B: 2 }").unwrap();
+            }
+            seen.push(old.clone());
+            Ok(Some(old.replace("A: 1", "A: 7")))
+        });
+        assert_eq!(result, Ok(true));
+        assert_eq!(seen, vec!["{ A: 1 }", "{ A: 1, B: 2 }"]);
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "{ A: 7, B: 2 }");
+        let left: Vec<_> = std::fs::read_dir(&dir).unwrap().collect();
+        assert_eq!(left.len(), 1, "temp file left behind: {left:?}");
     }
 
     #[test]
