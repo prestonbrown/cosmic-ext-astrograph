@@ -252,9 +252,9 @@ event; waiting for the frame callback doubles the delay of a drag.
 libcosmic was measured too. It draws a full-screen interface buffer on every move, which took 33 ms at 5120×2160 and
 120 Hz, against 16 ms without it. The editor, thumbnail and settings still use libcosmic.
 
-- **The toolbar is undecided**: a small separate libcosmic surface over the overlay, or drawn by us. Try the first one
-  first, because it keeps COSMIC's widgets. It must turn off libcosmic's automatic blur, or the frozen picture behind
-  it is blurred.
+- **The toolbar is drawn by us** too, as subsurfaces of the overlay. A libcosmic surface would bring a second event loop,
+  a race for the keyboard, and much more memory than the 4 MB the service uses while idle, for a handful of buttons.
+  It follows the COSMIC theme's colors, corner radii and text scale.
 - Subsurfaces sit on whole logical pixels, so at scale 1.25 or 1.5 the drawn box can be off by part of a pixel. The
   saved crop uses the pointer position, not the drawn box.
 
