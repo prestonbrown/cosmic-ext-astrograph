@@ -10,6 +10,7 @@ use crate::overlay::{Config as OverlayConfig, OverlaySelector, Timing};
 use crate::service::live::LiveScreens;
 use crate::service::server::{self, ClaimError};
 use crate::service::{Deps, Service};
+use crate::thumb::{self, Thumbs};
 
 /// Returns the exit code.
 pub fn run() -> i32 {
@@ -62,14 +63,24 @@ pub fn run() -> i32 {
         timing,
         OverlaySelector::folder_chooser(),
     ));
+    let clipboard = Arc::new(Clipboard {
+        only: std::env::var("ASTROGRAPH_DATA_CONTROL")
+            .ok()
+            .and_then(|w| Protocol::parse(&w)),
+    });
+    let thumbs = Arc::new(Thumbs::new({
+        let (clipboard, dirs) = (clipboard.clone(), dirs.clone());
+        move || thumb::Config {
+            clipboard: clipboard.clone(),
+            config_home: dirs.config_home.clone(),
+            data_home: dirs.data_home(),
+        }
+    }));
     let service = Service::new(Deps {
         selector: Some(overlay.clone()),
         screens: Box::new(LiveScreens::new(overlay)),
-        clipboard: Arc::new(Clipboard {
-            only: std::env::var("ASTROGRAPH_DATA_CONTROL")
-                .ok()
-                .and_then(|w| Protocol::parse(&w)),
-        }),
+        clipboard,
+        thumbs,
         notifier,
         settings_path: Deps::default_settings_path(&dirs),
         dirs,

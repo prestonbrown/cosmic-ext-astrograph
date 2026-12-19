@@ -102,6 +102,16 @@ impl<'a> Canvas<'a> {
 
     /// Draws a premultiplied RGBA picture with its top left at (`x`, `y`).
     pub fn blit_premultiplied_rgba(&mut self, x: i32, y: i32, pic: &[u8], pw: usize, ph: usize) {
+        self.blit(x, y, pic, pw, ph, [2, 1, 0]);
+    }
+
+    /// Draws a premultiplied BGRA picture (the buffer's own order) with its top left at (`x`, `y`).
+    pub fn blit_premultiplied_bgra(&mut self, x: i32, y: i32, pic: &[u8], pw: usize, ph: usize) {
+        self.blit(x, y, pic, pw, ph, [0, 1, 2]);
+    }
+
+    /// `order` names, for the buffer's blue, green and red, the byte of a picture pixel that holds it.
+    fn blit(&mut self, x: i32, y: i32, pic: &[u8], pw: usize, ph: usize, order: [usize; 3]) {
         for row in 0..ph {
             let dy = y + row as i32;
             if dy < 0 || dy as usize >= self.h {
@@ -119,8 +129,8 @@ impl<'a> Canvas<'a> {
                 }
                 let at = (dy as usize * self.w + dx as usize) * 4;
                 let keep = 255 - a;
-                for (i, c) in [pic[s + 2], pic[s + 1], pic[s]].into_iter().enumerate() {
-                    let v = u32::from(c) + (u32::from(self.data[at + i]) * keep + 127) / 255;
+                for (i, c) in order.into_iter().enumerate() {
+                    let v = u32::from(pic[s + c]) + (u32::from(self.data[at + i]) * keep + 127) / 255;
                     self.data[at + i] = v.min(255) as u8;
                 }
                 let v = a + (u32::from(self.data[at + 3]) * keep + 127) / 255;

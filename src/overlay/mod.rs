@@ -31,11 +31,11 @@
 //! of each screen takes pointer input.
 
 mod bar_layout;
-mod bar_paint;
-mod buffers;
+pub(crate) mod bar_paint;
+pub(crate) mod buffers;
 pub mod canvas;
 mod countdown;
-mod cursor;
+pub(crate) mod cursor;
 mod error;
 mod icons;
 mod keys;
@@ -43,10 +43,10 @@ mod layout;
 mod loupe;
 mod plan;
 mod selector;
-mod state;
+pub(crate) mod state;
 mod surfaces;
-mod text;
-mod theme;
+pub(crate) mod text;
+pub(crate) mod theme;
 mod toolbar;
 mod windows;
 
@@ -753,7 +753,7 @@ impl Overlay {
                         bar.pos = pos;
                         bar.dirty |= bar.toolbar.pointer(Some(pos));
                     }
-                    Input::Button { pressed } => {
+                    Input::Button { pressed, .. } => {
                         let handled = if pressed {
                             bar.toolbar.press(bar.pos)
                         } else {
@@ -822,6 +822,7 @@ impl Overlay {
                         selection.handle(Event::Modifiers(m));
                     }
                     Input::KeyboardLeave => repeat = None,
+                    Input::Scroll { .. } | Input::KeyboardEnter { .. } => {}
                 }
                 changed = true;
                 if selection.outcome().is_some() || choose_folder {

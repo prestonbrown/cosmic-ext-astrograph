@@ -3,6 +3,7 @@ use crate::capture::{PixelFormat, Transform};
 use crate::geometry::Rect;
 use crate::notify::Recorder;
 use crate::settings::SaveTo;
+use crate::thumb::{NewShot, Thumbnails};
 use chrono::NaiveDate;
 use std::collections::VecDeque;
 use std::fs;
@@ -27,7 +28,7 @@ fn pixel(x: u32, y: u32) -> [u8; 3] {
 }
 
 /// An Xrgb8888 picture (bytes B, G, R, unused) holding `pixel`.
-fn picture(w: u32, h: u32) -> Picture {
+pub(crate) fn picture(w: u32, h: u32) -> Picture {
     let mut bytes = Vec::new();
     for y in 0..h {
         for x in 0..w {
@@ -46,7 +47,7 @@ fn picture(w: u32, h: u32) -> Picture {
     .unwrap()
 }
 
-fn screen(name: &str, w: u32, h: u32, scale: f64) -> capture::Screen {
+pub(crate) fn screen(name: &str, w: u32, h: u32, scale: f64) -> capture::Screen {
     capture::Screen {
         name: name.into(),
         picture: picture(w, h),
@@ -92,7 +93,29 @@ impl Gate {
     }
 }
 
+/// What the service did, in order, as words: `hide`, `capture`, `select`, `add FILE SCREEN SCALE`, `show`.
+pub(crate) type Events = Arc<Mutex<Vec<String>>>;
+
+pub(crate) struct FakeThumbs(pub(crate) Events);
+
+impl Thumbnails for FakeThumbs {
+    fn add(&self, shot: NewShot) {
+        let name = shot.file.file_name().unwrap().to_string_lossy().into_owned();
+        self.0.lock().unwrap().push(format!(
+            "add {name} {} {} {}x{}",
+            shot.screen, shot.scale, shot.logical.0, shot.logical.1
+        ));
+    }
+    fn hide(&self) {
+        self.0.lock().unwrap().push("hide".into());
+    }
+    fn show(&self) {
+        self.0.lock().unwrap().push("show".into());
+    }
+}
+
 struct FakeScreens {
+    events: Events,
     screens: Vec<(&'static str, u32, u32, f64)>,
     active: Option<&'static str>,
     last_active: Option<&'static str>,
@@ -105,6 +128,7 @@ struct FakeScreens {
 impl ScreenSource for FakeScreens {
     fn screens(&mut self, pointer: bool) -> Result<Vec<ScreenResult>, capture::Error> {
         self.pointer_asked.lock().unwrap().push(pointer);
+        self.events.lock().unwrap().push("capture".into());
         if std::mem::take(&mut self.panic_once) {
             panic!("scripted panic");
         }
@@ -143,7 +167,8 @@ impl ClipboardSink for FakeClipboard {
 
 /// Returns scripted selections, or waits for an abort and returns a cancel.
 #[derive(Default)]
-struct FakeSelector {
+pub(crate) struct FakeSelector {
+    events: Events,
     script: Mutex<VecDeque<Result<Selected, SelectError>>>,
     wait_for_abort: bool,
     aborted: Mutex<bool>,
@@ -156,6 +181,7 @@ struct FakeSelector {
 impl Selector for FakeSelector {
     fn select(&self, mode: Mode, _: &Settings) -> Result<Selected, SelectError> {
         *self.started.lock().unwrap() += 1;
+        self.events.lock().unwrap().push("select".into());
         self.modes.lock().unwrap().push(mode);
         if self.wait_for_abort {
             let mut aborted = self.aborted.lock().unwrap();
@@ -185,19 +211,20 @@ pub(crate) struct Rig {
     notices: Arc<Recorder>,
     selector: Option<Arc<FakeSelector>>,
     pointer_asked: Arc<Mutex<Vec<bool>>>,
+    pub(crate) events: Events,
 }
 
 #[derive(Default)]
 pub(crate) struct Setup {
-    screens: Option<Vec<(&'static str, u32, u32, f64)>>,
-    active: Option<&'static str>,
-    last_active: Option<&'static str>,
-    screens_panic_once: bool,
-    capture_error: Option<capture::Error>,
-    gate: Option<Arc<Gate>>,
-    selector: Option<FakeSelector>,
-    clipboard_fails: bool,
-    settings: Option<Settings>,
+    pub(crate) screens: Option<Vec<(&'static str, u32, u32, f64)>>,
+    pub(crate) active: Option<&'static str>,
+    pub(crate) last_active: Option<&'static str>,
+    pub(crate) screens_panic_once: bool,
+    pub(crate) capture_error: Option<capture::Error>,
+    pub(crate) gate: Option<Arc<Gate>>,
+    pub(crate) selector: Option<FakeSelector>,
+    pub(crate) clipboard_fails: bool,
+    pub(crate) settings: Option<Settings>,
 }
 
 pub(crate) fn rig(setup: Setup) -> Rig {
@@ -207,7 +234,11 @@ pub(crate) fn rig(setup: Setup) -> Rig {
         ..FakeClipboard::default()
     });
     let notices = Arc::new(Recorder::default());
-    let selector = setup.selector.map(Arc::new);
+    let events = Events::default();
+    let selector = setup.selector.map(|mut s| {
+        s.events = events.clone();
+        Arc::new(s)
+    });
     let pointer_asked = Arc::new(Mutex::new(Vec::new()));
     let dirs = Dirs {
         home: dir.path().join("home"),
@@ -222,6 +253,7 @@ pub(crate) fn rig(setup: Setup) -> Rig {
     let service = Service::new(Deps {
         selector: selector.clone().map(|s| s as Arc<dyn Selector>),
         screens: Box::new(FakeScreens {
+            events: events.clone(),
             screens: setup.screens.unwrap_or_else(|| vec![("DP-1", 6, 4, 1.0)]),
             active: setup.active,
             last_active: setup.last_active,
@@ -232,6 +264,7 @@ pub(crate) fn rig(setup: Setup) -> Rig {
         }),
         clipboard: clipboard.clone(),
         notifier: notices.clone(),
+        thumbs: Arc::new(FakeThumbs(events.clone())),
         dirs,
         settings_path,
         clock: fixed_time,
@@ -243,11 +276,12 @@ pub(crate) fn rig(setup: Setup) -> Rig {
         notices,
         selector,
         pointer_asked,
+        events,
     }
 }
 
 impl Rig {
-    fn shots(&self) -> Vec<String> {
+    pub(crate) fn shots(&self) -> Vec<String> {
         let mut names: Vec<String> = fs::read_dir(self.dir.path().join("shots"))
             .map(|d| {
                 d.map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
@@ -270,7 +304,7 @@ impl Rig {
         self.clipboard.got.lock().unwrap().clone()
     }
 
-    fn wait_idle(&self) {
+    pub(crate) fn wait_idle(&self) {
         let deadline = Instant::now() + Duration::from_secs(5);
         while self.service.handle(Request::Status) != Reply::Ok("idle".into()) {
             assert!(Instant::now() < deadline, "the service never went idle");
@@ -299,7 +333,7 @@ fn expected_rgb(x0: u32, y0: u32, w: u32, h: u32) -> Vec<u8> {
     out
 }
 
-const SHOT: &str = "Screenshot 2026-12-18 at 20.42.10.png";
+pub(crate) const SHOT: &str = "Screenshot 2026-12-18 at 20.42.10.png";
 
 #[test]
 fn a_screen_capture_saves_the_exact_pixels_and_copies_the_same_bytes() {
@@ -518,7 +552,7 @@ fn clipboard_only_saves_no_file_even_with_copying_turned_off() {
     assert_eq!(decode(&r.copies()[0]).3, expected_rgb(0, 0, 6, 4));
 }
 
-fn region(screen: usize, rect: Rect, copy_only: bool, screens: Vec<capture::Screen>) -> Selected {
+pub(crate) fn region(screen: usize, rect: Rect, copy_only: bool, screens: Vec<capture::Screen>) -> Selected {
     Selected {
         outcome: Outcome::Region {
             screen,
@@ -530,7 +564,7 @@ fn region(screen: usize, rect: Rect, copy_only: bool, screens: Vec<capture::Scre
     }
 }
 
-fn selector_with(items: Vec<Result<Selected, SelectError>>) -> FakeSelector {
+pub(crate) fn selector_with(items: Vec<Result<Selected, SelectError>>) -> FakeSelector {
     FakeSelector {
         script: Mutex::new(items.into()),
         ..FakeSelector::default()

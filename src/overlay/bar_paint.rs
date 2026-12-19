@@ -84,7 +84,7 @@ impl Painter<'_> {
         )
     }
 
-    fn put_text(
+    pub(crate) fn put_text(
         &self,
         c: &mut Canvas,
         text: &str,

@@ -11,6 +11,7 @@ use wayland_client::protocol::{
     wl_buffer::{self, WlBuffer},
     wl_callback::{self, WlCallback},
     wl_compositor::WlCompositor,
+    wl_data_device_manager::WlDataDeviceManager,
     wl_keyboard::{self, WlKeyboard},
     wl_output::{self, WlOutput},
     wl_pointer::{self, WlPointer},
@@ -62,6 +63,11 @@ pub enum Input {
     },
     Button {
         pressed: bool,
+        serial: u32,
+    },
+    /// The wheel or a two-finger scroll, vertical, positive downward.
+    Scroll {
+        dy: f64,
     },
     Key {
         /// The key the selection knows, if this is one.
@@ -72,6 +78,10 @@ pub enum Input {
         pressed: bool,
     },
     Modifiers(Modifiers),
+    /// The keyboard went to one of our surfaces.
+    KeyboardEnter {
+        surface: wayland_client::backend::ObjectId,
+    },
     KeyboardLeave,
 }
 
@@ -111,6 +121,7 @@ pub struct State {
     pub layer_shell: Option<ZwlrLayerShellV1>,
     pub cursor_shape: Option<WpCursorShapeManagerV1>,
     pub seat: Option<WlSeat>,
+    pub data_manager: Option<WlDataDeviceManager>,
     pub outputs: Vec<Output>,
     pub pointer: Option<WlPointer>,
     pub keyboard: Option<WlKeyboard>,
@@ -175,6 +186,9 @@ impl Dispatch<WlRegistry, ()> for State {
                 }
                 "wl_seat" if state.seat.is_none() => {
                     state.seat = Some(registry.bind(name, version.min(7), qh, ()));
+                }
+                "wl_data_device_manager" => {
+                    state.data_manager = Some(registry.bind(name, version.min(3), qh, ()))
                 }
                 "wl_output" => {
                     let wl = registry.bind(name, version.min(4), qh, name);
@@ -286,14 +300,21 @@ impl Dispatch<WlPointer, ()> for State {
             }
             wl_pointer::Event::Button {
                 button,
+                serial,
                 state: WEnum::Value(button_state),
                 ..
             } if button == BTN_LEFT => {
                 state.timing.get_or_insert_with(Instant::now);
                 state.inbox.push(Input::Button {
                     pressed: button_state == wl_pointer::ButtonState::Pressed,
+                    serial,
                 });
             }
+            wl_pointer::Event::Axis {
+                axis: WEnum::Value(wl_pointer::Axis::VerticalScroll),
+                value,
+                ..
+            } => state.inbox.push(Input::Scroll { dy: value }),
             _ => {}
         }
     }
@@ -338,6 +359,12 @@ impl Dispatch<WlKeyboard, ()> for State {
                     .keys
                     .update_mask(mods_depressed, mods_latched, mods_locked, group);
                 state.inbox.push(Input::Modifiers(mods));
+            }
+            wl_keyboard::Event::Enter { surface, .. } => {
+                let id = surface.id();
+                if state.surfaces.contains(&id) {
+                    state.inbox.push(Input::KeyboardEnter { surface: id });
+                }
             }
             wl_keyboard::Event::Leave { .. } => state.inbox.push(Input::KeyboardLeave),
             wl_keyboard::Event::RepeatInfo { rate, delay } => {
@@ -421,6 +448,7 @@ impl Dispatch<WlCallback, Frame> for State {
 }
 
 delegate_noop!(State: ignore WlCompositor);
+delegate_noop!(State: WlDataDeviceManager);
 delegate_noop!(State: ignore WlShm);
 delegate_noop!(State: ignore WlSurface);
 delegate_noop!(State: WlShmPool);
