@@ -34,6 +34,7 @@ struct Surface {
     ring: Ring,
     /// How many cards the input region covers.
     region_cards: Option<usize>,
+    keyboard: bool,
 }
 
 pub struct Screen {
@@ -106,8 +107,8 @@ impl Screen {
         layer.set_anchor(Anchor::Bottom | Anchor::Right);
         layer.set_size(SURFACE_W as u32, SURFACE_H as u32);
         layer.set_exclusive_zone(0);
-        // The keyboard stays with the user's window; a click or a hover may ask for it, for Esc.
-        layer.set_keyboard_interactivity(KeyboardInteractivity::OnDemand);
+        // The keyboard stays with the user's window until the pointer is over a card (see `want_keyboard`).
+        layer.set_keyboard_interactivity(KeyboardInteractivity::None);
         let viewport = viewporter.get_viewport(&surface, qh, ());
         let (w, h) = self.size_px();
         let ring = Ring::new(shm, qh, (w * h * 4) as usize, 2).map_err(|e| e.to_string())?;
@@ -121,9 +122,25 @@ impl Screen {
             viewport,
             ring,
             region_cards: None,
+            keyboard: false,
         });
         self.drawn = None;
         Ok(())
+    }
+
+    /// Lets the surface take the keyboard when asked (for Esc) while the pointer is over it, and never otherwise.
+    pub fn want_keyboard(&mut self, on: bool) {
+        if let Some(s) = &mut self.surf
+            && s.keyboard != on
+        {
+            s.layer.set_keyboard_interactivity(if on {
+                KeyboardInteractivity::OnDemand
+            } else {
+                KeyboardInteractivity::None
+            });
+            s.surface.commit();
+            s.keyboard = on;
+        }
     }
 
     /// Takes the surface off the screen. The cards stay.

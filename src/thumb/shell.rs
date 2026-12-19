@@ -42,6 +42,9 @@ pub struct Config {
     pub data_home: PathBuf,
 }
 
+/// How long a performed drop may wait for the app to say it has the data.
+const DROP_LIMIT: std::time::Duration = std::time::Duration::from_secs(30);
+
 fn log(message: &str) {
     crate::log!("thumbnail: {message}");
 }
@@ -59,6 +62,8 @@ struct ActiveDrag {
     ring: Ring,
     screen: String,
     card: u32,
+    /// When the drop was performed, once it was; the card has been dismissed by then.
+    performed: Option<Instant>,
 }
 
 struct Shell {
@@ -394,23 +399,29 @@ impl Shell {
                 } => {
                     self.cursor_serial = serial;
                     self.focus = self.focus_of(&surface);
+                    if let Some(Focus::Thumbs(name)) = &self.focus
+                        && let Some(s) = self.screens.iter_mut().find(|s| &s.name == name)
+                    {
+                        s.want_keyboard(true);
+                    }
                     self.set_cursor(Kind::Arrow);
-                    self.motion(now, Point::new(x, y));
+                    self.motion(now, now, Point::new(x, y));
                 }
                 Input::Leave => {
                     if let Some(Focus::Thumbs(name)) = self.focus.take()
                         && let Some(s) = self.screens.iter_mut().find(|s| s.name == name)
                     {
                         s.stack.pointer_leave(now);
+                        s.want_keyboard(false);
                     }
                     self.focus = None;
                 }
-                Input::Motion { x, y } => self.motion(now, Point::new(x, y)),
-                Input::Button { pressed, serial } => {
+                Input::Motion { x, y, time } => self.motion(now, u64::from(time), Point::new(x, y)),
+                Input::Button { pressed, serial, time } => {
                     if pressed {
                         self.press_serial = serial;
                     }
-                    self.button(now, pressed);
+                    self.button(now, u64::from(time), pressed);
                 }
                 Input::Scroll { dy } => self.scroll(dy),
                 Input::KeyboardEnter { surface } => self.keyboard = Some(surface),
@@ -444,12 +455,12 @@ impl Shell {
         }
     }
 
-    fn motion(&mut self, now: u64, p: Point) {
+    fn motion(&mut self, now: u64, at: u64, p: Point) {
         self.pointer = p;
         match self.focus.clone() {
             Some(Focus::Thumbs(name)) => {
                 let effects = match self.screens.iter_mut().find(|s| s.name == name) {
-                    Some(s) => s.stack.pointer_move(now, p),
+                    Some(s) => s.stack.pointer_move(now, at, p),
                     None => return,
                 };
                 self.apply(&name, effects);
@@ -466,13 +477,13 @@ impl Shell {
         }
     }
 
-    fn button(&mut self, now: u64, pressed: bool) {
+    fn button(&mut self, now: u64, at: u64, pressed: bool) {
         match self.focus.clone() {
             Some(Focus::Thumbs(name)) => {
                 let p = self.pointer;
                 let effects = match self.screens.iter_mut().find(|s| s.name == name) {
                     Some(s) if pressed => {
-                        s.stack.press(now, p);
+                        s.stack.press(now, at, p);
                         Vec::new()
                     }
                     Some(s) => s.stack.release(now, p),
@@ -689,6 +700,7 @@ impl Shell {
             ring,
             screen: screen.to_owned(),
             card: id,
+            performed: None,
         });
     }
 
@@ -697,23 +709,38 @@ impl Shell {
         let now = self.now();
         let mut i = 0;
         while i < self.drags.len() {
-            match self.drags[i].payload.outcome() {
-                Outcome::Running => i += 1,
-                how => {
-                    let d = self.drags.remove(i);
-                    log(if how == Outcome::Dropped { "drag dropped" } else { "drag canceled" });
-                    if let Some(s) = self.screens.iter_mut().find(|s| s.name == d.screen) {
-                        if how == Outcome::Dropped {
-                            s.stack.dismiss(d.card, now);
-                        } else {
-                            s.stack.restart_timers(now);
-                        }
-                    }
-                    d.source.destroy();
-                    d.icon.destroy();
-                    d.ring.destroy();
+            let how = self.drags[i].payload.outcome();
+            if how == Outcome::Performed && self.drags[i].performed.is_none() {
+                // The card has done its job; the transfer goes on until the app says it has the data.
+                self.drags[i].performed = Some(Instant::now());
+                let (screen, card) = (self.drags[i].screen.clone(), self.drags[i].card);
+                if let Some(s) = self.screens.iter_mut().find(|s| s.name == screen) {
+                    s.stack.dismiss(card, now);
                 }
+                log("drop performed");
             }
+            let stuck = self.drags[i]
+                .performed
+                .is_some_and(|t| t.elapsed() > DROP_LIMIT);
+            if matches!(how, Outcome::Running | Outcome::Performed) && !stuck {
+                i += 1;
+                continue;
+            }
+            let d = self.drags.remove(i);
+            log(match how {
+                Outcome::Dropped => "drag finished",
+                Outcome::Canceled => "drag canceled",
+                _ => "drag abandoned",
+            });
+            if how == Outcome::Canceled
+                && d.performed.is_none()
+                && let Some(s) = self.screens.iter_mut().find(|s| s.name == d.screen)
+            {
+                s.stack.restart_timers(now);
+            }
+            d.source.destroy();
+            d.icon.destroy();
+            d.ring.destroy();
         }
         let mut gone = Vec::new();
         for s in &mut self.screens {

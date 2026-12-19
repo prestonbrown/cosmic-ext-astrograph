@@ -747,7 +747,7 @@ impl Overlay {
                         inside = false;
                         bar.dirty |= bar.toolbar.pointer(None);
                     }
-                    Input::Motion { x, y } => {
+                    Input::Motion { x, y, .. } => {
                         let pos = Point::new(x, y);
                         selection.handle(Event::Motion(pos));
                         bar.pos = pos;

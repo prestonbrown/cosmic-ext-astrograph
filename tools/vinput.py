@@ -11,6 +11,7 @@ Commands, one per line; each is answered with "done" once it has been sent:
   rightclick          press and release the right button
   press KEY | release KEY | key KEY | chord K+K   keys by name (see KEYS)
   text abc            letters and digits as key presses
+  scroll N            N wheel notches down (negative: up)
   wait SECONDS
 """
 import ctypes, os, socket, struct, sys, time
@@ -128,6 +129,13 @@ def handle(line, out):
         req(8, 4)
         time.sleep(0.06)
         req(8, 2, struct.pack("<III", ms(), 0x111, 0))
+        req(8, 4)
+    elif cmd == "scroll":
+        notches = int(arg)
+        value = notches * 15 * 256   # wl_fixed_t: 15 per notch
+        req(8, 5, struct.pack("<I", 0))                       # axis_source: wheel
+        req(8, 3, struct.pack("<IIi", ms(), 0, value))        # axis: vertical
+        req(8, 7, struct.pack("<IIii", ms(), 0, value, notches))   # axis_discrete
         req(8, 4)
     elif cmd == "press":
         key(arg, True)

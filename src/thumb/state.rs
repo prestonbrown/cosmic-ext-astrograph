@@ -290,7 +290,9 @@ impl Stack {
             .collect()
     }
 
-    pub fn pointer_move(&mut self, now: Ms, p: Point) -> Vec<Effect> {
+    /// The pointer moved to `p`. `at` is the compositor's time stamp of the event, which is what a flick's speed
+    /// is measured with; `now` is the caller's clock.
+    pub fn pointer_move(&mut self, now: Ms, at: Ms, p: Point) -> Vec<Effect> {
         self.refresh_hover(now);
         self.pointer = Some(p);
         self.refresh_hover(now);
@@ -313,8 +315,8 @@ impl Stack {
             }
         }
         if press.swiping {
-            press.samples.push((now, p.x));
-            press.samples.retain(|(t, _)| now - t <= FLICK_WINDOW);
+            press.samples.push((at, p.x));
+            press.samples.retain(|(t, _)| at.saturating_sub(*t) <= FLICK_WINDOW);
             let id = press.id;
             if let Some(i) = self.index_of(id) {
                 self.items[i].swipe_dx = dx.max(0.0);
@@ -330,7 +332,7 @@ impl Stack {
     }
 
     /// The primary button went down at `p`. Returns whether a card took it.
-    pub fn press(&mut self, now: Ms, p: Point) -> bool {
+    pub fn press(&mut self, now: Ms, at: Ms, p: Point) -> bool {
         self.refresh_hover(now);
         self.pointer = Some(p);
         let Some(i) = self.hit(p, now) else {
@@ -347,7 +349,7 @@ impl Stack {
             target,
             start: p,
             swiping: false,
-            samples: vec![(now, p.x)],
+            samples: vec![(at, p.x)],
         });
         true
     }
@@ -367,6 +369,8 @@ impl Stack {
             let dx = self.items[i].swipe_dx;
             let speed = match (press.samples.first(), press.samples.last()) {
                 (Some((t0, x0)), Some((t1, x1))) if t1 > t0 => (x1 - x0) / (t1 - t0) as f64,
+                // Two samples in the same millisecond: as fast as the clock can say.
+                (Some((_, x0)), Some((_, x1))) if x1 != x0 => (x1 - x0) / 1.0,
                 _ => 0.0,
             };
             if swipe_dismisses(dx, speed) {
@@ -448,7 +452,7 @@ mod tests {
     #[test]
     fn hovering_keeps_a_card_and_leaving_gives_it_five_more_seconds() {
         let (mut s, id) = one();
-        s.pointer_move(1000, at(0, 50.0, 50.0));
+        s.pointer_move(1000, 1000, at(0, 50.0, 50.0));
         assert!(s.tick(8000).is_empty());
         assert!(s.tick(20000).is_empty());
         assert_eq!(s.views(20000)[0].card, card_rect(0));
@@ -463,7 +467,7 @@ mod tests {
     #[test]
     fn a_pointer_beside_the_card_does_not_keep_it() {
         let (mut s, _) = one();
-        s.pointer_move(1000, Point::new(card_rect(0).x - 3.0, card_rect(0).y + 50.0));
+        s.pointer_move(1000, 1000, Point::new(card_rect(0).x - 3.0, card_rect(0).y + 50.0));
         s.tick(5000);
         assert!(s.views(5100)[0].card.x > card_rect(0).x);
     }
@@ -505,7 +509,7 @@ mod tests {
         s.add(0);
         s.tick(1000);
         assert!(s.views(1000).iter().all(|v| v.buttons.is_empty()));
-        s.pointer_move(1000, at(1, 50.0, 10.0));
+        s.pointer_move(1000, 1000, at(1, 50.0, 10.0));
         let v = s.views(1000);
         assert!(v[0].buttons.is_empty() && !v[0].hovered);
         assert!(v[1].hovered);
@@ -514,7 +518,7 @@ mod tests {
         assert!(v[1].buttons.iter().all(|b| !b.2));
         // The middle button's center.
         let pin = v[1].buttons[1].1;
-        s.pointer_move(1000, Point::new(pin.x + pin.w / 2.0, pin.y + pin.h / 2.0));
+        s.pointer_move(1000, 1000, Point::new(pin.x + pin.w / 2.0, pin.y + pin.h / 2.0));
         let v = s.views(1000);
         assert_eq!(
             v[1].buttons.iter().map(|b| b.2).collect::<Vec<_>>(),
@@ -531,8 +535,8 @@ mod tests {
         let (mut s, id) = one();
         s.tick(1000);
         let p = at(0, 100.0, 30.0);
-        s.pointer_move(1000, p);
-        assert!(s.press(1000, p));
+        s.pointer_move(1000, 1000, p);
+        assert!(s.press(1000, 1000, p));
         assert_eq!(s.release(1100, Point::new(p.x + 2.0, p.y + 1.0)), vec![Effect::Open(id)]);
         assert!(s.views(1200)[0].card.x > card_rect(0).x);
     }
@@ -546,10 +550,10 @@ mod tests {
         ] {
             let (mut s, _) = one();
             s.tick(1000);
-            s.pointer_move(1000, at(0, 100.0, 30.0));
+            s.pointer_move(1000, 1000, at(0, 100.0, 30.0));
             let p = center(s.views(1000)[0].buttons[slot].1);
-            s.pointer_move(1000, p);
-            assert!(s.press(1000, p));
+            s.pointer_move(1000, 1000, p);
+            assert!(s.press(1000, 1000, p));
             assert_eq!(s.release(1050, p), vec![want]);
             assert!(s.views(1300)[0].card.x > card_rect(0).x, "button {slot} leaves the card");
         }
@@ -559,10 +563,10 @@ mod tests {
     fn a_button_press_released_elsewhere_does_nothing() {
         let (mut s, _) = one();
         s.tick(1000);
-        s.pointer_move(1000, at(0, 100.0, 30.0));
+        s.pointer_move(1000, 1000, at(0, 100.0, 30.0));
         let p = center(s.views(1000)[0].buttons[2].1);
-        s.pointer_move(1000, p);
-        s.press(1000, p);
+        s.pointer_move(1000, 1000, p);
+        s.press(1000, 1000, p);
         assert!(s.release(1050, at(0, 100.0, 30.0)).is_empty());
         assert_eq!(s.views(1300)[0].card, card_rect(0));
     }
@@ -570,7 +574,7 @@ mod tests {
     #[test]
     fn a_press_outside_every_card_is_not_taken() {
         let (mut s, _) = one();
-        assert!(!s.press(10, Point::new(1.0, 1.0)));
+        assert!(!s.press(10, 10, Point::new(1.0, 1.0)));
         assert!(s.release(20, Point::new(1.0, 1.0)).is_empty());
     }
 
@@ -579,15 +583,15 @@ mod tests {
         let (mut s, id) = one();
         s.tick(1000);
         let p = at(0, 100.0, 30.0);
-        s.pointer_move(1000, p);
-        s.press(1000, p);
+        s.pointer_move(1000, 1000, p);
+        s.press(1000, 1000, p);
         // 5 px is inside the slop.
-        assert!(s.pointer_move(1010, Point::new(p.x - 5.0, p.y)).is_empty());
+        assert!(s.pointer_move(1010, 1010, Point::new(p.x - 5.0, p.y)).is_empty());
         assert_eq!(
-            s.pointer_move(1020, Point::new(p.x - 5.0, p.y + 20.0)),
+            s.pointer_move(1020, 1020, Point::new(p.x - 5.0, p.y + 20.0)),
             vec![Effect::Drag(id)]
         );
-        assert!(s.pointer_move(1030, Point::new(p.x - 50.0, p.y + 60.0)).is_empty());
+        assert!(s.pointer_move(1030, 1030, Point::new(p.x - 50.0, p.y + 60.0)).is_empty());
         assert!(s.release(1040, Point::new(p.x - 50.0, p.y + 60.0)).is_empty());
         assert_eq!(s.views(1100)[0].card, card_rect(0));
     }
@@ -597,19 +601,19 @@ mod tests {
         let (mut s, id) = one();
         s.tick(1000);
         let p = at(0, 100.0, 30.0);
-        s.pointer_move(1000, p);
-        s.press(1000, p);
-        s.pointer_move(1500, Point::new(p.x + 10.0, p.y));
-        s.pointer_move(2500, Point::new(p.x + 40.0, p.y + 3.0));
+        s.pointer_move(1000, 1000, p);
+        s.press(1000, 1000, p);
+        s.pointer_move(1500, 1500, Point::new(p.x + 10.0, p.y));
+        s.pointer_move(2500, 2500, Point::new(p.x + 40.0, p.y + 3.0));
         // The card follows the pointer.
         assert_eq!(s.views(2500)[0].card.x, card_rect(0).x + 40.0);
         assert!(s.release(3000, Point::new(p.x + 40.0, p.y + 3.0)).is_empty());
         assert_eq!(s.views(3000)[0].card, card_rect(0));
 
-        s.pointer_move(3100, p);
-        s.press(3100, p);
-        s.pointer_move(3600, Point::new(p.x + 50.0, p.y));
-        s.pointer_move(4100, Point::new(p.x + 90.0, p.y));
+        s.pointer_move(3100, 3100, p);
+        s.press(3100, 3100, p);
+        s.pointer_move(3600, 3600, Point::new(p.x + 50.0, p.y));
+        s.pointer_move(4100, 4100, Point::new(p.x + 90.0, p.y));
         s.release(4200, Point::new(p.x + 90.0, p.y));
         // It carries on from where the swipe left it.
         assert_eq!(s.views(4200)[0].card.x, card_rect(0).x + 90.0);
@@ -621,13 +625,26 @@ mod tests {
         let (mut s, id) = one();
         s.tick(1000);
         let p = at(0, 100.0, 30.0);
-        s.pointer_move(1000, p);
-        s.press(1000, p);
-        s.pointer_move(1010, Point::new(p.x + 10.0, p.y));
-        s.pointer_move(1030, Point::new(p.x + 30.0, p.y));
+        s.pointer_move(1000, 1000, p);
+        s.press(1000, 1000, p);
+        s.pointer_move(1010, 1010, Point::new(p.x + 10.0, p.y));
+        s.pointer_move(1030, 1030, Point::new(p.x + 30.0, p.y));
         // 20 px in 20 ms: 1 px/ms.
         s.release(1040, Point::new(p.x + 30.0, p.y));
         assert_eq!(s.tick(1040 + SLIDE_MS), vec![Effect::Gone(id)]);
+    }
+
+    #[test]
+    fn a_flick_whose_events_share_a_time_stamp_still_counts_as_fast() {
+        let (mut s, id) = one();
+        s.tick(1000);
+        let p = at(0, 100.0, 30.0);
+        s.pointer_move(1000, 1000, p);
+        s.press(1000, 1000, p);
+        s.pointer_move(1005, 1000, Point::new(p.x + 10.0, p.y));
+        s.pointer_move(1006, 1000, Point::new(p.x + 30.0, p.y));
+        s.release(1007, Point::new(p.x + 30.0, p.y));
+        assert_eq!(s.tick(1007 + SLIDE_MS), vec![Effect::Gone(id)]);
     }
 
     #[test]
@@ -656,7 +673,7 @@ mod tests {
         let (b, _) = s.add(0);
         s.tick(1000);
         assert!(!s.escape(1000));
-        s.pointer_move(1000, at(1, 20.0, 20.0));
+        s.pointer_move(1000, 1000, at(1, 20.0, 20.0));
         assert!(s.escape(1000));
         assert_eq!(s.tick(1000 + SLIDE_MS), vec![Effect::Gone(b)]);
         assert_eq!(s.views(1300)[0].id, a);
@@ -676,7 +693,7 @@ mod tests {
         let (mut s, _) = one();
         assert_eq!(s.next_wake(0), Some(16));
         assert_eq!(s.next_wake(1000), Some(4000));
-        s.pointer_move(1000, at(0, 50.0, 50.0));
+        s.pointer_move(1000, 1000, at(0, 50.0, 50.0));
         assert_eq!(s.next_wake(1000), None);
         s.pointer_leave(2000);
         assert_eq!(s.next_wake(2000), Some(5000));
@@ -702,8 +719,8 @@ mod tests {
         s.add(0);
         s.tick(1000);
         let p = at(0, 100.0, 30.0);
-        s.pointer_move(1000, p);
-        assert!(s.press(1000, p));
+        s.pointer_move(1000, 1000, p);
+        assert!(s.press(1000, 1000, p));
         s.add(1100);
         s.add(1200);
         s.add(1300);

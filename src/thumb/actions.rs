@@ -42,9 +42,20 @@ pub fn editor_argv(program: &Path, file: &Path) -> Vec<OsString> {
     ]
 }
 
+/// The program that runs `edit`: `ASTROGRAPH_EDITOR_PROGRAM` when set (tests use it), else this program.
+fn editor_program(over: Option<OsString>, own: io::Result<PathBuf>) -> io::Result<PathBuf> {
+    match over.filter(|v| !v.is_empty()) {
+        Some(v) => Ok(PathBuf::from(v)),
+        None => own,
+    }
+}
+
 /// Starts the editor for `file` and leaves it running on its own.
 pub fn open_in_editor(file: &Path) -> io::Result<()> {
-    let program = std::env::current_exe()?;
+    let program = editor_program(
+        std::env::var_os("ASTROGRAPH_EDITOR_PROGRAM"),
+        std::env::current_exe(),
+    )?;
     start(&editor_argv(&program, file))
 }
 
@@ -167,6 +178,20 @@ mod tests {
                 OsString::from("edit"),
                 OsString::from("/p/a b.png"),
             ]
+        );
+    }
+
+    #[test]
+    fn the_editor_program_is_the_override_when_given_else_this_program() {
+        let own = || Ok(PathBuf::from("/usr/bin/astro"));
+        assert_eq!(
+            editor_program(Some(OsString::from("/tmp/fake")), own()).unwrap(),
+            PathBuf::from("/tmp/fake")
+        );
+        assert_eq!(editor_program(None, own()).unwrap(), PathBuf::from("/usr/bin/astro"));
+        assert_eq!(
+            editor_program(Some(OsString::new()), own()).unwrap(),
+            PathBuf::from("/usr/bin/astro")
         );
     }
 

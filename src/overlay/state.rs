@@ -60,10 +60,13 @@ pub enum Input {
     Motion {
         x: f64,
         y: f64,
+        /// The compositor's time stamp, in milliseconds.
+        time: u32,
     },
     Button {
         pressed: bool,
         serial: u32,
+        time: u32,
     },
     /// The wheel or a two-finger scroll, vertical, positive downward.
     Scroll {
@@ -290,17 +293,19 @@ impl Dispatch<WlPointer, ()> for State {
             wl_pointer::Event::Motion {
                 surface_x,
                 surface_y,
-                ..
+                time,
             } => {
                 state.timing.get_or_insert_with(Instant::now);
                 state.inbox.push(Input::Motion {
                     x: surface_x,
                     y: surface_y,
+                    time,
                 });
             }
             wl_pointer::Event::Button {
                 button,
                 serial,
+                time,
                 state: WEnum::Value(button_state),
                 ..
             } if button == BTN_LEFT => {
@@ -308,6 +313,7 @@ impl Dispatch<WlPointer, ()> for State {
                 state.inbox.push(Input::Button {
                     pressed: button_state == wl_pointer::ButtonState::Pressed,
                     serial,
+                    time,
                 });
             }
             wl_pointer::Event::Axis {

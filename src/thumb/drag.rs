@@ -24,7 +24,9 @@ pub const PNG: &str = "image/png";
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Outcome {
     Running,
-    /// Another app took it.
+    /// Released over an app that wants it; the transfer may still be going on.
+    Performed,
+    /// The app has the data.
     Dropped,
     /// Nobody took it.
     Canceled,
@@ -48,16 +50,25 @@ impl Payload {
         match self.outcome.load(Ordering::Acquire) {
             1 => Outcome::Dropped,
             2 => Outcome::Canceled,
+            3 => Outcome::Performed,
             _ => Outcome::Running,
         }
     }
 
+    /// Records how the drag went. A drag that ended stays ended; a performed drop can still finish or be canceled.
     fn end(&self, how: Outcome) {
-        let code = if how == Outcome::Dropped { 1 } else { 2 };
-        // A drop that was performed stays a drop even if a cancel follows.
-        let _ = self
-            .outcome
-            .compare_exchange(0, code, Ordering::AcqRel, Ordering::Acquire);
+        let code = match how {
+            Outcome::Running => return,
+            Outcome::Dropped => 1,
+            Outcome::Canceled => 2,
+            Outcome::Performed => 3,
+        };
+        let _ = self.outcome.fetch_update(Ordering::AcqRel, Ordering::Acquire, |old| {
+            match (old, how) {
+                (0, _) | (3, Outcome::Dropped | Outcome::Canceled) => Some(code),
+                _ => None,
+            }
+        });
     }
 
     /// The bytes offered as `mime`, or `None` for a type this source does not offer.
@@ -109,9 +120,8 @@ impl Dispatch<WlDataSource, Arc<Payload>> for State {
     ) {
         match event {
             wl_data_source::Event::Send { mime_type, fd } => send(payload.clone(), mime_type, fd),
-            wl_data_source::Event::DndDropPerformed | wl_data_source::Event::DndFinished => {
-                payload.end(Outcome::Dropped)
-            }
+            wl_data_source::Event::DndDropPerformed => payload.end(Outcome::Performed),
+            wl_data_source::Event::DndFinished => payload.end(Outcome::Dropped),
             wl_data_source::Event::Cancelled => payload.end(Outcome::Canceled),
             _ => {}
         }
@@ -121,8 +131,12 @@ impl Dispatch<WlDataSource, Arc<Payload>> for State {
 /// Writes the offered bytes to the receiver on a thread of its own, so a slow reader never stalls the pointer.
 fn send(payload: Arc<Payload>, mime: String, fd: OwnedFd) {
     std::thread::spawn(move || {
-        if let Some(bytes) = payload.bytes(&mime) {
-            let _ = File::from(fd).write_all(&bytes);
+        match payload.bytes(&mime) {
+            Some(bytes) => {
+                let wrote = File::from(fd).write_all(&bytes);
+                crate::log!("thumbnail: sent {} bytes as {mime}: {:?}", bytes.len(), wrote.map_err(|e| e.kind()));
+            }
+            None => crate::log!("thumbnail: asked for {mime}, which is not offered"),
         }
     });
 }
@@ -148,10 +162,13 @@ mod tests {
     }
 
     #[test]
-    fn the_first_ending_wins() {
+    fn the_first_ending_wins_but_a_performed_drop_can_still_finish() {
         let p = Payload::new(PathBuf::from("/x"));
         assert_eq!(p.outcome(), Outcome::Running);
+        p.end(Outcome::Performed);
+        assert_eq!(p.outcome(), Outcome::Performed);
         p.end(Outcome::Dropped);
+        assert_eq!(p.outcome(), Outcome::Dropped);
         p.end(Outcome::Canceled);
         assert_eq!(p.outcome(), Outcome::Dropped);
         let q = Payload::new(PathBuf::from("/x"));
