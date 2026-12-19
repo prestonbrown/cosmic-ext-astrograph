@@ -47,6 +47,23 @@ fn walk(transform: Transform, w: i64, h: i64) -> Walk {
     }
 }
 
+/// The upright pixel (x, y) as straight-ordered `[r, g, b, a]` colors, read from `bytes`, which must be a
+/// mapping of `picture` (see [`Picture::map`]). `None` outside the image. Colors are as stored (premultiplied if
+/// the format has alpha), the same as [`to_rgb`].
+pub fn upright_pixel(picture: &Picture, bytes: &[u8], x: u32, y: u32) -> Option<[u8; 4]> {
+    let (w, h) = picture.upright_size();
+    if x >= w || y >= h {
+        return None;
+    }
+    let walk = walk(picture.transform(), w as i64, h as i64);
+    let px = walk.origin.0 + x as i64 * walk.step_x.0 + y as i64 * walk.step_y.0;
+    let py = walk.origin.1 + x as i64 * walk.step_x.1 + y as i64 * walk.step_y.1;
+    let at = usize::try_from(py * picture.stride() as i64 + px * 4).ok()?;
+    let word = bytes.get(at..at + 4)?;
+    let word = u32::from_le_bytes([word[0], word[1], word[2], word[3]]);
+    Some(decoder(picture.format())(word))
+}
+
 fn convert(picture: &Picture, channels: u8) -> Result<Image, Error> {
     let (w, h) = picture.upright_size();
     let map = picture.map()?;

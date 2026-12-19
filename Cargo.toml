@@ -10,6 +10,7 @@ repository = "https://github.com/prestonbrown/cosmic-ext-astrograph"
 members = [".", "crates/cosmic-shortcuts"]
 
 [dependencies]
+ab_glyph = "0.2"
 anyhow = "1"
 chrono = { version = "0.4", default-features = false, features = ["std", "clock"] }
 cosmic-protocols = { git = "https://github.com/pop-os/cosmic-protocols", rev = "7410f60", default-features = false, features = ["client"] }
@@ -18,8 +19,10 @@ png = "0.18"
 ron = "0.12"
 serde = { version = "1", features = ["derive"] }
 wayland-client = "0.31"
+wayland-cursor = "0.31"
 wayland-protocols = { version = "0.32", features = ["client", "staging", "unstable"] }
 wayland-protocols-wlr = { version = "0.3", features = ["client"] }
+xkbcommon = "0.9"
 
 [profile.release]
 debug = 1

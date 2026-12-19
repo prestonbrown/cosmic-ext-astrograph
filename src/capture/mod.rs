@@ -17,7 +17,7 @@ mod mru;
 mod picture;
 mod state;
 
-pub use convert::{Image, to_rgb, to_rgba};
+pub use convert::{Image, to_rgb, to_rgba, upright_pixel};
 pub use error::Error;
 pub use picture::{Mapping, Picture, PixelFormat, Transform};
 

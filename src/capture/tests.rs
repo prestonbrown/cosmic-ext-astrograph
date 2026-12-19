@@ -421,3 +421,32 @@ fn a_window_is_visible_when_not_minimized_and_on_a_showing_workspace() {
     assert!(!is_visible(false, &[false, false]));
     assert!(!is_visible(false, &[]));
 }
+
+#[test]
+fn upright_pixel_reads_each_letter_through_every_transform() {
+    let cases: [(&[&str], Transform); 8] = [
+        (&["ABC", "DEF"], Transform::Normal),
+        (&["CF", "BE", "AD"], Transform::Rotate90),
+        (&["FED", "CBA"], Transform::Rotate180),
+        (&["DA", "EB", "FC"], Transform::Rotate270),
+        (&["CBA", "FED"], Transform::Flipped),
+        (&["DEF", "ABC"], Transform::Flipped180),
+        (&["AD", "BE", "CF"], Transform::Flipped90),
+        (&["FC", "EB", "DA"], Transform::Flipped270),
+    ];
+    for (rows, transform) in cases {
+        let picture = letters(rows, transform);
+        let map = picture.map().unwrap();
+        for (i, letter) in "ABCDEF".chars().enumerate() {
+            let (x, y) = (i as u32 % 3, i as u32 / 3);
+            let [r, g, b] = rgb_of(letter);
+            assert_eq!(
+                upright_pixel(&picture, map.as_slice(), x, y),
+                Some([r, g, b, 255]),
+                "{transform:?} ({x}, {y})"
+            );
+        }
+        assert_eq!(upright_pixel(&picture, map.as_slice(), 3, 0), None);
+        assert_eq!(upright_pixel(&picture, map.as_slice(), 0, 2), None);
+    }
+}
