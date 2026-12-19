@@ -670,3 +670,40 @@ fn not_now_ends_the_first_run_offer_for_good_and_set_up_binds_the_keys() {
     rig.wait_idle();
     rig.finish();
 }
+
+fn rss_kb(pid: u32) -> u64 {
+    let text = fs::read_to_string(format!("/proc/{pid}/status")).expect("the process is running");
+    text.lines()
+        .find_map(|l| l.strip_prefix("VmRSS:"))
+        .and_then(|v| v.trim().trim_end_matches("kB").trim().parse().ok())
+        .expect("VmRSS")
+}
+
+/// Total CPU time of a process in clock ticks (utime + stime).
+fn cpu_ticks(pid: u32) -> u64 {
+    let text = fs::read_to_string(format!("/proc/{pid}/stat")).expect("the process is running");
+    let after = &text[text.rfind(')').unwrap() + 2..];
+    let f: Vec<&str> = after.split(' ').collect();
+    f[11].parse::<u64>().unwrap() + f[12].parse::<u64>().unwrap()
+}
+
+#[test]
+#[ignore = "needs a nested cosmic-comp: tools/toolbar-check.sh"]
+fn the_idle_service_with_a_warm_overlay_stays_under_50_mb_and_uses_no_cpu() {
+    let mut rig = Rig::start(&answered());
+    // One selection first, so the fonts, icons and rings that a first open creates are counted.
+    rig.open("region");
+    rig.input.send("move 900 500");
+    rig.input.send("wait 0.4");
+    rig.run("cancel");
+    rig.wait_status("idle");
+    std::thread::sleep(Duration::from_secs(3));
+    let pid = rig.svc.id();
+    let (rss, before) = (rss_kb(pid), cpu_ticks(pid));
+    std::thread::sleep(Duration::from_secs(10));
+    let used = cpu_ticks(pid) - before;
+    println!("MEMORY service idle {rss} kB, cpu in 10 s idle: {used} ticks");
+    assert!(rss < 50 * 1024, "{rss} kB");
+    assert!(used <= 2, "{used} ticks of CPU while idle");
+    rig.finish();
+}
