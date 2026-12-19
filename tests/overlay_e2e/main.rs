@@ -136,6 +136,16 @@ impl Run {
     }
 
     fn finish(self) -> (Overlay, Finished) {
+        // A selection that never ends fails the test instead of hanging it.
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while !self.thread.is_finished() {
+            if Instant::now() > deadline {
+                self.abort.abort();
+                self.thread.join().ok();
+                panic!("the selection did not end within 10 s");
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
         let (overlay, result) = self.thread.join().expect("select thread");
         (overlay, result.expect("select"))
     }
@@ -551,6 +561,48 @@ fn abort_ends_the_selection_from_another_thread_and_the_next_one_still_opens() {
     input.send("key esc");
     let (_, done) = run.finish_pair();
     assert_eq!((done.ended, done.outcome), (Ended::Chosen, Outcome::Cancel));
+}
+
+#[test]
+#[ignore = "needs a nested cosmic-comp: tools/overlay-check.sh"]
+fn the_screen_shows_the_frozen_picture_upright_and_dimmed() {
+    set_scale(&screen_name(), 1.0);
+    let _window = fullscreen_pattern(9);
+    let mut input = Input::start();
+    input.send("move 960 540");
+    let mut run = Run::start(overlay(false), region_request());
+    run.wait_pointer(960.0, 540.0);
+    std::thread::sleep(Duration::from_millis(300));
+    let mut capturer = capture::Capturer::connect().expect("connect");
+    let shown = capturer
+        .screens(false)
+        .unwrap()
+        .remove(0)
+        .1
+        .expect("capture");
+    let image = to_rgb(&shown.picture).unwrap();
+    run.abort.abort();
+    run.finish();
+    // The dim layer is black at alpha 102 of 255, so every channel is 60 % of the pattern's. Points far from the
+    // pointer, in all four quadrants and not on a mirror line, so a flipped or rotated picture misses.
+    for (x, y) in [
+        (37, 61),
+        (1801, 77),
+        (53, 991),
+        (1777, 1003),
+        (211, 303),
+        (1500, 200),
+    ] {
+        let i = (y * image.width + x) as usize * 3;
+        let want = pattern(9, x, y).map(|c| (u32::from(c) * 153 / 255) as i32);
+        for (k, want) in want.iter().enumerate() {
+            let got = i32::from(image.data[i + k]);
+            assert!(
+                (got - want).abs() <= 3,
+                "pixel {x},{y} channel {k}: {got} vs {want}"
+            );
+        }
+    }
 }
 
 fn rss_kb(pid: u32) -> u64 {

@@ -10,7 +10,7 @@ screen is saved to Pictures/Screenshots and copied to the clipboard.
 | 1a Core | `geometry`, `select`, `naming`, `save`, `settings` | – | done, merged |
 | 1b Capture | `capture`: screens, windows, pointer, window positions | – | done, merged |
 | 1c Shortcuts | `crates/cosmic-shortcuts` | – | done, merged |
-| 1d Overlay | `overlay`: frozen screen, selection, label, magnifier, window highlight | 1a, 1b | in progress |
+| 1d Overlay | `overlay`: frozen screen, selection, label, magnifier, window highlight | 1a, 1b | built on branch `overlay`, awaiting review |
 | 1e Service | `service`, `client`, `clipboard`, `main`: socket, whole-screen and window captures end to end, RGBA saving, key set-up and removal. Keeps the shortcuts `Receipt` and merges later ones into it | 1a–1c | in progress |
 | 1g Toolbar | Toolbar, Options and timer over the overlay; joins overlay and service; first-run offer | 1d, 1e | |
 | 1f Package | .deb, autostart, icon, speed gate, COSMIC checklist | 1g | |
