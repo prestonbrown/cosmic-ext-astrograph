@@ -45,7 +45,7 @@ mod plan;
 mod selector;
 mod state;
 mod surfaces;
-mod text;
+pub mod text;
 mod theme;
 mod toolbar;
 mod windows;
