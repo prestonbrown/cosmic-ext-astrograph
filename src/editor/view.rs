@@ -37,8 +37,7 @@ impl Viewport {
     pub fn scale(&self, pic_w: u32, pic_h: u32) -> f32 {
         let fit = ((self.width - 2.0 * self.margin) / pic_w as f32)
             .min((self.height - 2.0 * self.margin) / pic_h as f32)
-            .min(1.0)
-            .max(0.01);
+            .clamp(0.01, 1.0);
         (fit * self.zoom).clamp(0.01, MAX_SCALE)
     }
 
