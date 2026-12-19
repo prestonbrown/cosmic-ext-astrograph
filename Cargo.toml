@@ -38,6 +38,7 @@ xkbcommon = "0.9"
 # Software renderer only: the GPU renderer starts later and uses more memory.
 libcosmic = { git = "https://github.com/pop-os/libcosmic.git", default-features = false, features = ["winit", "wayland", "tokio", "multi-window"] }
 image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp", "gif"] }
+tokio = { version = "1", features = ["rt"] }
 resvg = { version = "0.45", default-features = false }
 
 [profile.release]

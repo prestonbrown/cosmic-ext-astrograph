@@ -948,6 +948,7 @@ dependencies = [
  "ron",
  "serde",
  "tempfile",
+ "tokio",
  "wayland-client",
  "wayland-cursor",
  "wayland-protocols",
