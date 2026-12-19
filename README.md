@@ -3,8 +3,8 @@
 Screenshots for the COSMIC desktop. It takes a picture of a region, a window or a whole
 screen, saves it as a PNG and copies it to the clipboard.
 
-This is an early version (0.1.0). It has been tested in a nested COSMIC compositor and not yet
-on many real desktops.
+This is an early version (0.1.0). So far it has only been tested in a nested COSMIC
+compositor, not on a real desktop.
 
 ![A region selected over a frozen screen, with the toolbar below it](docs/images/region.png)
 
