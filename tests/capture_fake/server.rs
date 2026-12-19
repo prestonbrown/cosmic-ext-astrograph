@@ -57,6 +57,8 @@ pub struct OutputSpec {
     /// Logical x, y, width, height.
     pub logical: (i32, i32, i32, i32),
     pub behavior: Behavior,
+    /// Never sends the logical position and size, as an output still being set up.
+    pub withhold_logical: bool,
 }
 
 pub enum Command {
@@ -315,10 +317,12 @@ impl Dispatch<ZxdgOutputManagerV1, ()> for Server {
             let name = output.data::<String>().cloned().unwrap_or_default();
             let xdg = init.init(id, name.clone());
             if let Some(o) = state.outputs.iter_mut().find(|o| o.spec.name == name) {
-                let (x, y, w, h) = o.spec.logical;
-                xdg.logical_position(x, y);
-                xdg.logical_size(w, h);
-                xdg.done();
+                if !o.spec.withhold_logical {
+                    let (x, y, w, h) = o.spec.logical;
+                    xdg.logical_position(x, y);
+                    xdg.logical_size(w, h);
+                    xdg.done();
+                }
                 o.xdg.push(xdg);
             }
         }

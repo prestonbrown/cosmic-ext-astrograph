@@ -21,6 +21,7 @@ fn spec(
         pixels,
         logical,
         behavior,
+        withhold_logical: false,
     }
 }
 
@@ -153,6 +154,24 @@ fn a_screen_that_fails_does_not_stop_the_others() {
     wait_until("the server to see every object destroyed", || {
         fake.live.total() == 0
     });
+}
+
+#[test]
+fn a_screen_without_its_logical_size_reports_not_ready_and_the_others_return() {
+    let mut unready = spec("unready", (64, 32), (64, 0, 64, 32), picture(0x66));
+    unready.withhold_logical = true;
+    let (fake, mut capturer) = connect(
+        vec![spec("ok", (64, 32), (0, 0, 64, 32), picture(0x44)), unready],
+        FULL,
+    );
+    let results: std::collections::HashMap<_, _> =
+        capturer.screens(false).unwrap().into_iter().collect();
+    assert!(results["ok"].is_ok());
+    assert_eq!(
+        results["unready"].as_ref().unwrap_err(),
+        &Error::ScreenNotReady
+    );
+    wait_until("no leftovers", || fake.live.total() == 0);
 }
 
 #[test]

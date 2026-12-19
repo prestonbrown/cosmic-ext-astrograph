@@ -363,6 +363,8 @@ fn scale_is_the_pixel_to_logical_ratio_to_the_nearest_120th() {
     // 3440 / 1.5 = 2293.33 is reported as 2293; the ratio 1.50022 is still 1.5.
     assert_eq!(scale_of(3440, 2293.0), 1.5);
     assert_eq!(scale_of(3840, 1920.0), 2.0);
+    // 4/3 is 160 steps of 1/120, not 133 steps of 1/100.
+    assert_eq!(scale_of(1920, 1440.0), 160.0 / 120.0);
     assert_eq!(scale_of(100, 0.0), 1.0);
 }
 
