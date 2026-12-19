@@ -30,6 +30,7 @@ the original. Copy text and Pin are later items.
 | 3c Session | `editor/session`, `view`, `chrome`: pointer and key input to marks, zoom and pan, frame for the window, save | done |
 | 3d Window | `crates/editor`: libcosmic window, own package and program; `edit` starts it | done |
 | 3e Package | `just install`, editor desktop entry ("Open with", hidden from the app list), deb check | done |
+| 3g Polish | text editing (`editor/textedit`), per-tool styles sized from the picture, device-pixel canvas, fit margin, JPEG orientation | done |
 | 3f Check | `tools/editor-check.sh`: marks, close prompt, errors, 600 and 1200 px, light and dark, pointer-to-redraw timing in vdesk | done |
 
 Interfaces and decisions:
