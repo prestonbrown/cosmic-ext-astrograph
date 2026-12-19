@@ -727,11 +727,8 @@ impl Overlay {
                         y,
                         serial,
                     } => {
-                        let Some(screen) = session
-                            .screens
-                            .iter()
-                            .position(|s| s.surface_id() == surface)
-                        else {
+                        let ids: Vec<_> = session.screens.iter().map(|s| s.surface_id()).collect();
+                        let Some(screen) = index_of(&ids, &surface) else {
                             continue;
                         };
                         inside = true;
@@ -1197,6 +1194,11 @@ impl Overlay {
     }
 }
 
+/// The index of the screen whose surface the pointer entered.
+fn index_of<T: PartialEq>(surfaces: &[T], entered: &T) -> Option<usize> {
+    surfaces.iter().position(|s| s == entered)
+}
+
 /// Sleeps until `fd` is readable or `timeout` passes.
 fn wait_fd(fd: std::os::fd::RawFd, timeout: Duration) {
     let mut poll = libc::pollfd {
@@ -1248,6 +1250,13 @@ pub(crate) fn log(message: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_pointer_entering_a_surface_means_that_surfaces_screen() {
+        assert_eq!(index_of(&[10, 20, 30], &30), Some(2));
+        assert_eq!(index_of(&[10, 20, 30], &20), Some(1));
+        assert_eq!(index_of(&[10, 20, 30], &99), None);
+    }
 
     #[test]
     fn overlay_and_abort_handle_can_move_between_threads() {

@@ -174,6 +174,25 @@ impl Chooser {
     }
 }
 
+/// Whether a capture error means the connection to the compositor cannot be used again.
+fn connection_is_broken(e: &capture::Error) -> bool {
+    matches!(
+        e,
+        capture::Error::Connection(_) | capture::Error::TimedOut | capture::Error::Connect(_)
+    )
+}
+
+/// Whether a selection that ended because a screen came or went opens again, after `attempt` earlier tries.
+fn reopens(ended: &Ended, attempt: u32) -> bool {
+    *ended == Ended::ScreensChanged && attempt < SCREEN_CHANGE_RETRIES
+}
+
+/// Whether the frozen picture is not the one to save: a timer has run since it was taken, or the pointer option
+/// changed from what the picture was captured with.
+fn picture_is_stale(timer_seconds: u32, captured_with_pointer: bool, wants_pointer: bool) -> bool {
+    timer_seconds > 0 || captured_with_pointer != wants_pointer
+}
+
 /// The settings now on disk, or `fallback` when they cannot be read. A selection that opens again uses the
 /// options the user changed in the toolbar since the first opening.
 fn latest_settings(path: &Path, fallback: &Settings) -> Settings {
@@ -478,10 +497,7 @@ impl Worker {
 
     /// Forgets a connection that broke so the next request opens a new one.
     fn drop_if_broken(&mut self, e: &capture::Error) {
-        if matches!(
-            e,
-            capture::Error::Connection(_) | capture::Error::TimedOut | capture::Error::Connect(_)
-        ) {
+        if connection_is_broken(e) {
             self.overlay = None;
         }
     }
@@ -565,9 +581,7 @@ impl Worker {
             };
             let result = overlay.select_with(&request, &mut host);
             match result {
-                Ok(done)
-                    if done.ended == Ended::ScreensChanged && attempt < SCREEN_CHANGE_RETRIES =>
-                {
+                Ok(done) if reopens(&done.ended, attempt) => {
                     attempt += 1;
                     crate::log!("a screen came or went while opening; opening again");
                 }
@@ -617,7 +631,6 @@ impl Worker {
         }
         let overlay = self.overlay.as_mut().expect("connected");
         let seconds = options.timer.seconds();
-        let pointer_changed = options.show_pointer != request.pointer;
         let (screen_index, window_screen) = match &outcome {
             Outcome::Region { screen, .. } | Outcome::Screen { screen, .. } => {
                 (Some(*screen), None)
@@ -646,7 +659,7 @@ impl Worker {
             }
         }
         if let Some(i) = screen_index
-            && (seconds > 0 || pointer_changed)
+            && picture_is_stale(seconds, request.pointer, options.show_pointer)
         {
             screens = recapture(overlay, screens, i, options.show_pointer)?;
         }
@@ -791,6 +804,34 @@ mod tests {
         handle.abort();
         a.begin(handle.clone());
         assert!(!handle.is_set());
+    }
+
+    #[test]
+    fn a_timer_or_a_changed_pointer_option_means_a_new_picture() {
+        assert!(!picture_is_stale(0, false, false));
+        assert!(!picture_is_stale(0, true, true));
+        assert!(picture_is_stale(3, false, false));
+        assert!(picture_is_stale(3, true, true));
+        assert!(picture_is_stale(0, false, true));
+        assert!(picture_is_stale(0, true, false));
+    }
+
+    #[test]
+    fn a_screen_change_reopens_the_selection_a_limited_number_of_times() {
+        assert!(reopens(&Ended::ScreensChanged, 0));
+        assert!(reopens(&Ended::ScreensChanged, SCREEN_CHANGE_RETRIES - 1));
+        assert!(!reopens(&Ended::ScreensChanged, SCREEN_CHANGE_RETRIES));
+        assert!(!reopens(&Ended::Aborted, 0));
+        assert!(!reopens(&Ended::Chosen, 0));
+    }
+
+    #[test]
+    fn only_errors_of_the_connection_itself_discard_it() {
+        assert!(connection_is_broken(&capture::Error::Connection("x".into())));
+        assert!(connection_is_broken(&capture::Error::TimedOut));
+        assert!(connection_is_broken(&capture::Error::Connect("x".into())));
+        assert!(!connection_is_broken(&capture::Error::Refused));
+        assert!(!connection_is_broken(&capture::Error::ScreenNotReady));
     }
 
     #[test]
