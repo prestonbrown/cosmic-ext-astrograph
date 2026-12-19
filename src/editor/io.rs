@@ -70,7 +70,7 @@ pub fn open(path: &Path) -> Result<Picture, OpenError> {
         Ok(_) => Format::Other,
         Err(_) => return Err(OpenError::NotAPicture),
     };
-    let decoded = image::load_from_memory(&bytes).map_err(|_| OpenError::NotAPicture)?;
+    let decoded = decode_upright(&bytes).ok_or(OpenError::NotAPicture)?;
     let (width, height) = (decoded.width(), decoded.height());
     let (channels, data) = if decoded.color().has_alpha() {
         (4, decoded.into_rgba8().into_raw())
@@ -90,6 +90,21 @@ pub fn open(path: &Path) -> Result<Picture, OpenError> {
         format,
         color_chunks,
     })
+}
+
+/// Decodes a picture and turns it the way its orientation tag says, so what is shown and saved is upright.
+fn decode_upright(bytes: &[u8]) -> Option<image::DynamicImage> {
+    use image::ImageDecoder;
+    let reader = image::ImageReader::new(io::Cursor::new(bytes))
+        .with_guessed_format()
+        .ok()?;
+    let mut decoder = reader.into_decoder().ok()?;
+    let orientation = decoder.orientation().ok();
+    let mut img = image::DynamicImage::from_decoder(decoder).ok()?;
+    if let Some(o) = orientation {
+        img.apply_orientation(o);
+    }
+    Some(img)
 }
 
 fn plain(e: &io::Error) -> String {
@@ -289,6 +304,54 @@ mod tests {
             (Format::Jpeg, 16, 16)
         );
         assert!(back.data.iter().all(|v| (118..=122).contains(v)));
+    }
+
+    /// A JPEG whose Exif orientation tag is `value`, 4 px wide and 2 px tall: the left half red, the right blue.
+    fn oriented_jpeg(value: u8) -> Vec<u8> {
+        let mut pic = rgb(4, 2, Format::Jpeg);
+        for (i, px) in pic.data.chunks_mut(3).enumerate() {
+            px.copy_from_slice(if i % 4 < 2 {
+                &[250, 0, 0]
+            } else {
+                &[0, 0, 250]
+            });
+        }
+        let plain = encode(&pic).unwrap();
+        let mut exif = b"Exif\0\0MM\0*\0\0\0\x08\0\x01\x01\x12\0\x03\0\0\0\x01\0".to_vec();
+        exif.extend([value, 0, 0, 0, 0, 0]);
+        let mut out = plain[..2].to_vec();
+        out.extend([0xFF, 0xE1]);
+        out.extend(((exif.len() + 2) as u16).to_be_bytes());
+        out.extend(exif);
+        out.extend(&plain[2..]);
+        out
+    }
+
+    #[test]
+    fn a_jpeg_with_an_orientation_tag_opens_upright_and_saves_upright() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("a.jpg");
+        // Tag 6: the stored picture must be turned 90 degrees clockwise to be upright, so 4x2 becomes 2x4 with
+        // the red half on top.
+        fs::write(&path, oriented_jpeg(6)).unwrap();
+        let pic = open(&path).unwrap();
+        assert_eq!((pic.width, pic.height), (2, 4));
+        let top = &pic.data[..3];
+        let bottom = &pic.data[pic.data.len() - 3..];
+        assert!(top[0] > 200 && top[2] < 50, "top is red: {top:?}");
+        assert!(
+            bottom[2] > 200 && bottom[0] < 50,
+            "bottom is blue: {bottom:?}"
+        );
+        fs::write(&path, encode(&pic).unwrap()).unwrap();
+        let again = open(&path).unwrap();
+        assert_eq!((again.width, again.height), (2, 4));
+        // Tag 1 and no tag leave the picture as stored.
+        fs::write(&path, oriented_jpeg(1)).unwrap();
+        assert_eq!(
+            (open(&path).unwrap().width, open(&path).unwrap().height),
+            (4, 2)
+        );
     }
 
     #[test]
