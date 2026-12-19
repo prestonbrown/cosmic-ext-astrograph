@@ -225,8 +225,8 @@ still fail or be too slow, so each candidate is timed at the recording's size an
 integrated AMD GPU here manages about 30 fps at 3440×1440, and 60 at 1600×900.
 
 **H.264 stops at 4096 pixels wide** on both GPUs here, so a 5120×2160 screen can't be recorded in it at full size.
-H.265 and AV1 on the NVIDIA card accepted that size in a test with a synthetic picture; speed wasn't settled. See Open
-questions.
+H.265 and AV1 on the NVIDIA card accepted that size in a test with a synthetic picture; speed wasn't settled. Wider recordings are scaled down to
+4096 (see Decisions).
 
 - The encoder starts during the countdown, because its first 0.2 s loses frames.
 - Stopping repeats the last picture. Otherwise a recording of a still screen comes out too short.
@@ -263,7 +263,7 @@ libcosmic was measured too. It draws a full-screen interface buffer on every mov
 - **Window capture**: start from Faro's `wayland_client/capture.rs`.
 - **Custom shortcuts file**: Previewer's `quick_preview/shortcut.rs` already edits it safely and refuses taken
   keys. Sextant has its own code for system actions. Astrograph needs both and would be
-  the third copy, so this moves to a small shared crate (see Open questions).
+  the third copy, so this is a small crate (see Decisions).
 
 ### With the rest of the family
 
@@ -364,19 +364,18 @@ Each ends in something usable.
 | **M4: record** | Screen, region, window; sound; stop; crash-safe files |
 | **M5: finish clips** | Trim, GIF. **Release 2** |
 
-## Open questions
+## Decisions
 
-1. **Does releasing the drag take the picture at once, or leave a box to adjust?**
-   Recommended: at once, like ⌘⇧4. A video region always leaves the box.
-2. **Copy every still to the clipboard as well as saving it?** The Mac does one or the other.
-   Recommended: yes, both. The cost is that clipboard history keeps the unredacted picture.
-3. **Where should files go?** The Mac uses the desktop. Recommended: `Pictures/Screenshots`.
-4. **Where does the shared shortcuts code live?** Previewer is public and Sextant isn't yet.
-   Recommended: a small public crate in its own repo, moved out of Previewer.
-5. **One app for photo and video, or two?** Recommended: one, with recording as release 2.
+Made by Preston on 2026-12-18.
 
-6. **What happens when the recording is wider than 4096 pixels?** Recommended: scale it down to 4096 wide and keep H.264,
-   because it plays everywhere. Options offers full size in H.265.
+1. Releasing the drag takes the picture at once. A video region leaves the box to adjust.
+2. Every still is saved and also copied to the clipboard. Clipboard history then keeps the unredacted picture.
+3. Files go to `Pictures/Screenshots`.
+4. One app for photo and video, with recording as release 2.
+5. A recording wider than 4096 pixels is scaled down to 4096 and stays H.264. Options offers full size in H.265.
+
+The shared shortcuts code starts as `crates/cosmic-shortcuts` in this repository. Whether it becomes its own public crate,
+with Previewer and Sextant using it, is decided later.
 
 ## Sources
 
