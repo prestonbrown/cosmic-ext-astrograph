@@ -235,12 +235,19 @@ fn points_bounds(pts: &[Pt]) -> Rect {
 }
 
 /// Everything that is saved: the marks, back to front, and the crop.
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default)]
 pub struct Doc {
     pub marks: Vec<Mark>,
     /// The part of the picture to keep. `None` keeps all of it.
     pub crop: Option<Rect>,
     next_id: u32,
+}
+
+/// Two documents are equal when they would save the same picture; the id counter is not compared.
+impl PartialEq for Doc {
+    fn eq(&self, other: &Doc) -> bool {
+        self.marks == other.marks && self.crop == other.crop
+    }
 }
 
 impl Doc {

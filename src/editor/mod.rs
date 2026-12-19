@@ -3,6 +3,7 @@
 //!
 //! Coordinates are picture pixels (`f32`, origin top left) unless a function says otherwise.
 
+pub mod chrome;
 pub mod constrain;
 pub mod history;
 pub mod hit;
@@ -10,6 +11,8 @@ pub mod io;
 pub mod keys;
 pub mod marks;
 pub mod render;
+pub mod session;
+pub mod view;
 
 pub use history::History;
 pub use marks::{Doc, Mark, Pt, Rect, Shape, Style};
