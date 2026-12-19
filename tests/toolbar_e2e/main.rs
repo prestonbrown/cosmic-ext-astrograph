@@ -320,6 +320,46 @@ fn a_window_opened_just_before_screen_is_always_the_active_one() {
     terminate(&mut svc);
 }
 
+#[test]
+#[ignore = "needs a nested cosmic-comp: tools/toolbar-check.sh"]
+fn a_window_that_opens_while_selecting_can_be_clicked() {
+    let mut s = Scratch::new();
+    s.set_settings(&answered());
+    let mut svc = s.serve();
+    let mut input = Input::start();
+    let status = |s: &Scratch| text(&s.cli(&["status"]).stdout).trim().to_owned();
+    let out = s.cli(&["window"]);
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while s.log().matches("0 windows offered").count() < 1 {
+        assert!(Instant::now() < deadline, "{}", s.log());
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let window = TestWindow::open(Options {
+        seed: SEED,
+        fullscreen: true,
+        alpha: false,
+    });
+    window.wait_drawn(None);
+    // The open selection finds the window by itself.
+    std::thread::sleep(Duration::from_millis(1200));
+    input.send("move 600 500");
+    input.send("wait 0.3");
+    input.send("down");
+    input.send("up");
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while s.shots().is_empty() {
+        assert!(Instant::now() < deadline, "{}", s.log());
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while status(&s) != "idle" {
+        assert!(Instant::now() < deadline, "{}", s.log());
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    terminate(&mut svc);
+}
+
 /// How many windows the last selection offered, from the log.
 fn windows_offered(log: &str) -> Option<usize> {
     log.lines()
