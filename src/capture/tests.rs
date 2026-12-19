@@ -398,3 +398,24 @@ fn the_screen_with_most_of_the_window_wins() {
         0.0
     );
 }
+
+#[test]
+fn the_largest_weight_wins_and_the_first_of_equals() {
+    assert_eq!(
+        largest([("a", 1.0), ("b", 3.0), ("c", 2.0)].into_iter()),
+        Some("b")
+    );
+    assert_eq!(largest([("a", 2.0), ("b", 2.0)].into_iter()), Some("a"));
+    assert_eq!(largest(std::iter::empty::<(&str, f64)>()), None);
+    // A window with nothing visible on any screen still has a screen: the first.
+    assert_eq!(largest([("a", 0.0), ("b", 0.0)].into_iter()), Some("a"));
+}
+
+#[test]
+fn a_window_is_visible_when_not_minimized_and_on_a_showing_workspace() {
+    assert!(is_visible(false, &[true]));
+    assert!(is_visible(false, &[false, true]));
+    assert!(!is_visible(true, &[true]));
+    assert!(!is_visible(false, &[false, false]));
+    assert!(!is_visible(false, &[]));
+}

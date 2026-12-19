@@ -178,12 +178,12 @@ impl Capturer {
             let Some(identifier) = &toplevel.identifier else {
                 continue;
             };
-            if toplevel.minimized
-                || !toplevel
-                    .workspaces
-                    .iter()
-                    .any(|w| self.state.workspace_active(w))
-            {
+            let on_workspace: Vec<bool> = toplevel
+                .workspaces
+                .iter()
+                .map(|w| self.state.workspace_active(w))
+                .collect();
+            if !is_visible(toplevel.minimized, &on_workspace) {
                 continue;
             }
             let Some((output, rect)) = best_screen(toplevel.geometry.as_slice(), &self.state)
@@ -374,25 +374,34 @@ fn scale_of(pixels: u32, logical_width: f64) -> f64 {
     (pixels as f64 / logical_width * 120.0).round() / 120.0
 }
 
+/// Whether a window is on screen: not minimized, and on at least one workspace that is showing.
+/// `workspaces_active` holds one entry per workspace the window is on.
+fn is_visible(minimized: bool, workspaces_active: &[bool]) -> bool {
+    !minimized && workspaces_active.iter().any(|active| *active)
+}
+
 /// The screen showing the largest part of a window, with the window's rectangle on it.
 fn best_screen<'a>(
     geometry: &[(u32, Rect)],
     state: &'a State,
 ) -> Option<(&'a state::Output, Rect)> {
-    let mut best: Option<(&state::Output, Rect, f64)> = None;
-    for (global, rect) in geometry {
-        let Some(output) = state.outputs.iter().find(|o| o.global == *global) else {
-            continue;
-        };
-        let Some(logical) = output.logical else {
-            continue;
-        };
-        let visible = overlap(rect, logical.w, logical.h);
-        if best.as_ref().is_none_or(|(_, _, a)| visible > *a) {
-            best = Some((output, *rect, visible));
+    let candidates = geometry.iter().filter_map(|(global, rect)| {
+        let output = state.outputs.iter().find(|o| o.global == *global)?;
+        let logical = output.logical?;
+        Some(((output, *rect), overlap(rect, logical.w, logical.h)))
+    });
+    largest(candidates)
+}
+
+/// The item with the greatest weight; the first of equals.
+fn largest<T>(candidates: impl Iterator<Item = (T, f64)>) -> Option<T> {
+    let mut best: Option<(T, f64)> = None;
+    for (item, weight) in candidates {
+        if best.as_ref().is_none_or(|(_, w)| weight > *w) {
+            best = Some((item, weight));
         }
     }
-    best.map(|(o, r, _)| (o, r))
+    best.map(|(item, _)| item)
 }
 
 /// Area of `rect` inside a screen of `w` by `h` at the origin.
