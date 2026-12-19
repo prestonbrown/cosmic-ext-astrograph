@@ -1,6 +1,6 @@
 #!/bin/bash
 # service-check.sh: the end-to-end service tests inside a nested cosmic-comp, then timings and idle numbers at two
-# screen sizes. Exits non-zero if the compositor or a tool is missing, a test fails, or fewer tests ran than exist.
+# screen sizes. With ONLY_TIMING=1 only the screen-saved timing at the two large sizes runs (tools/speed-gate.sh). Exits non-zero if the compositor or a tool is missing, a test fails, or fewer tests ran than exist.
 set -u
 cd "$(dirname "$0")/.." || exit 1
 ROOT=$PWD
@@ -41,21 +41,23 @@ start() {
   kill -0 "$(head -1 "$V/pids")" 2> /dev/null || fail "cosmic-comp is not running (see $V/comp.log)"
 }
 
-start 1920x1080
-echo "uptime before: $(uptime)"
 EXPECT=$((TOTAL - TIMING))
-OUT=$("$ROOT/tools/nest.sh" in "$BIN" --ignored --test-threads=1 --skip timing_ --nocapture 2>&1)
-STATUS=$?
-echo "$OUT" | grep -v '^20[0-9][0-9]-' | tail -30
-PASSED=$(echo "$OUT" | grep -o '[0-9]* passed' | tail -1 | cut -d' ' -f1)
-[ "$STATUS" -eq 0 ] || fail "end-to-end tests failed"
-[ "${PASSED:-0}" -eq "$EXPECT" ] || fail "expected $EXPECT end-to-end tests to pass, $PASSED did"
+if [ -z "${ONLY_TIMING:-}" ]; then
+  start 1920x1080
+  echo "uptime before: $(uptime)"
+  OUT=$("$ROOT/tools/nest.sh" in "$BIN" --ignored --test-threads=1 --skip timing_ --nocapture 2>&1)
+  STATUS=$?
+  echo "$OUT" | grep -v '^20[0-9][0-9]-' | tail -30
+  PASSED=$(echo "$OUT" | grep -o '[0-9]* passed' | tail -1 | cut -d' ' -f1)
+  [ "$STATUS" -eq 0 ] || fail "end-to-end tests failed"
+  [ "${PASSED:-0}" -eq "$EXPECT" ] || fail "expected $EXPECT end-to-end tests to pass, $PASSED did"
+fi
 
 for size in 3440x1440 5120x2160; do
   start $size
   echo "uptime before $size: $(uptime)"
   FILTER=timing_screen
-  [ "$size" = 3440x1440 ] && FILTER=timing_
+  [ "$size" = 3440x1440 ] && [ -z "${ONLY_TIMING:-}" ] && FILTER=timing_
   OUT=$("$ROOT/tools/nest.sh" in "$BIN" --ignored --test-threads=1 $FILTER --nocapture 2>&1)
   STATUS=$?
   echo "$OUT" | grep -E 'TIMING|uptime|panicked|FAILED'
@@ -63,4 +65,4 @@ for size in 3440x1440 5120x2160; do
   echo "$OUT" | grep -q "TIMING" || fail "no timing line at $size"
   echo "uptime after $size: $(uptime)"
 done
-echo "service-check: ok ($EXPECT end-to-end tests, timings at 2 sizes)"
+echo "service-check: ok (${ONLY_TIMING:+timings only, }$EXPECT end-to-end tests, timings at 2 sizes)"

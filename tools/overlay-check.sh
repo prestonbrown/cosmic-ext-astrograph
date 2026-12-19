@@ -1,7 +1,8 @@
 #!/bin/bash
 # overlay-check.sh: the overlay's end-to-end tests inside a nested cosmic-comp with synthetic input sent to the
 # virtual desktop around it, then opens, moves and memory at two screen sizes. A missing tool, a failed test or
-# fewer tests than exist is a failure.
+# fewer tests than exist is a failure. With ONLY_TIMING=1 only the timings at the two large sizes run
+# (tools/speed-gate.sh).
 set -u
 cd "$(dirname "$0")/.." || exit 1
 ROOT=$PWD
@@ -45,16 +46,18 @@ env_for() {   # $1 = WxH
   echo "ASTROGRAPH_COMP_PID=$COMP_PID OVERLAY_VINPUT_SOCKET=$V/vinput.sock OVERLAY_OUTER_SIZE=$1"
 }
 
-start 1920x1080
-echo "load before: $(cut -d' ' -f1-3 /proc/loadavg)"
 EXPECT=$((TOTAL - TIMING))
-OUT=$(EXTRA="$(env_for 1920x1080)" "$ROOT/tools/nest.sh" in "$BIN" --ignored --test-threads=1 --skip timing --nocapture 2>&1)
-STATUS=$?
-echo "$OUT" | grep -E '^(test |MEMORY|test result)|panicked|FAILED' | tail -40
-PASSED=$(echo "$OUT" | grep -o '[0-9]* passed' | tail -1 | cut -d' ' -f1)
-[ "$STATUS" -eq 0 ] || { echo "$OUT" | tail -40; fail "end-to-end tests failed"; }
-[ "${PASSED:-0}" -eq "$EXPECT" ] || fail "expected $EXPECT end-to-end tests to pass, ${PASSED:-0} did"
-"$ROOT/tools/nest.sh" in cosmic-randr list 2> /dev/null | grep -q 'Scale: .*100%' || fail "the output scale was not restored"
+if [ -z "${ONLY_TIMING:-}" ]; then
+  start 1920x1080
+  echo "load before: $(cut -d' ' -f1-3 /proc/loadavg)"
+  OUT=$(EXTRA="$(env_for 1920x1080)" "$ROOT/tools/nest.sh" in "$BIN" --ignored --test-threads=1 --skip timing --nocapture 2>&1)
+  STATUS=$?
+  echo "$OUT" | grep -E '^(test |MEMORY|test result)|panicked|FAILED' | tail -40
+  PASSED=$(echo "$OUT" | grep -o '[0-9]* passed' | tail -1 | cut -d' ' -f1)
+  [ "$STATUS" -eq 0 ] || { echo "$OUT" | tail -40; fail "end-to-end tests failed"; }
+  [ "${PASSED:-0}" -eq "$EXPECT" ] || fail "expected $EXPECT end-to-end tests to pass, ${PASSED:-0} did"
+  "$ROOT/tools/nest.sh" in cosmic-randr list 2> /dev/null | grep -q 'Scale: .*100%' || fail "the output scale was not restored"
+fi
 
 for size in 3440x1440 5120x2160; do
   start $size
@@ -66,4 +69,4 @@ for size in 3440x1440 5120x2160; do
   echo "$OUT" | grep -q "TIMING ${size}" || fail "no timing line for $size"
   echo "load after $size: $(cut -d' ' -f1-3 /proc/loadavg)"
 done
-echo "overlay-check: ok ($EXPECT end-to-end tests, 2 timings)"
+echo "overlay-check: ok (${ONLY_TIMING:+timings only, }$EXPECT end-to-end tests, 2 timings)"
