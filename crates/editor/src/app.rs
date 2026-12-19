@@ -52,6 +52,8 @@ pub enum Message {
     SaveAsConfirm,
     Copied(Result<(), String>),
     Pasted(Option<String>),
+    /// The compositor's scale for the window.
+    WindowScale(f32),
     CloseRequested,
     CloseSave,
     CloseDiscard,
@@ -76,6 +78,8 @@ pub struct Banner {
 
 pub struct App {
     core: Core,
+    /// Device pixels per logical pixel from the compositor; the interface's own zoom comes on top.
+    window_scale: f32,
     pub session: Option<Session>,
     pub open_error: Option<String>,
     pub handle: Option<Handle>,
@@ -147,8 +151,13 @@ fn notice_marker() -> Option<PathBuf> {
 
 impl App {
     fn refresh(&mut self) {
+        let scale = self.window_scale * self.core.scale_factor();
         if let Some(s) = &mut self.session {
+            s.set_scale(scale);
             let (w, h, data) = s.frame();
+            if self.trace {
+                eprintln!("{} frame {w}x{h} at scale {scale}", stamp());
+            }
             self.handle = Some(Handle::from_rgba(w, h, data));
         }
     }
@@ -348,6 +357,7 @@ impl Application for App {
         };
         let app = App {
             core,
+            window_scale: 1.0,
             session,
             open_error,
             handle: None,
@@ -401,7 +411,13 @@ impl Application for App {
                 if let (Some(s), None) = (&mut self.session, &self.dialog) {
                     let m = self.mods;
                     match i {
-                        Input::Resized(sz) => s.resize(sz.width, sz.height),
+                        Input::Resized(sz) => {
+                            s.resize(sz.width, sz.height);
+                            if let Some(id) = self.core.main_window_id() {
+                                task = cosmic::iced::window::scale_factor(id)
+                                    .map(|f| cosmic::Action::App(Message::WindowScale(f)));
+                            }
+                        }
                         Input::Press(p, b) => s.press(p.x, p.y, b),
                         Input::Move(p) => s.motion(p.x, p.y, m),
                         Input::Release(p, _) => s.release(p.x, p.y, m),
@@ -458,6 +474,12 @@ impl Application for App {
                         self.dialog = Some(Dialog::SaveAs(s.path.display().to_string()));
                     }
                 }
+            }
+            Message::WindowScale(f) => {
+                if self.trace {
+                    eprintln!("{} window scale {f}", stamp());
+                }
+                self.window_scale = f;
             }
             Message::Pasted(text) => {
                 if let (Some(s), Some(t)) = (self.session.as_mut(), text) {
@@ -519,6 +541,7 @@ pub fn surface(app: &App) -> Element<'_, Message> {
             .unwrap_or_else(|| Handle::from_rgba(1, 1, vec![0, 0, 0, 0])),
     )
     .content_fit(cosmic::iced::ContentFit::Fill)
+    .filter_method(cosmic::iced::widget::image::FilterMethod::Nearest)
     .width(cosmic::iced::Length::Fill)
     .height(cosmic::iced::Length::Fill);
     Surface::new(image, Message::Input).into()

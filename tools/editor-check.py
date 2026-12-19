@@ -17,7 +17,7 @@ import time
 import zlib
 
 BIN, WORK, SHOTS = sys.argv[1], sys.argv[2], sys.argv[3]
-SCENARIOS = sys.argv[4:] or ["marks", "close", "narrow", "perf"]
+SCENARIOS = sys.argv[4:] or ["marks", "close", "narrow", "perf", "scale"]
 HERE = os.path.dirname(os.path.abspath(__file__))
 NAME = os.environ.get("VDESK_NAME", "astroedit")
 RUN = f"/run/user/{os.getuid()}/vdesk-{NAME}"
@@ -429,6 +429,54 @@ def scenario_perf():
             check(p95 <= 16.0, f"p95 {p95} ms is within 16 ms")
     finally:
         rig.stop()
+
+
+def write_stripes(path, w, h):
+    """A picture whose left half is 1 px black and white vertical stripes: any resampling turns them gray."""
+    import struct
+    import zlib
+    rows = b""
+    for y in range(h):
+        row = bytearray()
+        for x in range(w):
+            v = 0 if x % 2 == 0 else 255
+            row += bytes((v, v, v)) if x < w // 2 else bytes((0x40, 0x80, 0xc0))
+        rows += b"\0" + bytes(row)
+
+    def chunk(kind, data):
+        c = struct.pack(">I", len(data)) + kind + data
+        return c + struct.pack(">I", zlib.crc32(kind + data))
+    png = (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 2, 0, 0, 0))
+           + chunk(b"IDAT", zlib.compress(rows)) + chunk(b"IEND", b""))
+    open(path, "wb").write(png)
+
+
+def scenario_scale():
+    print("== scale", flush=True)
+    d = os.path.join(WORK, "scale")
+    os.makedirs(d, exist_ok=True)
+    path = os.path.join(d, "stripes.png")
+    write_stripes(path, 400, 300)
+    for factor in ("1.5", "1.25"):
+        rig = Rig((1200, 800))
+        try:
+            sh("vdesk", "sh", "swaymsg", "output", "*", "scale", factor)
+            time.sleep(0.5)
+            rig.launch(path)
+            shot = rig.shot(f"scale-{factor}.png")
+            w, h, ch, rows = read_png(shot)
+            # Find a row inside the picture and look at the longest run of stripe pixels in it.
+            y = h // 2
+            pure = [x for x in range(w) if rows[y][x * ch] in (0, 255)]
+            exact = len(pure)
+            # Inside the striped span every pixel must be pure.
+            grays = [x for x in range(min(pure), max(pure) + 1) if rows[y][x * ch] not in (0, 255)] if pure else [0]
+            print(f"scale {factor}: output {w}x{h}, {exact} pure stripe pixels, {len(grays)} impure pixels inside the striped span of row {y}",
+                  flush=True)
+            check(exact >= 150, f"scale {factor}: the stripes arrive as pure black and white device pixels")
+            check(len(grays) <= 2, f"scale {factor}: no gray from resampling")
+        finally:
+            rig.stop()
 
 
 for name in SCENARIOS:

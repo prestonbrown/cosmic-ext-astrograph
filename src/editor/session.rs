@@ -85,6 +85,8 @@ pub struct Session {
     editing: Option<Editing>,
     last_click: Option<(Instant, Pt)>,
     pub viewport: Viewport,
+    logical: (f32, f32),
+    dpr: f32,
     display: Display,
     font: Text,
     /// Color around the picture.
@@ -97,6 +99,8 @@ impl Session {
         Session {
             path,
             viewport: Viewport::new(pic.width, pic.height),
+            logical: (1.0, 1.0),
+            dpr: 1.0,
             pic,
             doc: Doc::default(),
             history: History::default(),
@@ -118,9 +122,25 @@ impl Session {
         &self.pic
     }
 
+    /// The area's size in logical pixels.
     pub fn resize(&mut self, w: f32, h: f32) {
-        self.viewport.width = w.max(1.0);
-        self.viewport.height = h.max(1.0);
+        self.logical = (w, h);
+        self.apply_size();
+    }
+
+    /// Device pixels per logical pixel. The frame is drawn at device pixels, so a fractional scale shows the
+    /// picture without a second resampling by the compositor; pointer input arrives in logical pixels.
+    pub fn set_scale(&mut self, dpr: f32) {
+        let dpr = dpr.max(0.1);
+        if dpr != self.dpr {
+            self.dpr = dpr;
+            self.apply_size();
+        }
+    }
+
+    fn apply_size(&mut self) {
+        self.viewport.width = (self.logical.0 * self.dpr).round().max(1.0);
+        self.viewport.height = (self.logical.1 * self.dpr).round().max(1.0);
     }
 
     fn view(&self) -> View {
@@ -133,7 +153,7 @@ impl Session {
 
     /// Window pixels per picture pixel, for turning pixel reaches into picture distances.
     fn px(&self, window_px: f32) -> f32 {
-        window_px / self.view().scale
+        window_px * self.dpr / self.view().scale
     }
 
     pub fn dirty(&self) -> bool {
@@ -194,6 +214,18 @@ impl Session {
     // ---- pointer ----
 
     pub fn press(&mut self, x: f32, y: f32, button: Button) {
+        self.press_px(x * self.dpr, y * self.dpr, button);
+    }
+
+    pub fn motion(&mut self, x: f32, y: f32, mods: Mods) {
+        self.motion_px(x * self.dpr, y * self.dpr, mods);
+    }
+
+    pub fn release(&mut self, x: f32, y: f32, mods: Mods) {
+        self.release_px(x * self.dpr, y * self.dpr, mods);
+    }
+
+    fn press_px(&mut self, x: f32, y: f32, button: Button) {
         if button == Button::Middle {
             self.drag = Some(Drag::Pan { last: (x, y) });
             return;
@@ -356,7 +388,7 @@ impl Session {
         });
     }
 
-    pub fn motion(&mut self, x: f32, y: f32, mods: Mods) {
+    fn motion_px(&mut self, x: f32, y: f32, mods: Mods) {
         let p = self.at(x, y);
         let pen_step = self.px(PEN_STEP);
         let (w, h) = (self.pic.width as f32, self.pic.height as f32);
@@ -436,8 +468,8 @@ impl Session {
         }
     }
 
-    pub fn release(&mut self, x: f32, y: f32, mods: Mods) {
-        self.motion(x, y, mods);
+    fn release_px(&mut self, x: f32, y: f32, mods: Mods) {
+        self.motion_px(x, y, mods);
         let min = self.px(MIN_DRAG);
         match self.drag.take() {
             None | Some(Drag::Pan { .. }) | Some(Drag::TextSelect) => {}
@@ -482,8 +514,13 @@ impl Session {
     /// Wheel: zooms around the pointer. `lines` is positive when scrolling up (zoom in).
     pub fn wheel(&mut self, x: f32, y: f32, lines: f32) {
         let factor = 1.15f32.powf(lines.clamp(-10.0, 10.0));
-        self.viewport
-            .zoom_at(x, y, factor, self.pic.width, self.pic.height);
+        self.viewport.zoom_at(
+            x * self.dpr,
+            y * self.dpr,
+            factor,
+            self.pic.width,
+            self.pic.height,
+        );
     }
 
     // ---- keys and commands ----

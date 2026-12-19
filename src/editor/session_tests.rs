@@ -592,3 +592,19 @@ fn clicking_away_from_the_text_being_edited_finishes_it() {
     );
     assert!(s.editing_text());
 }
+
+#[test]
+fn at_a_fractional_scale_the_frame_has_device_pixels_and_input_stays_logical() {
+    let mut s = session(); // 200x100 picture in a 200x100 area
+    s.set_scale(1.5);
+    let (w, h, _) = s.frame();
+    assert_eq!((w, h), (300, 150));
+    // The picture is shown at actual size, 200 device pixels wide in a 300 wide frame, so its left edge is at
+    // device x 50 and top at 25. Logical (50,30)-(100,60) is device (75,45)-(150,90): picture (25,20)-(100,65).
+    s.set_tool(Tool::Rect);
+    drag(&mut s, (50.0, 30.0), (100.0, 60.0), NONE);
+    let Shape::Rect { a, b } = s.doc.marks[0].shape.clone() else {
+        panic!("{:?}", s.doc.marks)
+    };
+    assert_eq!((a.x, a.y, b.x, b.y), (25.0, 20.0, 100.0, 65.0));
+}
