@@ -12,6 +12,8 @@ use crate::service::server::socket_path;
 
 /// How long a new service has to open its socket.
 const START_TIME: Duration = Duration::from_secs(5);
+/// How long a service has to exit after `quit`.
+const STOP_TIME: Duration = Duration::from_secs(5);
 /// How long to wait for an answer. A screen capture answers when the file is saved.
 const ANSWER_TIME: Duration = Duration::from_secs(30);
 
@@ -90,9 +92,33 @@ pub fn send(path: &Path, request: &Request, may_start: bool) -> Outcome {
     }
 }
 
+/// Stops the service and waits until its socket is gone. Does nothing when no service runs.
+pub fn quit(path: &Path) -> i32 {
+    match send(path, &Request::Quit, false) {
+        Outcome::Done(_) => {}
+        Outcome::NotRunning(_) => return 0,
+        Outcome::Refused(t) => {
+            eprintln!("cosmic-ext-astrograph: {t}");
+            return 1;
+        }
+    }
+    let deadline = Instant::now() + STOP_TIME;
+    while UnixStream::connect(path).is_ok() {
+        if Instant::now() > deadline {
+            eprintln!("cosmic-ext-astrograph: the service did not stop");
+            return 1;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    0
+}
+
 /// Runs one client command and returns the process exit code: 0 done, 1 refused, 3 no service.
 pub fn run(request: Request) -> i32 {
     let is_cancel = request == Request::Cancel;
+    if request == Request::Quit {
+        return quit(&socket_path());
+    }
     match send(&socket_path(), &request, true) {
         Outcome::Done(t) => {
             if !t.is_empty() && matches!(request, Request::Status | Request::Screen(_)) {

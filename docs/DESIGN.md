@@ -4,9 +4,9 @@ Astrograph (`cosmic-ext-astrograph`) takes screenshots and screen recordings on 
 desktop, and marks them up. It follows the flow of the macOS Screenshot app. The name is the
 telescope built for taking photographs.
 
-Status: draft for review. Nothing is built. Risks 1, 2 and 4 have been tested on one nested screen; the results are
-folded in below. Full numbers are in `REPORT.md` in the `astrograph-spike-record` (`eaa94ec`) and
-`astrograph-spike-overlay` (`774ca09`) folders.
+Status: release 1 is partly built. Region, window and screen capture, the toolbar, options, the timer, the clipboard
+and the shortcuts exist; the thumbnail, editor and recording do not. Risks 1, 2 and 4 were tested on one nested screen
+with throwaway prototypes; the results are folded in below.
 
 ## Intent
 
@@ -216,7 +216,7 @@ What cosmic-comp offers, read from its source at `c907151` (2026-12-18):
 - cosmic-comp answers at every render. "No damage" means the screen didn't change; that answer's timestamp is
   wrong and is ignored.
 - **Direct capture, not the screencast portal.** The portal shows its own picker every time,
-  and the GStreamer PipeWire plugin isn't installed by default here. The portal is the
+  and the GStreamer PipeWire plugin isn't installed by default on the test machine. The portal is the
   fallback if a Flatpak is ever built.
 - **Overlapping windows**: with no stacking order, the most recently used window under the pointer wins, which
   is right for the usual case. Clicking in the wrong place is possible, so Tab cycles through
@@ -231,11 +231,11 @@ GStreamer, already used by Previewer. The first that works on the GPU showing th
 3. Either of those fed from shared memory, if GPU buffers can't be imported.
 4. Software: `openh264enc`, capped at 30 fps, with a note in Options that the GPU encoder isn't available.
 
-The GPU encoders are in `plugins-bad` and `plugins-extra` on this system; the .deb recommends them. A listed encoder may
+The GPU encoders are in `plugins-bad` and `plugins-extra` on the test machine; the .deb would recommend them. A listed encoder may
 still fail or be too slow, so each candidate is timed at the recording's size and the frame rate is capped to match. The
-integrated AMD GPU here manages about 30 fps at 3440×1440, and 60 at 1600×900.
+integrated AMD GPU on the test machine manages about 30 fps at 3440×1440, and 60 at 1600×900.
 
-**H.264 stops at 4096 pixels wide** on both GPUs here, so a 5120×2160 screen can't be recorded in it at full size.
+**H.264 stops at 4096 pixels wide** on both test GPUs, so a 5120×2160 screen can't be recorded in it at full size.
 H.265 and AV1 on the NVIDIA card accepted that size in a test with a synthetic picture; speed wasn't settled. Wider recordings are scaled down to
 4096 (see Decisions).
 
@@ -352,7 +352,7 @@ The other budgets are still targets.
 - **Recording**: a pattern with a frame counter and a beep; read back the counter and
   the offset between them.
 - All of it runs in a virtual desktop, never the live one. GPU recording and several screens
-  can't be shown there, so they go on a checklist for Preston.
+  can't be shown there, so they go on `COSMIC-CHECKLIST.md`.
 
 ## Risks, in the order to prove them
 
@@ -383,7 +383,7 @@ Each ends in something usable.
 
 ## Decisions
 
-Made by Preston on 2026-12-18.
+Made by the author on 2026-12-18.
 
 1. Releasing the drag takes the picture at once. A video region leaves the box to adjust.
 2. Every still is saved and also copied to the clipboard. Clipboard history then keeps the unredacted picture.

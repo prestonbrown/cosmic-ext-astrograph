@@ -10,7 +10,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
 use super::Service;
-use super::protocol::{self, READ_TIME, ReadError, Reply, WRITE_TIME};
+use super::protocol::{self, READ_TIME, ReadError, Reply, Request, WRITE_TIME};
 
 /// Connections handled at once; more are turned away.
 const MAX_CLIENTS: usize = 16;
@@ -147,10 +147,14 @@ fn serve_connection_for(
     owner: u32,
 ) {
     let _ = stream.set_write_timeout(Some(WRITE_TIME));
+    let mut quit = false;
     let reply = match peer_uid(&stream) {
         Ok(uid) if uid == owner => match protocol::read_line(&mut stream, read_time) {
             Ok(line) => match protocol::parse(&line) {
-                Ok(request) => service.handle(request),
+                Ok(request) => {
+                    quit = request == Request::Quit;
+                    service.handle(request)
+                }
                 Err(e) => Reply::Error(e.to_string()),
             },
             Err(ReadError::TooLong) => Reply::Error("request too long".into()),
@@ -163,6 +167,9 @@ fn serve_connection_for(
     // A client that left or reads too slowly is not the service's problem.
     let _ = stream.write_all(reply.to_line().as_bytes());
     let _ = stream.shutdown(std::net::Shutdown::Write);
+    if quit {
+        request_stop();
+    }
     drain(&mut stream);
 }
 
@@ -185,6 +192,11 @@ fn drain(stream: &mut UnixStream) {
 static SIGNAL_PIPE: AtomicUsize = AtomicUsize::new(usize::MAX);
 
 extern "C" fn on_signal(_: libc::c_int) {
+    request_stop();
+}
+
+/// Wakes the accept loop of [`run`], so it returns.
+fn request_stop() {
     let fd = SIGNAL_PIPE.load(Ordering::Relaxed);
     if fd != usize::MAX {
         let byte = 1u8;

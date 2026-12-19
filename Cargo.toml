@@ -3,7 +3,7 @@ name = "cosmic-ext-astrograph"
 version = "0.1.0"
 edition = "2024"
 license = "GPL-3.0-or-later"
-description = "Screenshots, markup and screen recording for the COSMIC desktop"
+description = "Screenshots for the COSMIC desktop"
 repository = "https://github.com/prestonbrown/cosmic-ext-astrograph"
 
 [workspace]

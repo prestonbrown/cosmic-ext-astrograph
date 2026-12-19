@@ -1,0 +1,27 @@
+Source: cosmic-ext-astrograph
+Section: graphics
+Priority: optional
+Maintainer: Preston Brown <7024735+prestonbrown@users.noreply.github.com>
+Build-Depends:
+    debhelper-compat (=13),
+    just (>= 1.13),
+    libxkbcommon-dev,
+    pkg-config,
+    rust-all,
+Standards-Version: 4.6.2
+Homepage: https://github.com/prestonbrown/cosmic-ext-astrograph
+Vcs-Browser: https://github.com/prestonbrown/cosmic-ext-astrograph
+Vcs-Git: https://github.com/prestonbrown/cosmic-ext-astrograph.git
+Rules-Requires-Root: no
+
+Package: cosmic-ext-astrograph
+Architecture: amd64 arm64
+Depends: ${misc:Depends}, ${shlibs:Depends}, libxkbcommon0
+Suggests: xdg-desktop-portal-cosmic
+Description: Screenshots for the COSMIC(TM) desktop
+ Astrograph takes a picture of a region, a window or a whole screen, saves it
+ as a PNG and copies it to the clipboard. A toolbar over the frozen screen
+ sets the timer, the save folder and whether the pointer is shown.
+ .
+ A small resident service keeps it ready, so the selection opens within a
+ fraction of a second of the key press.

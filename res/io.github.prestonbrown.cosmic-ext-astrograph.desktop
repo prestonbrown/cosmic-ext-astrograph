@@ -1,0 +1,24 @@
+[Desktop Entry]
+Type=Application
+Name=Astrograph
+GenericName=Screenshot
+Comment=Take a picture of a region, a window or a screen
+Keywords=screenshot;screen capture;snip;region;window;
+Exec=cosmic-ext-astrograph region
+Icon=io.github.prestonbrown.cosmic-ext-astrograph
+Terminal=false
+Categories=Utility;
+StartupNotify=false
+Actions=Region;Window;Screen;
+
+[Desktop Action Region]
+Name=Capture a region
+Exec=cosmic-ext-astrograph region
+
+[Desktop Action Window]
+Name=Capture a window
+Exec=cosmic-ext-astrograph window
+
+[Desktop Action Screen]
+Name=Capture the screen
+Exec=cosmic-ext-astrograph screen

@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Astrograph service
+Comment=Keeps Astrograph ready so the selection opens instantly
+TryExec=cosmic-ext-astrograph
+Exec=cosmic-ext-astrograph serve
+Icon=io.github.prestonbrown.cosmic-ext-astrograph
+NoDisplay=true
+OnlyShowIn=COSMIC;
+X-GNOME-Autostart-enabled=true

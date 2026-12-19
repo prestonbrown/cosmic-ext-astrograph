@@ -1,0 +1,10 @@
+cosmic-ext-astrograph (0.1.0) unstable; urgency=medium
+
+  * First public release.
+  * Takes a region, a window or a whole screen, saves a PNG and copies it to
+    the clipboard.
+  * Toolbar over the frozen screen with a timer, save folder, pointer and
+    remember-last-region options.
+  * Offers to bind Super+Shift+S and Print Screen; "keys remove" undoes it.
+
+ -- Preston Brown <7024735+prestonbrown@users.noreply.github.com>  Sat, 19 Dec 2026 12:00:00 -0500
