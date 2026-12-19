@@ -590,4 +590,24 @@ mod tests {
         assert_eq!(e.custom(), "this is ( not a map");
         assert!(!e.setup.receipt.exists());
     }
+
+    #[test]
+    fn the_keys_count_as_set_up_only_when_both_the_chord_and_the_action_are_ours() {
+        let e = env();
+        assert!(!is_set_up(&e.setup));
+        install(&e.setup, false, false).unwrap();
+        assert!(is_set_up(&e.setup));
+        fs::remove_file(e.setup.paths.user.join("system_actions")).unwrap();
+        assert!(
+            !is_set_up(&e.setup),
+            "the Print Screen action is not ours any more"
+        );
+    }
+
+    #[test]
+    fn keys_taken_by_another_program_are_not_set_up() {
+        let e = env();
+        e.put(&e.setup.paths.user.join("custom"), OTHER_S);
+        assert!(!is_set_up(&e.setup));
+    }
 }

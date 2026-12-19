@@ -563,4 +563,26 @@ mod tests {
         assert_eq!(r.rect(), Rect::new(1.0, 2.0, 3.0, 4.0));
         assert_eq!(r.screen, "eDP-1");
     }
+
+    #[test]
+    fn update_changes_one_setting_and_keeps_the_rest() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("settings.ron");
+        custom().save(&path).unwrap();
+        update(&path, |s| s.timer = Timer::Secs5).unwrap();
+        let got = Settings::load(&path).settings;
+        assert_eq!(got.timer, Timer::Secs5);
+        assert_eq!(got.save_to, custom().save_to);
+        assert!(got.show_pointer && got.keys_offer_answered);
+    }
+
+    #[test]
+    fn update_starts_from_the_defaults_when_there_is_no_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("settings.ron");
+        update(&path, |s| s.keys_offer_answered = true).unwrap();
+        let got = Settings::load(&path).settings;
+        assert!(got.keys_offer_answered);
+        assert_eq!(got.timer, Timer::None);
+    }
 }

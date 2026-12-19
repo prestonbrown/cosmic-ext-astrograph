@@ -257,4 +257,19 @@ mod tests {
         assert_eq!(k.key(SPACE), None);
         assert_eq!(k.modifiers(), Modifiers::default());
     }
+
+    #[test]
+    fn the_toolbar_keys_map_from_keysyms() {
+        assert_eq!(nav_from_keysym(keysyms::KEY_Tab), Some(Nav::Tab));
+        assert_eq!(
+            nav_from_keysym(keysyms::KEY_ISO_Left_Tab),
+            Some(Nav::BackTab)
+        );
+        assert_eq!(nav_from_keysym(keysyms::KEY_F6), Some(Nav::Focus));
+        assert_eq!(nav_from_keysym(keysyms::KEY_o), Some(Nav::Options));
+        assert_eq!(nav_from_keysym(keysyms::KEY_O), Some(Nav::Options));
+        assert_eq!(nav_from_keysym(keysyms::KEY_KP_Enter), Some(Nav::Enter));
+        assert_eq!(nav_from_keysym(keysyms::KEY_space), Some(Nav::Space));
+        assert_eq!(nav_from_keysym(keysyms::KEY_a), None);
+    }
 }

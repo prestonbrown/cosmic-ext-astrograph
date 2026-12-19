@@ -1202,4 +1202,41 @@ mod tests {
         send::<Overlay>();
         send_sync::<AbortHandle>();
     }
+
+    fn screen(name: &str, w: i32, h: i32) -> ScreenInfo {
+        ScreenInfo {
+            name: name.into(),
+            logical: (w, h),
+            scale: 1.0,
+        }
+    }
+
+    fn remembered() -> Remembered {
+        Remembered {
+            screen: "DP-2".into(),
+            rect: Rect::new(10.0, 20.0, 300.0, 200.0),
+            size: (1920, 1080),
+        }
+    }
+
+    #[test]
+    fn a_remembered_region_returns_on_the_same_screen_of_the_same_size() {
+        let screens = [screen("DP-1", 1920, 1080), screen("DP-2", 1920, 1080)];
+        assert_eq!(
+            remembered().place(&screens),
+            Some((1, Rect::new(10.0, 20.0, 300.0, 200.0)))
+        );
+    }
+
+    #[test]
+    fn a_remembered_region_is_dropped_when_its_screen_is_gone_or_changed_size() {
+        assert_eq!(remembered().place(&[screen("DP-1", 1920, 1080)]), None);
+        assert_eq!(remembered().place(&[screen("DP-2", 1280, 720)]), None);
+        assert_eq!(remembered().place(&[]), None);
+        let unknown = Remembered {
+            size: (0, 0),
+            ..remembered()
+        };
+        assert_eq!(unknown.place(&[screen("DP-2", 1920, 1080)]), None);
+    }
 }

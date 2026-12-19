@@ -298,7 +298,10 @@ fn set_scale(scale: f64) {
 
 impl Rig {
     fn logical(scale: f64) -> (i32, i32) {
-        ((1920.0 / scale).round() as i32, (1080.0 / scale).round() as i32)
+        (
+            (1920.0 / scale).round() as i32,
+            (1080.0 / scale).round() as i32,
+        )
     }
 
     /// The middle of a toolbar button in outer pixels.
@@ -395,7 +398,12 @@ fn options_changed_in_the_panel_are_saved_at_once_and_kept_after_a_restart() {
     let mut rig = Rig::start(&answered());
     rig.open("region");
     rig.click_item(Item::Options, 1.0, false, false);
-    rig.click_item(Item::Save(cosmic_ext_astrograph::overlay::Dest::Clipboard), 1.0, true, false);
+    rig.click_item(
+        Item::Save(cosmic_ext_astrograph::overlay::Dest::Clipboard),
+        1.0,
+        true,
+        false,
+    );
     rig.click_item(Item::Timer(Timer::Secs10), 1.0, true, false);
     rig.click_item(Item::ShowPointer, 1.0, true, false);
     rig.click_item(Item::Remember, 1.0, true, false);
@@ -415,7 +423,10 @@ fn options_changed_in_the_panel_are_saved_at_once_and_kept_after_a_restart() {
     rig.run("cancel");
     rig.wait_idle();
     let again = rig.saved();
-    assert_eq!((again.save_to, again.timer), (SaveTo::Clipboard, Timer::Secs10));
+    assert_eq!(
+        (again.save_to, again.timer),
+        (SaveTo::Clipboard, Timer::Secs10)
+    );
     rig.finish();
 }
 
@@ -425,7 +436,12 @@ fn the_clipboard_choice_in_the_panel_applies_to_the_picture_being_taken() {
     let mut rig = Rig::start(&answered());
     rig.open("region");
     rig.click_item(Item::Options, 1.0, false, false);
-    rig.click_item(Item::Save(cosmic_ext_astrograph::overlay::Dest::Clipboard), 1.0, true, false);
+    rig.click_item(
+        Item::Save(cosmic_ext_astrograph::overlay::Dest::Clipboard),
+        1.0,
+        true,
+        false,
+    );
     rig.click_item(Item::Options, 1.0, true, false);
     rig.drag((200.0, 200.0), (400.0, 380.0));
     rig.wait_idle();
@@ -445,7 +461,11 @@ fn escape_closes_the_panel_first_and_cancels_second() {
     rig.input.send("wait 0.3");
     rig.input.send("key esc");
     rig.input.send("wait 0.5");
-    assert_eq!(rig.status(), "selecting", "the first Escape only closed the panel");
+    assert_eq!(
+        rig.status(),
+        "selecting",
+        "the first Escape only closed the panel"
+    );
     rig.input.send("key esc");
     rig.wait_status("idle");
     assert!(rig.s.shots().is_empty());
@@ -525,7 +545,10 @@ fn the_same_key_stops_a_countdown_and_nothing_is_saved() {
     rig.run("region");
     rig.wait_status("idle");
     std::thread::sleep(Duration::from_secs(5));
-    assert!(rig.s.shots().is_empty(), "the stopped countdown still took a picture");
+    assert!(
+        rig.s.shots().is_empty(),
+        "the stopped countdown still took a picture"
+    );
     rig.finish();
 }
 
@@ -552,7 +575,9 @@ fn a_timed_window_capture_of_a_closed_window_says_so() {
             alpha: false,
         }),
     ));
-    let n = rx.recv_timeout(Duration::from_secs(15)).expect("a notification");
+    let n = rx
+        .recv_timeout(Duration::from_secs(15))
+        .expect("a notification");
     assert_eq!(n.summary, "Could not take the screenshot");
     assert!(rig.s.shots().is_empty());
     rig.finish();
@@ -624,7 +649,11 @@ fn not_now_ends_the_first_run_offer_for_good_and_set_up_binds_the_keys() {
     assert!(rig.saved().keys_offer_answered);
     rig.run("cancel");
     rig.wait_idle();
-    assert!(!rig.s.p("config/cosmic/com.system76.CosmicSettings.Shortcuts/v1/custom").exists());
+    assert!(
+        !rig.s
+            .p("config/cosmic/com.system76.CosmicSettings.Shortcuts/v1/custom")
+            .exists()
+    );
     rig.finish();
 
     let mut rig = Rig::start(&Settings::default());
@@ -632,7 +661,8 @@ fn not_now_ends_the_first_run_offer_for_good_and_set_up_binds_the_keys() {
     rig.click_item(Item::SetUp, 1.0, false, true);
     assert!(rig.saved().keys_offer_answered);
     let custom = fs::read_to_string(
-        rig.s.p("config/cosmic/com.system76.CosmicSettings.Shortcuts/v1/custom"),
+        rig.s
+            .p("config/cosmic/com.system76.CosmicSettings.Shortcuts/v1/custom"),
     )
     .expect("the shortcuts file");
     assert!(custom.contains("region"), "{custom}");

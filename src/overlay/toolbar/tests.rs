@@ -576,3 +576,29 @@ fn the_hint_sits_under_its_button_and_stays_on_the_screen() {
         None
     );
 }
+
+#[test]
+fn the_panel_and_the_offer_count_as_the_toolbar_where_no_button_is() {
+    let mut t = bar_on((1000, 700), true);
+    let offer = t.layout().offer.expect("the offer shows");
+    let inside_offer = p(f64::from(offer.x) + 2.0, f64::from(offer.y) + 2.0);
+    assert!(t.covers(inside_offer));
+    assert_eq!(t.layout().item_at(inside_offer), None);
+    let mut t2 = bar_on((1000, 700), false);
+    click(&mut t2, Item::Options);
+    t2.relayout((1000, 700), &body, &small);
+    let panel = t2.layout().panel.expect("the panel shows");
+    let inside_panel = p(f64::from(panel.x) + 2.0, f64::from(panel.y) + 2.0);
+    assert!(t2.covers(inside_panel));
+    assert_eq!(t2.layout().item_at(inside_panel), None);
+    t.set_hidden(true);
+    assert!(!t.covers(inside_offer));
+    let outside = p(5.0, 5.0);
+    assert!(!t2.covers(outside));
+}
+
+#[test]
+fn sizes_round_up_to_a_multiple_of_four() {
+    use crate::overlay::bar_layout::up4;
+    assert_eq!([0, 1, 4, 5, 13, 16].map(up4), [0, 4, 4, 8, 16, 16]);
+}
