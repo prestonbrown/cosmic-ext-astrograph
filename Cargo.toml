@@ -6,6 +6,15 @@ license = "GPL-3.0-or-later"
 description = "Screenshots for the COSMIC desktop"
 repository = "https://github.com/prestonbrown/cosmic-ext-astrograph"
 
+[[bin]]
+name = "cosmic-ext-astrograph"
+path = "src/main.rs"
+
+# The editor window is its own program so the resident service never links libcosmic.
+[[bin]]
+name = "cosmic-ext-astrograph-editor"
+path = "src/bin/editor/main.rs"
+
 [workspace]
 members = [".", "crates/cosmic-shortcuts"]
 
@@ -26,6 +35,9 @@ wayland-protocols-wlr = { version = "0.3", features = ["client"] }
 # Failure notifications only: one short-lived blocking connection per message.
 zbus = { version = "5", default-features = false, features = ["async-io", "blocking-api", "p2p"] }
 xkbcommon = "0.9"
+# Software renderer only: the GPU renderer starts later and uses more memory.
+libcosmic = { git = "https://github.com/pop-os/libcosmic.git", default-features = false, features = ["winit", "wayland", "tokio", "multi-window"] }
+image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp", "gif"] }
 resvg = { version = "0.45", default-features = false }
 
 [profile.release]
@@ -35,3 +47,7 @@ debug = 1
 tempfile = "3"
 wayland-protocols = { version = "0.32", features = ["client", "server", "staging", "unstable"] }
 wayland-server = "0.31"
+
+# The software renderer's damage grouping, see vendor/iced_graphics/PATCH.md.
+[patch."https://github.com/pop-os/libcosmic.git"]
+iced_graphics = { path = "vendor/iced_graphics" }
