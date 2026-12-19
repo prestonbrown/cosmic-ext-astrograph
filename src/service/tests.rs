@@ -816,6 +816,15 @@ fn a_failed_selection_notifies_and_the_service_keeps_working() {
 }
 
 #[test]
+fn the_service_reports_its_version_even_while_busy() {
+    let r = rig(Setup::default());
+    assert_eq!(
+        r.service.handle(Request::Version),
+        Reply::Ok(VERSION.into())
+    );
+}
+
+#[test]
 fn a_panic_during_a_selection_does_not_leave_the_service_busy() {
     // An empty script makes the fake selector panic.
     let r = rig(Setup {

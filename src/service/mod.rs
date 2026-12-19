@@ -29,6 +29,9 @@ use deliver::{Delivered, Plan, capture_code, describe_capture, describe_io};
 use protocol::{Reply, Request};
 use selector::{SelectError, Selected, Selector};
 
+/// The version of this program, which the client compares with the running service's.
+pub const VERSION: &str = env!("CARGO_PKG_VERSION");
+
 /// Where captures come from when no selection is involved.
 pub trait ScreenSource: Send {
     /// Every screen, each with its own result.
@@ -125,6 +128,7 @@ impl Service {
             let mut phase = self.shared.phase.lock().unwrap();
             match &request {
                 Request::Status => return Reply::Ok(phase.word().into()),
+                Request::Version => return Reply::Ok(VERSION.into()),
                 Request::Quit => return Reply::Ok("stopping".into()),
                 Request::Cancel => {
                     return if *phase == Phase::Selecting {
@@ -168,7 +172,9 @@ impl Service {
                     }
                     wait
                 }
-                Request::Cancel | Request::Status | Request::Quit => unreachable!("answered above"),
+                Request::Cancel | Request::Status | Request::Version | Request::Quit => {
+                    unreachable!("answered above")
+                },
             }
         };
         screen_reply
