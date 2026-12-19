@@ -128,7 +128,9 @@ fn replace_old_service(path: &Path) {
         return;
     };
     if should_replace(&running, crate::service::VERSION, &status) {
-        eprintln!("cosmic-ext-astrograph: replacing the running service ({running}) with this version");
+        eprintln!(
+            "cosmic-ext-astrograph: replacing the running service ({running}) with this version"
+        );
         quit(path);
     }
 }

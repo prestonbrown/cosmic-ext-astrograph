@@ -174,7 +174,7 @@ impl Service {
                 }
                 Request::Cancel | Request::Status | Request::Version | Request::Quit => {
                     unreachable!("answered above")
-                },
+                }
             }
         };
         screen_reply

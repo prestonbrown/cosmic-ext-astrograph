@@ -78,10 +78,7 @@ mod tests {
     #[test]
     fn a_window_is_listed_on_its_screens_index_and_left_out_when_that_screen_is_not_shown() {
         let mut seen = Seen::default();
-        let list = seen.list(
-            &[win("a", "S2", 0.0), win("b", "S9", 0.0)],
-            &["S1", "S2"],
-        );
+        let list = seen.list(&[win("a", "S2", 0.0), win("b", "S9", 0.0)], &["S1", "S2"]);
         assert_eq!(list.len(), 1);
         assert_eq!((list[0].id, list[0].screen), (0, 1));
         // Left out of the list, still known by id.

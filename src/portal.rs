@@ -20,7 +20,7 @@ pub fn choose_folder(title: &str, limit: Duration) -> Result<Option<PathBuf>, St
         Some(result) => result,
         None => {
             // Closing the connection ends the wait of the thread that is still listening.
-            let _ = conn.graceful_shutdown();
+            conn.graceful_shutdown();
             Err(format!(
                 "the folder chooser gave no answer in {} s",
                 limit.as_secs()

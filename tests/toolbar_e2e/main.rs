@@ -316,7 +316,10 @@ fn a_window_opened_just_before_screen_is_always_the_active_one() {
         .lines()
         .filter_map(|l| l.split("waited ").nth(1).map(str::to_owned))
         .collect();
-    println!("RULES {} active; WAITS {waits:?}", rules.iter().filter(|r| *r == "active window").count());
+    println!(
+        "RULES {} active; WAITS {waits:?}",
+        rules.iter().filter(|r| *r == "active window").count()
+    );
     terminate(&mut svc);
 }
 
@@ -364,14 +367,18 @@ fn a_window_that_opens_while_selecting_can_be_clicked() {
 fn windows_offered(log: &str) -> Option<usize> {
     log.lines()
         .rev()
-        .find_map(|l| l.split(" overlay: ").nth(1)?.strip_suffix(" windows offered"))
+        .find_map(|l| {
+            l.split(" overlay: ")
+                .nth(1)?
+                .strip_suffix(" windows offered")
+        })
         .and_then(|n| n.trim().parse().ok())
 }
 
 #[test]
 #[ignore = "needs a nested cosmic-comp: tools/toolbar-check.sh"]
 fn a_service_started_by_the_key_press_offers_the_open_windows_every_time() {
-    let mut s = Scratch::new();
+    let s = Scratch::new();
     s.set_settings(&answered());
     let window = TestWindow::open(Options {
         seed: SEED,

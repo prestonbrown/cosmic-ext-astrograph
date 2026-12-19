@@ -146,9 +146,9 @@ impl Chooser {
                 match choose() {
                     Ok(Some(path)) => {
                         crate::log!("save folder chosen");
-                        if let Err(e) = settings::update(&settings_path, |s| {
-                            s.save_to = SaveTo::Folder(path)
-                        }) {
+                        if let Err(e) =
+                            settings::update(&settings_path, |s| s.save_to = SaveTo::Folder(path))
+                        {
                             crate::log!("settings were not saved: {:?}", e.kind());
                             notifier.failure(
                                 "Could not keep the folder",
@@ -235,25 +235,14 @@ pub struct OverlaySelector {
 }
 
 impl OverlaySelector {
-    /// Starts the overlay thread. The compositor connection is made on that thread, and again whenever it is
-    /// needed and missing. Changes made in the toolbar are saved to `settings_path`. `on_gone` is called once
-    /// when the compositor has been missing for too long.
-    pub fn start(
-        config: Config,
-        settings_path: PathBuf,
-        notifier: Arc<dyn Notifier>,
-        on_gone: Box<dyn Fn() + Send>,
-    ) -> OverlaySelector {
-        OverlaySelector::start_with(
-            config,
-            settings_path,
-            notifier,
-            on_gone,
-            Timing::default(),
-            Arc::new(|| portal::choose_folder("Folder for screenshots", CHOOSER_LIMIT)),
-        )
+    /// The desktop portal's folder chooser, given up on after `CHOOSER_LIMIT`.
+    pub fn folder_chooser() -> Arc<dyn Fn() -> Result<Option<PathBuf>, String> + Send + Sync> {
+        Arc::new(|| portal::choose_folder("Folder for screenshots", CHOOSER_LIMIT))
     }
 
+    /// Starts the overlay thread. The compositor connection is made on that thread, and again whenever it is
+    /// needed and missing. Changes made in the toolbar are saved to `settings_path`. `on_gone` is called once
+    /// when the compositor has been missing for `timing.gone_after`.
     pub fn start_with(
         config: Config,
         settings_path: PathBuf,
@@ -472,7 +461,13 @@ impl Worker {
         if !self.connect() {
             return ActiveScreens::default();
         }
-        match self.overlay.as_mut().expect("connected").capturer().active_screens() {
+        match self
+            .overlay
+            .as_mut()
+            .expect("connected")
+            .capturer()
+            .active_screens()
+        {
             Ok(a) => a,
             Err(e) => {
                 self.drop_if_broken(&e);
@@ -769,7 +764,10 @@ mod tests {
         assert!(handle.is_set(), "the earlier abort reaches the call");
         a.end();
         assert!(!a.state.lock().unwrap().pending);
-        assert!(!handle.is_set(), "the spent abort does not reach the next call");
+        assert!(
+            !handle.is_set(),
+            "the spent abort does not reach the next call"
+        );
     }
 
     #[test]
@@ -890,11 +888,16 @@ mod tests {
         );
         let begun = Instant::now();
         assert!(c.open());
-        assert!(begun.elapsed() < Duration::from_millis(500), "open does not wait");
+        assert!(
+            begun.elapsed() < Duration::from_millis(500),
+            "open does not wait"
+        );
         assert!(!c.open(), "a second chooser is not opened");
         release.send(()).unwrap();
         wait_until("the folder is kept", || {
-            Settings::load(&dir.path().join("settings.ron")).settings.save_to
+            Settings::load(&dir.path().join("settings.ron"))
+                .settings
+                .save_to
                 == SaveTo::Folder(folder.clone())
         });
         wait_until("the chooser is free again", || {

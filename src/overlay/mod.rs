@@ -53,7 +53,7 @@ mod windows;
 pub use bar_layout::{Dest, Item};
 pub use error::Error;
 pub use layout::IRect;
-pub use selector::OverlaySelector;
+pub use selector::{OverlaySelector, Timing};
 pub use state::Timings;
 pub use toolbar::Options;
 
@@ -411,8 +411,7 @@ impl Overlay {
         let capturer = Capturer::from_connection(conn.clone())?;
         let theme = Theme::load(&config_home(&config));
         let text = Text::load(theme.font_family.as_deref()).map_err(Error::Font)?;
-        let abort = AbortHandle::new()
-            .map_err(|e| Error::Memory(format!("eventfd: {e}")))?;
+        let abort = AbortHandle::new().map_err(|e| Error::Memory(format!("eventfd: {e}")))?;
         Ok(Overlay {
             conn,
             queue,

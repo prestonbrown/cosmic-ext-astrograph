@@ -191,13 +191,13 @@ impl State {
 
     /// Whether a window that just appeared still lacks its description or its focus (see `needs_wait`).
     pub fn awaiting_description(&self, now: Instant) -> bool {
-        self.toplevels
-            .iter()
-            .any(|t| needs_wait(
+        self.toplevels.iter().any(|t| {
+            needs_wait(
                 t.described,
                 t.activated,
                 now.saturating_duration_since(t.born),
-            ))
+            )
+        })
     }
 
     pub fn workspace_active(&self, id: &ObjectId) -> bool {
