@@ -44,7 +44,14 @@ pub fn paint(
     canvas.clear();
     let painter = Painter { theme, text, scale };
     let s = scale as f32;
-    let fr = |r: Rect| FRect::new(r.x as f32 * s, r.y as f32 * s, r.w as f32 * s, r.h as f32 * s);
+    let fr = |r: Rect| {
+        FRect::new(
+            r.x as f32 * s,
+            r.y as f32 * s,
+            r.w as f32 * s,
+            r.h as f32 * s,
+        )
+    };
     let radius = (theme.radius + 2.0) * s;
     let line = scale.round().max(1.0) as f32;
     for v in views {
@@ -67,7 +74,12 @@ pub fn paint(
                 (rgba(theme.panel, 245), theme.text)
             };
             canvas.fill_rrect(b, (theme.radius - 2.0).max(2.0) * s, fill);
-            canvas.stroke_rrect(b, (theme.radius - 2.0).max(2.0) * s, line, rgba(theme.text, 46));
+            canvas.stroke_rrect(
+                b,
+                (theme.radius - 2.0).max(2.0) * s,
+                line,
+                rgba(theme.text, 46),
+            );
             painter.put_text(canvas, button.label(), b, None, BODY_PX, rgba(ink, 255));
         }
     }
@@ -76,7 +88,7 @@ pub fn paint(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::thumb::layout::{card_rect, button_rects};
+    use crate::thumb::layout::{button_rects, card_rect};
     use crate::thumb::state::Button;
 
     fn buffer(w: usize, h: usize) -> Vec<u8> {
@@ -119,7 +131,14 @@ mod tests {
             hovered: false,
             buttons: vec![],
         };
-        paint(&mut Canvas::new(&mut buf, w, h), &[view], &pictures, &theme, &text, 1.0);
+        paint(
+            &mut Canvas::new(&mut buf, w, h),
+            &[view],
+            &pictures,
+            &theme,
+            &text,
+            1.0,
+        );
         // The middle of the picture is its red; far from the card nothing is drawn.
         assert_eq!(pixel(&buf, w, 126, 380), [255, 0, 0, 255]);
         assert_eq!(pixel(&buf, w, 5, 5), [0, 0, 0, 0]);
@@ -145,10 +164,20 @@ mod tests {
                 .collect(),
         };
         let mut buf = buffer(w, h);
-        paint(&mut Canvas::new(&mut buf, w, h), &[mk(1)], &HashMap::new(), &theme, &text, 1.0);
+        paint(
+            &mut Canvas::new(&mut buf, w, h),
+            &[mk(1)],
+            &HashMap::new(),
+            &theme,
+            &text,
+            1.0,
+        );
         // A spot inside the middle button but away from its text, then the same in the first.
         let (mx, my) = ((rects[1].x + 4.0) as usize, (rects[1].y + 4.0) as usize);
-        assert_eq!(pixel(&buf, w, mx, my), [theme.accent[0], theme.accent[1], theme.accent[2], 255]);
+        assert_eq!(
+            pixel(&buf, w, mx, my),
+            [theme.accent[0], theme.accent[1], theme.accent[2], 255]
+        );
         let (fx, fy) = ((rects[0].x + 4.0) as usize, (rects[0].y + 4.0) as usize);
         let first = pixel(&buf, w, fx, fy);
         assert_ne!(first, pixel(&buf, w, mx, my));

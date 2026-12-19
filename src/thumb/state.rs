@@ -253,9 +253,8 @@ impl Stack {
         let mut sooner = |ms: Ms| wake = Some(wake.map_or(ms, |w| w.min(ms)));
         let hovered = self.hovered_index(now);
         for (i, item) in self.items.iter().enumerate() {
-            let animating = item.leaving.is_some()
-                || now < item.born + SLIDE_MS
-                || item.swipe_dx > 0.0;
+            let animating =
+                item.leaving.is_some() || now < item.born + SLIDE_MS || item.swipe_dx > 0.0;
             if animating {
                 sooner(FRAME_MS);
             } else if hovered != Some(i) && self.press.as_ref().is_none_or(|p| p.id != item.id) {
@@ -316,7 +315,9 @@ impl Stack {
         }
         if press.swiping {
             press.samples.push((at, p.x));
-            press.samples.retain(|(t, _)| at.saturating_sub(*t) <= FLICK_WINDOW);
+            press
+                .samples
+                .retain(|(t, _)| at.saturating_sub(*t) <= FLICK_WINDOW);
             let id = press.id;
             if let Some(i) = self.index_of(id) {
                 self.items[i].swipe_dx = dx.max(0.0);
@@ -384,7 +385,10 @@ impl Stack {
         let effect = match press.target {
             Target::Body if card.contains(p) => Some(Effect::Open(id)),
             Target::Button(b) => {
-                let slot = BUTTONS.iter().position(|x| *x == b).expect("a listed button");
+                let slot = BUTTONS
+                    .iter()
+                    .position(|x| *x == b)
+                    .expect("a listed button");
                 let rect = button_rects(card, BUTTONS.len())[slot];
                 rect.contains(p).then_some(match b {
                     Button::Copy => Effect::Copy(id),
@@ -467,7 +471,11 @@ mod tests {
     #[test]
     fn a_pointer_beside_the_card_does_not_keep_it() {
         let (mut s, _) = one();
-        s.pointer_move(1000, 1000, Point::new(card_rect(0).x - 3.0, card_rect(0).y + 50.0));
+        s.pointer_move(
+            1000,
+            1000,
+            Point::new(card_rect(0).x - 3.0, card_rect(0).y + 50.0),
+        );
         s.tick(5000);
         assert!(s.views(5100)[0].card.x > card_rect(0).x);
     }
@@ -518,7 +526,11 @@ mod tests {
         assert!(v[1].buttons.iter().all(|b| !b.2));
         // The middle button's center.
         let pin = v[1].buttons[1].1;
-        s.pointer_move(1000, 1000, Point::new(pin.x + pin.w / 2.0, pin.y + pin.h / 2.0));
+        s.pointer_move(
+            1000,
+            1000,
+            Point::new(pin.x + pin.w / 2.0, pin.y + pin.h / 2.0),
+        );
         let v = s.views(1000);
         assert_eq!(
             v[1].buttons.iter().map(|b| b.2).collect::<Vec<_>>(),
@@ -537,7 +549,10 @@ mod tests {
         let p = at(0, 100.0, 30.0);
         s.pointer_move(1000, 1000, p);
         assert!(s.press(1000, 1000, p));
-        assert_eq!(s.release(1100, Point::new(p.x + 2.0, p.y + 1.0)), vec![Effect::Open(id)]);
+        assert_eq!(
+            s.release(1100, Point::new(p.x + 2.0, p.y + 1.0)),
+            vec![Effect::Open(id)]
+        );
         assert!(s.views(1200)[0].card.x > card_rect(0).x);
     }
 
@@ -555,7 +570,10 @@ mod tests {
             s.pointer_move(1000, 1000, p);
             assert!(s.press(1000, 1000, p));
             assert_eq!(s.release(1050, p), vec![want]);
-            assert!(s.views(1300)[0].card.x > card_rect(0).x, "button {slot} leaves the card");
+            assert!(
+                s.views(1300)[0].card.x > card_rect(0).x,
+                "button {slot} leaves the card"
+            );
         }
     }
 
@@ -586,13 +604,22 @@ mod tests {
         s.pointer_move(1000, 1000, p);
         s.press(1000, 1000, p);
         // 5 px is inside the slop.
-        assert!(s.pointer_move(1010, 1010, Point::new(p.x - 5.0, p.y)).is_empty());
+        assert!(
+            s.pointer_move(1010, 1010, Point::new(p.x - 5.0, p.y))
+                .is_empty()
+        );
         assert_eq!(
             s.pointer_move(1020, 1020, Point::new(p.x - 5.0, p.y + 20.0)),
             vec![Effect::Drag(id)]
         );
-        assert!(s.pointer_move(1030, 1030, Point::new(p.x - 50.0, p.y + 60.0)).is_empty());
-        assert!(s.release(1040, Point::new(p.x - 50.0, p.y + 60.0)).is_empty());
+        assert!(
+            s.pointer_move(1030, 1030, Point::new(p.x - 50.0, p.y + 60.0))
+                .is_empty()
+        );
+        assert!(
+            s.release(1040, Point::new(p.x - 50.0, p.y + 60.0))
+                .is_empty()
+        );
         assert_eq!(s.views(1100)[0].card, card_rect(0));
     }
 
@@ -607,7 +634,10 @@ mod tests {
         s.pointer_move(2500, 2500, Point::new(p.x + 40.0, p.y + 3.0));
         // The card follows the pointer.
         assert_eq!(s.views(2500)[0].card.x, card_rect(0).x + 40.0);
-        assert!(s.release(3000, Point::new(p.x + 40.0, p.y + 3.0)).is_empty());
+        assert!(
+            s.release(3000, Point::new(p.x + 40.0, p.y + 3.0))
+                .is_empty()
+        );
         assert_eq!(s.views(3000)[0].card, card_rect(0));
 
         s.pointer_move(3100, 3100, p);

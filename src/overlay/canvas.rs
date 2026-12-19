@@ -130,7 +130,8 @@ impl<'a> Canvas<'a> {
                 let at = (dy as usize * self.w + dx as usize) * 4;
                 let keep = 255 - a;
                 for (i, c) in order.into_iter().enumerate() {
-                    let v = u32::from(pic[s + c]) + (u32::from(self.data[at + i]) * keep + 127) / 255;
+                    let v =
+                        u32::from(pic[s + c]) + (u32::from(self.data[at + i]) * keep + 127) / 255;
                     self.data[at + i] = v.min(255) as u8;
                 }
                 let v = a + (u32::from(self.data[at + 3]) * keep + 127) / 255;

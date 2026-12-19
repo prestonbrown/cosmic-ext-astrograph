@@ -18,6 +18,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Sender};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
+use std::time::Instant;
 
 pub use shell::Config;
 
@@ -150,10 +151,16 @@ impl Thumbnails for Thumbs {
         if self.shared.cards.load(Ordering::Acquire) == 0 {
             return;
         }
+        let began = Instant::now();
         let (ack, wait) = mpsc::channel();
         self.send(Cmd::Hide(ack));
         if wait.recv_timeout(HIDE_TIMEOUT).is_err() {
-            crate::log!("thumbnail: hiding took longer than {} ms", HIDE_TIMEOUT.as_millis());
+            crate::log!(
+                "thumbnail: hiding took longer than {} ms",
+                HIDE_TIMEOUT.as_millis()
+            );
+        } else {
+            crate::log!("thumbnail: hidden in {} ms", began.elapsed().as_millis());
         }
     }
 

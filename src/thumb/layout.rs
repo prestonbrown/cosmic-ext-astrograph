@@ -26,7 +26,12 @@ const BUTTON_GAP: f64 = 6.0;
 /// The resting place of card `slot` (0 is the lowest).
 pub fn card_rect(slot: usize) -> Rect {
     let bottom = f64::from(SURFACE_H) - EDGE - slot as f64 * (CARD_H + GAP);
-    Rect::new(f64::from(SURFACE_W) - EDGE - CARD_W, bottom - CARD_H, CARD_W, CARD_H)
+    Rect::new(
+        f64::from(SURFACE_W) - EDGE - CARD_W,
+        bottom - CARD_H,
+        CARD_W,
+        CARD_H,
+    )
 }
 
 /// `count` equal buttons in a row along the bottom of `card`.

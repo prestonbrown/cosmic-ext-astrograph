@@ -20,7 +20,9 @@ use wayland_client::protocol::{
     wl_shm_pool::WlShmPool,
     wl_surface::WlSurface,
 };
-use wayland_client::{Connection, Dispatch, Proxy, QueueHandle, WEnum, delegate_noop, event_created_child};
+use wayland_client::{
+    Connection, Dispatch, Proxy, QueueHandle, WEnum, delegate_noop, event_created_child,
+};
 use wayland_protocols::xdg::shell::client::{
     xdg_surface::{self, XdgSurface},
     xdg_toplevel::{self, XdgToplevel},
@@ -33,7 +35,11 @@ pub fn pixel(x: u32, y: u32) -> [u8; 3] {
     if x % 120 < 2 || y % 120 < 2 {
         return [24, 24, 28];
     }
-    [(40 + x / 10) as u8, (60 + y / 8) as u8, (200 - (x + y) / 20) as u8]
+    [
+        (40 + x / 10) as u8,
+        (60 + y / 8) as u8,
+        (200 - (x + y) / 20) as u8,
+    ]
 }
 
 #[derive(Default)]
@@ -205,7 +211,11 @@ impl St {
             px.copy_from_slice(&[b, g, r, 0]);
         }
         unsafe { libc::munmap(map, len) };
-        let pool = self.shm.as_ref().unwrap().create_pool(fd.as_fd(), len as i32, qh, ());
+        let pool = self
+            .shm
+            .as_ref()
+            .unwrap()
+            .create_pool(fd.as_fd(), len as i32, qh, ());
         let buffer = pool.create_buffer(0, w, h, w * 4, wl_shm::Format::Xrgb8888, qh, ());
         pool.destroy();
         let surface = self.surface.as_ref().unwrap();
@@ -259,15 +269,20 @@ impl Dispatch<WlRegistry, ()> for St {
         _: &Connection,
         qh: &QueueHandle<Self>,
     ) {
-        if let wl_registry::Event::Global { name, interface, version } = e {
+        if let wl_registry::Event::Global {
+            name,
+            interface,
+            version,
+        } = e
+        {
             match interface.as_str() {
                 "wl_compositor" => st.compositor = Some(r.bind(name, 4, qh, ())),
                 "wl_shm" => st.shm = Some(r.bind(name, 1, qh, ())),
                 "xdg_wm_base" => st.wm = Some(r.bind(name, 1, qh, ())),
-                "wl_seat" if st.seat.is_none() => st.seat = Some(r.bind(name, version.min(5), qh, ())),
-                "wl_data_device_manager" => {
-                    st.manager = Some(r.bind(name, version.min(3), qh, ()))
+                "wl_seat" if st.seat.is_none() => {
+                    st.seat = Some(r.bind(name, version.min(5), qh, ()))
                 }
+                "wl_data_device_manager" => st.manager = Some(r.bind(name, version.min(3), qh, ())),
                 _ => {}
             }
         }
@@ -275,7 +290,14 @@ impl Dispatch<WlRegistry, ()> for St {
 }
 
 impl Dispatch<XdgWmBase, ()> for St {
-    fn event(_: &mut Self, wm: &XdgWmBase, e: xdg_wm_base::Event, _: &(), _: &Connection, _: &QueueHandle<Self>) {
+    fn event(
+        _: &mut Self,
+        wm: &XdgWmBase,
+        e: xdg_wm_base::Event,
+        _: &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
         if let xdg_wm_base::Event::Ping { serial } = e {
             wm.pong(serial);
         }
@@ -283,7 +305,14 @@ impl Dispatch<XdgWmBase, ()> for St {
 }
 
 impl Dispatch<XdgToplevel, ()> for St {
-    fn event(st: &mut Self, _: &XdgToplevel, e: xdg_toplevel::Event, _: &(), _: &Connection, _: &QueueHandle<Self>) {
+    fn event(
+        st: &mut Self,
+        _: &XdgToplevel,
+        e: xdg_toplevel::Event,
+        _: &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
         if let xdg_toplevel::Event::Configure { width, height, .. } = e {
             st.size = (width, height);
         }
@@ -291,7 +320,14 @@ impl Dispatch<XdgToplevel, ()> for St {
 }
 
 impl Dispatch<XdgSurface, ()> for St {
-    fn event(st: &mut Self, x: &XdgSurface, e: xdg_surface::Event, _: &(), _: &Connection, qh: &QueueHandle<Self>) {
+    fn event(
+        st: &mut Self,
+        x: &XdgSurface,
+        e: xdg_surface::Event,
+        _: &(),
+        _: &Connection,
+        qh: &QueueHandle<Self>,
+    ) {
         if let xdg_surface::Event::Configure { serial } = e {
             x.ack_configure(serial);
             st.draw(qh);
@@ -300,11 +336,26 @@ impl Dispatch<XdgSurface, ()> for St {
 }
 
 impl Dispatch<WlSeat, ()> for St {
-    fn event(_: &mut Self, _: &WlSeat, _: wl_seat::Event, _: &(), _: &Connection, _: &QueueHandle<Self>) {}
+    fn event(
+        _: &mut Self,
+        _: &WlSeat,
+        _: wl_seat::Event,
+        _: &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+    }
 }
 
 impl Dispatch<WlKeyboard, ()> for St {
-    fn event(st: &mut Self, _: &WlKeyboard, e: wl_keyboard::Event, _: &(), _: &Connection, _: &QueueHandle<Self>) {
+    fn event(
+        st: &mut Self,
+        _: &WlKeyboard,
+        e: wl_keyboard::Event,
+        _: &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
         let mut seen = st.seen.lock().unwrap();
         match e {
             wl_keyboard::Event::Enter { .. } => {
@@ -326,9 +377,20 @@ impl Dispatch<WlKeyboard, ()> for St {
 }
 
 impl Dispatch<WlDataDevice, ()> for St {
-    fn event(st: &mut Self, _: &WlDataDevice, e: wl_data_device::Event, _: &(), conn: &Connection, _: &QueueHandle<Self>) {
+    fn event(
+        st: &mut Self,
+        _: &WlDataDevice,
+        e: wl_data_device::Event,
+        _: &(),
+        conn: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
         match e {
-            wl_data_device::Event::Enter { serial, id: Some(offer), .. } => {
+            wl_data_device::Event::Enter {
+                serial,
+                id: Some(offer),
+                ..
+            } => {
                 offer.accept(serial, Some("text/uri-list".into()));
                 if offer.version() >= 3 {
                     offer.set_actions(DndAction::Copy, DndAction::Copy);

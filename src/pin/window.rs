@@ -66,10 +66,22 @@ impl PinWindow {
         source: Image,
     ) -> Result<PinWindow, String> {
         let missing = |what: &str| format!("the compositor lacks {what}");
-        let compositor = state.compositor.as_ref().ok_or_else(|| missing("wl_compositor"))?;
-        let subcompositor = state.subcompositor.as_ref().ok_or_else(|| missing("wl_subcompositor"))?;
-        let viewporter = state.viewporter.as_ref().ok_or_else(|| missing("wp_viewporter"))?;
-        let shell = state.layer_shell.as_ref().ok_or_else(|| missing("layer shell"))?;
+        let compositor = state
+            .compositor
+            .as_ref()
+            .ok_or_else(|| missing("wl_compositor"))?;
+        let subcompositor = state
+            .subcompositor
+            .as_ref()
+            .ok_or_else(|| missing("wl_subcompositor"))?;
+        let viewporter = state
+            .viewporter
+            .as_ref()
+            .ok_or_else(|| missing("wp_viewporter"))?;
+        let shell = state
+            .layer_shell
+            .as_ref()
+            .ok_or_else(|| missing("layer shell"))?;
         let shm = state.shm.as_ref().ok_or_else(|| missing("wl_shm"))?;
         let parent = compositor.create_surface(qh, ());
         let layer = shell.get_layer_surface(
@@ -187,7 +199,8 @@ impl PinWindow {
             self.parent.damage_buffer(0, 0, 1, 1);
             self.attached = true;
         }
-        self.child_viewport.set_destination(pin.w as i32, pin.h as i32);
+        self.child_viewport
+            .set_destination(pin.w as i32, pin.h as i32);
         self.child.attach(Some(ring.take_buffer(slot)), 0, 0);
         self.child.damage_buffer(0, 0, dw as i32, dh as i32);
         self.child.commit();

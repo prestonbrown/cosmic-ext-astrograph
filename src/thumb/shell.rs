@@ -114,7 +114,9 @@ fn finish_without(rx: &Receiver<Cmd>, shared: &Shared) {
     while let Ok(cmd) = rx.try_recv() {
         match cmd {
             Cmd::Add(_) => {
-                shared.cards.fetch_sub(1, std::sync::atomic::Ordering::AcqRel);
+                shared
+                    .cards
+                    .fetch_sub(1, std::sync::atomic::Ordering::AcqRel);
             }
             Cmd::Hide(ack) => {
                 let _ = ack.send(());
@@ -417,7 +419,11 @@ impl Shell {
                     self.focus = None;
                 }
                 Input::Motion { x, y, time } => self.motion(now, u64::from(time), Point::new(x, y)),
-                Input::Button { pressed, serial, time } => {
+                Input::Button {
+                    pressed,
+                    serial,
+                    time,
+                } => {
                     if pressed {
                         self.press_serial = serial;
                     }
@@ -437,7 +443,11 @@ impl Shell {
     }
 
     fn focus_of(&self, surface: &ObjectId) -> Option<Focus> {
-        if let Some(s) = self.screens.iter().find(|s| s.surface_id().as_ref() == Some(surface)) {
+        if let Some(s) = self
+            .screens
+            .iter()
+            .find(|s| s.surface_id().as_ref() == Some(surface))
+        {
             return Some(Focus::Thumbs(s.name.clone()));
         }
         self.pins
@@ -447,7 +457,10 @@ impl Shell {
     }
 
     fn set_cursor(&mut self, kind: Kind) {
-        if self.state.set_cursor_shape(self.cursor_serial, kind.shape()) {
+        if self
+            .state
+            .set_cursor_shape(self.cursor_serial, kind.shape())
+        {
             return;
         }
         if let (Some(fallback), Some(pointer)) = (&mut self.fallback, &self.state.pointer) {
@@ -586,14 +599,12 @@ impl Shell {
                     if let Some(file) = file_of(self, id) {
                         let clipboard = self.config.clipboard.clone();
                         // The clipboard answers only once the compositor has the picture; not on this thread.
-                        std::thread::spawn(move || {
-                            match std::fs::read(&file) {
-                                Ok(bytes) => match clipboard.set_png(Arc::new(bytes)) {
-                                    Ok(()) => log("copied"),
-                                    Err(e) => log(&format!("copy failed: {e}")),
-                                },
-                                Err(e) => log(&format!("copy failed: {:?}", e.kind())),
-                            }
+                        std::thread::spawn(move || match std::fs::read(&file) {
+                            Ok(bytes) => match clipboard.set_png(Arc::new(bytes)) {
+                                Ok(()) => log("copied"),
+                                Err(e) => log(&format!("copy failed: {e}")),
+                            },
+                            Err(e) => log(&format!("copy failed: {:?}", e.kind())),
                         });
                     }
                 }
@@ -642,7 +653,15 @@ impl Shell {
         let id = self.next_id;
         self.next_id += 1;
         let output = self.output_for(screen);
-        match PinWindow::create(&mut self.state, &self.qh, id, screen, output.as_ref(), scale, image) {
+        match PinWindow::create(
+            &mut self.state,
+            &self.qh,
+            id,
+            screen,
+            output.as_ref(),
+            scale,
+            image,
+        ) {
             Ok(w) => {
                 self.pins.push(w);
                 log("pinned");
@@ -763,7 +782,9 @@ impl Shell {
                     let id = self.next_id;
                     self.next_id += 1;
                     let output = self.output_for(&self.screens[k].name.clone());
-                    if let Err(e) = self.screens[k].show(&mut self.state, &self.qh, id, output.as_ref()) {
+                    if let Err(e) =
+                        self.screens[k].show(&mut self.state, &self.qh, id, output.as_ref())
+                    {
                         log(&format!("cannot show: {e}"));
                     }
                 }

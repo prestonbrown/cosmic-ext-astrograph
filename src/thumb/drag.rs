@@ -63,12 +63,14 @@ impl Payload {
             Outcome::Canceled => 2,
             Outcome::Performed => 3,
         };
-        let _ = self.outcome.fetch_update(Ordering::AcqRel, Ordering::Acquire, |old| {
-            match (old, how) {
-                (0, _) | (3, Outcome::Dropped | Outcome::Canceled) => Some(code),
-                _ => None,
-            }
-        });
+        let _ = self
+            .outcome
+            .fetch_update(Ordering::AcqRel, Ordering::Acquire, |old| {
+                match (old, how) {
+                    (0, _) | (3, Outcome::Dropped | Outcome::Canceled) => Some(code),
+                    _ => None,
+                }
+            });
     }
 
     /// The bytes offered as `mime`, or `None` for a type this source does not offer.
@@ -130,14 +132,16 @@ impl Dispatch<WlDataSource, Arc<Payload>> for State {
 
 /// Writes the offered bytes to the receiver on a thread of its own, so a slow reader never stalls the pointer.
 fn send(payload: Arc<Payload>, mime: String, fd: OwnedFd) {
-    std::thread::spawn(move || {
-        match payload.bytes(&mime) {
-            Some(bytes) => {
-                let wrote = File::from(fd).write_all(&bytes);
-                crate::log!("thumbnail: sent {} bytes as {mime}: {:?}", bytes.len(), wrote.map_err(|e| e.kind()));
-            }
-            None => crate::log!("thumbnail: asked for {mime}, which is not offered"),
+    std::thread::spawn(move || match payload.bytes(&mime) {
+        Some(bytes) => {
+            let wrote = File::from(fd).write_all(&bytes);
+            crate::log!(
+                "thumbnail: sent {} bytes as {mime}: {:?}",
+                bytes.len(),
+                wrote.map_err(|e| e.kind())
+            );
         }
+        None => crate::log!("thumbnail: asked for {mime}, which is not offered"),
     });
 }
 

@@ -91,9 +91,18 @@ impl Screen {
             return Ok(());
         }
         let missing = |what: &str| format!("the compositor lacks {what}");
-        let compositor = state.compositor.as_ref().ok_or_else(|| missing("wl_compositor"))?;
-        let viewporter = state.viewporter.as_ref().ok_or_else(|| missing("wp_viewporter"))?;
-        let shell = state.layer_shell.as_ref().ok_or_else(|| missing("layer shell"))?;
+        let compositor = state
+            .compositor
+            .as_ref()
+            .ok_or_else(|| missing("wl_compositor"))?;
+        let viewporter = state
+            .viewporter
+            .as_ref()
+            .ok_or_else(|| missing("wp_viewporter"))?;
+        let shell = state
+            .layer_shell
+            .as_ref()
+            .ok_or_else(|| missing("layer shell"))?;
         let shm = state.shm.as_ref().ok_or_else(|| missing("wl_shm"))?;
         let surface = compositor.create_surface(qh, ());
         let layer = shell.get_layer_surface(

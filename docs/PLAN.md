@@ -18,6 +18,21 @@ screen is saved to Pictures/Screenshots and copied to the clipboard.
 
 An item edits only its own modules. A change to a type in `geometry` made by another item is agreed first.
 
+## M2: the thumbnail
+
+Done when every saved still shows a corner thumbnail that can be copied, pinned, deleted, opened in the editor,
+dragged into another app or flicked away.
+
+| Item | Contents | Needs | State |
+|---|---|---|---|
+| 2a Pure state | `thumb::layout` (card and button rectangles), `thumb::state` (timers, hover, stack of three, slide, swipe versus drag), `pin::state` (move, zoom, double click) | – | done |
+| 2b Pictures and files | `thumb::image` (PNG decode and resize), `thumb::actions` (file address list, editor launch, freedesktop trash) | – | done |
+| 2c Wayland | `thumb::{shell, screen, paint, drag}`, `pin::window`: one layer surface per screen, drag source, pin window | 2a, 2b | done |
+| 2d Service | `Thumbnails` trait: hide before each capture, show after, add after each saved still; "Show thumbnail" in Options | 2c | done |
+| 2e Checks | `tools/thumb-check.sh` (15 end-to-end tests in a nested compositor) | 2c, 2d | done |
+
+The thumbnail thread starts at the first card and ends when no card or pin is left. The pin shares the thread.
+
 ## Known, for later
 
 - `Screen::show` failing part-way drops the remaining `Pending` surfaces without destroying them.
@@ -30,6 +45,8 @@ An item edits only its own modules. A change to a type in `geometry` made by ano
 - The magnifier can skip an update when its buffers are busy.
 - The lock file is unlinked when the claim is dropped, so two services could start in a tiny window.
 - An overlay thread panic is caught per task and the connection is made again; no test forces it.
+- Delete moves a file to the home trash only; a file on another volume is copied there and removed.
+- A drag from a card that ends over nothing leaves the card until its timer runs out.
 - The accept loop pauses after a failed `accept`; no test forces a failure.
 
 ## Interfaces

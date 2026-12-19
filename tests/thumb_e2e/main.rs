@@ -109,7 +109,10 @@ impl Rig {
         let editor_argv = s.p("editor-argv");
         fs::write(
             &editor,
-            format!("#!/bin/sh\nprintf '%s\\n' \"$@\" > '{}'\n", editor_argv.display()),
+            format!(
+                "#!/bin/sh\nprintf '%s\\n' \"$@\" > '{}'\n",
+                editor_argv.display()
+            ),
         )
         .unwrap();
         fs::set_permissions(&editor, fs::Permissions::from_mode(0o755)).unwrap();
@@ -148,11 +151,15 @@ impl Rig {
         };
         let shot = self.snap();
         fs::create_dir_all(&dir).unwrap();
-        let file = fs::File::create(std::path::Path::new(&dir).join(format!("{name}.png"))).unwrap();
+        let file =
+            fs::File::create(std::path::Path::new(&dir).join(format!("{name}.png"))).unwrap();
         let mut enc = png::Encoder::new(file, shot.w, shot.h);
         enc.set_color(png::ColorType::Rgb);
         enc.set_depth(png::BitDepth::Eight);
-        enc.write_header().unwrap().write_image_data(&shot.rgb).unwrap();
+        enc.write_header()
+            .unwrap()
+            .write_image_data(&shot.rgb)
+            .unwrap();
     }
 
     /// What differs from the empty screen now.
@@ -205,7 +212,8 @@ impl Rig {
     /// Moves the pointer onto `to` and waits for the compositor to deliver its `enter`, which comes some time
     /// after the first move; a press before it is lost.
     fn hover(&mut self, to: (f64, f64)) {
-        self.input.send(&format!("move {} {}", to.0 - 3.0, to.1 - 3.0));
+        self.input
+            .send(&format!("move {} {}", to.0 - 3.0, to.1 - 3.0));
         self.input.send(&format!("move {} {}", to.0, to.1));
         self.input.send("wait 0.4");
     }
@@ -270,10 +278,15 @@ fn a_saved_still_gets_a_thumbnail_that_slides_away_after_five_seconds() {
     rig.capture();
     let appeared = Instant::now();
     let seen = rig
-        .wait_changed("the thumbnail", |c| c.is_some_and(|b| inside(b, around_card(0))))
+        .wait_changed("the thumbnail", |c| {
+            c.is_some_and(|b| inside(b, around_card(0)))
+        })
         .unwrap();
     // The whole card is there: its left and top edges are where the layout puts them.
-    assert!(seen.0 <= card(0).0 + 2 && seen.1 <= card(0).1 + 2, "{seen:?}");
+    assert!(
+        seen.0 <= card(0).0 + 2 && seen.1 <= card(0).1 + 2,
+        "{seen:?}"
+    );
     rig.shot("01-appear");
     rig.park();
     // Still there well into its time.
@@ -344,7 +357,11 @@ fn the_copy_button_puts_the_saved_file_on_the_clipboard_and_dismisses_the_card()
         if rig.s.paste().as_deref() == Some(saved.as_slice()) {
             break;
         }
-        assert!(Instant::now() < deadline, "the clipboard never got the file:\n{}", rig.s.log());
+        assert!(
+            Instant::now() < deadline,
+            "the clipboard never got the file:\n{}",
+            rig.s.log()
+        );
         std::thread::sleep(Duration::from_millis(100));
     }
     rig.wait_changed("the card to go", |c| c.is_none());
@@ -380,12 +397,16 @@ fn a_click_on_the_picture_starts_the_editor_with_edit_and_the_file() {
     rig.click(card_picture_point(0));
     let deadline = Instant::now() + Duration::from_secs(10);
     let argv = loop {
-        if let Ok(t) = fs::read_to_string(&rig.editor_argv) {
-            if t.lines().count() >= 2 {
-                break t;
-            }
+        if let Ok(t) = fs::read_to_string(&rig.editor_argv)
+            && t.lines().count() >= 2
+        {
+            break t;
         }
-        assert!(Instant::now() < deadline, "the editor never started:\n{}", rig.s.log());
+        assert!(
+            Instant::now() < deadline,
+            "the editor never started:\n{}",
+            rig.s.log()
+        );
         std::thread::sleep(Duration::from_millis(50));
     };
     let file = rig.file();
@@ -405,7 +426,11 @@ fn dragging_the_card_into_another_window_drops_the_file_address_there() {
     rig.input.send("down");
     rig.input.send("wait 0.1");
     // Up and left, away from the corner: a drag, not a swipe.
-    for (x, y) in [(from.0 - 20.0, from.1 - 20.0), (from.0 - 200.0, from.1 - 200.0), (800.0, 500.0)] {
+    for (x, y) in [
+        (from.0 - 20.0, from.1 - 20.0),
+        (from.0 - 200.0, from.1 - 200.0),
+        (800.0, 500.0),
+    ] {
         rig.input.send(&format!("move {x} {y}"));
         rig.input.send("wait 0.1");
     }
@@ -413,8 +438,16 @@ fn dragging_the_card_into_another_window_drops_the_file_address_there() {
     rig.input.send("up");
     rig.probe.wait(|s| !s.drops.is_empty(), "the drop");
     let file = rig.file();
-    let want = format!("file://{}\r\n", file.display().to_string().replace(' ', "%20"));
-    assert_eq!(rig.probe.seen(|s| s.drops.clone()), vec![want], "{}", rig.s.log());
+    let want = format!(
+        "file://{}\r\n",
+        file.display().to_string().replace(' ', "%20")
+    );
+    assert_eq!(
+        rig.probe.seen(|s| s.drops.clone()),
+        vec![want],
+        "{}",
+        rig.s.log()
+    );
     rig.park();
     rig.wait_changed("the card to go after the drop", |c| c.is_none());
     rig.finish();
@@ -431,13 +464,19 @@ fn a_flick_to_the_right_dismisses_and_a_short_slow_swipe_does_not() {
     // A slow short swipe: the card follows and snaps back.
     rig.input.send("down");
     rig.input.send("wait 0.1");
-    rig.input.send(&format!("move {} {}", from.0 + 15.0, from.1));
+    rig.input
+        .send(&format!("move {} {}", from.0 + 15.0, from.1));
     rig.input.send("wait 0.2");
-    rig.input.send(&format!("move {} {}", from.0 + 40.0, from.1));
+    rig.input
+        .send(&format!("move {} {}", from.0 + 40.0, from.1));
     rig.input.send("wait 0.5");
     rig.shot("04-swipe");
     let moved = rig.changed().expect("the card is on screen");
-    assert!(moved.0 >= card(0).0 + 35, "the card follows the pointer: {moved:?}\n{}", rig.s.log());
+    assert!(
+        moved.0 >= card(0).0 + 35,
+        "the card follows the pointer: {moved:?}\n{}",
+        rig.s.log()
+    );
     rig.input.send("up");
     rig.input.send("wait 0.5");
     let back = rig.changed().expect("it snapped back and stayed");
@@ -446,8 +485,10 @@ fn a_flick_to_the_right_dismisses_and_a_short_slow_swipe_does_not() {
     rig.hover(from);
     rig.input.send("down");
     rig.input.send("wait 0.1");
-    rig.input.send(&format!("move {} {}", from.0 + 20.0, from.1));
-    rig.input.send(&format!("move {} {}", from.0 + 60.0, from.1));
+    rig.input
+        .send(&format!("move {} {}", from.0 + 20.0, from.1));
+    rig.input
+        .send(&format!("move {} {}", from.0 + 60.0, from.1));
     rig.input.send("up");
     rig.wait_changed("the flicked card to go", |c| c.is_none());
     rig.finish();
@@ -463,7 +504,10 @@ fn three_cards_stack_upward_and_a_fourth_pushes_the_oldest_off() {
         rig.capture();
         std::thread::sleep(Duration::from_millis(400));
         let c = rig.wait_changed("the stack", |c| c.is_some()).unwrap();
-        assert!(c.1 <= card(n - 1).1 + 2, "card {n} is above the earlier ones: {c:?}");
+        assert!(
+            c.1 <= card(n - 1).1 + 2,
+            "card {n} is above the earlier ones: {c:?}"
+        );
     }
     rig.shot("05-stack-of-three");
     let all = rig.changed().unwrap();
@@ -473,7 +517,9 @@ fn three_cards_stack_upward_and_a_fourth_pushes_the_oldest_off() {
     for slot in 0..3 {
         let b = card(slot);
         assert!(
-            shot.changed_since(&rig.base).is_some_and(|_| (b.1..b.3).any(|y| shot.px(b.0 + 110, y) != rig.base.px(b.0 + 110, y))),
+            shot.changed_since(&rig.base).is_some_and(
+                |_| (b.1..b.3).any(|y| shot.px(b.0 + 110, y) != rig.base.px(b.0 + 110, y))
+            ),
             "slot {slot} is empty"
         );
     }
@@ -508,7 +554,9 @@ fn a_new_capture_does_not_contain_the_earlier_thumbnail() {
         assert_eq!(bad, 0, "{name}: {bad} pixels are not the window's");
     }
     // The thumbnails come back afterwards.
-    rig.wait_changed("the cards to return", |c| c.is_some_and(|b| b.1 <= card(1).1 + 2));
+    rig.wait_changed("the cards to return", |c| {
+        c.is_some_and(|b| b.1 <= card(1).1 + 2)
+    });
     rig.finish();
 }
 
@@ -521,10 +569,22 @@ fn a_selection_opens_without_the_thumbnail_in_the_frozen_picture() {
     rig.run("region");
     // Enter takes the whole screen.
     rig.wait_log(1, "selection shown");
+    for line in rig
+        .s
+        .log()
+        .lines()
+        .filter(|l| l.contains("hidden in") || l.contains("selection shown"))
+    {
+        println!("MEASURE {line}");
+    }
     rig.input.send("key enter");
     let deadline = Instant::now() + Duration::from_secs(10);
     while rig.s.shots().len() < 2 {
-        assert!(Instant::now() < deadline, "no second file:\n{}", rig.s.log());
+        assert!(
+            Instant::now() < deadline,
+            "no second file:\n{}",
+            rig.s.log()
+        );
         std::thread::sleep(Duration::from_millis(50));
     }
     let shots = rig.s.shots();
@@ -543,7 +603,8 @@ fn typing_in_another_window_is_not_disturbed_by_a_thumbnail() {
     });
     // Give the window the keyboard with a click, as a user working in it would have.
     rig.click((300.0, 300.0));
-    rig.probe.wait(|s| s.focused, "the window to have the keyboard");
+    rig.probe
+        .wait(|s| s.focused, "the window to have the keyboard");
     if std::env::var_os("NOTHUMB").is_some() {
         rig.run("screen");
         std::thread::sleep(Duration::from_secs(1));
@@ -551,7 +612,8 @@ fn typing_in_another_window_is_not_disturbed_by_a_thumbnail() {
         rig.capture();
         rig.wait_changed("the thumbnail", |c| c.is_some());
     }
-    rig.probe.seen(|s| assert!(s.focused, "the thumbnail took the keyboard"));
+    rig.probe
+        .seen(|s| assert!(s.focused, "the thumbnail took the keyboard"));
     rig.input.send("text ab");
     rig.input.send("wait 0.3");
     rig.hover(card_picture_point(0));

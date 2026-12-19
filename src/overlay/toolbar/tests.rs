@@ -395,7 +395,11 @@ fn o_opens_the_options_on_the_current_choice_and_the_arrows_walk_the_rows() {
     assert_eq!(t.focus(), Some(Item::Remember));
     t.key(Nav::Down);
     t.key(Nav::Down);
-    assert_eq!(t.focus(), Some(Item::ShowThumbnail), "the last row stays last");
+    assert_eq!(
+        t.focus(),
+        Some(Item::ShowThumbnail),
+        "the last row stays last"
+    );
     t.key(Nav::Up);
     t.key(Nav::Up);
     t.key(Nav::Up);

@@ -69,7 +69,7 @@ fn window_picture() -> Picture {
     Picture::from_bytes(&bytes, 2, 2, 8, PixelFormat::Argb8888, Transform::Normal).unwrap()
 }
 
-struct Gate {
+pub(crate) struct Gate {
     open: Mutex<bool>,
     cv: Condvar,
 }
@@ -100,7 +100,12 @@ pub(crate) struct FakeThumbs(pub(crate) Events);
 
 impl Thumbnails for FakeThumbs {
     fn add(&self, shot: NewShot) {
-        let name = shot.file.file_name().unwrap().to_string_lossy().into_owned();
+        let name = shot
+            .file
+            .file_name()
+            .unwrap()
+            .to_string_lossy()
+            .into_owned();
         self.0.lock().unwrap().push(format!(
             "add {name} {} {} {}x{}",
             shot.screen, shot.scale, shot.logical.0, shot.logical.1
@@ -552,7 +557,12 @@ fn clipboard_only_saves_no_file_even_with_copying_turned_off() {
     assert_eq!(decode(&r.copies()[0]).3, expected_rgb(0, 0, 6, 4));
 }
 
-pub(crate) fn region(screen: usize, rect: Rect, copy_only: bool, screens: Vec<capture::Screen>) -> Selected {
+pub(crate) fn region(
+    screen: usize,
+    rect: Rect,
+    copy_only: bool,
+    screens: Vec<capture::Screen>,
+) -> Selected {
     Selected {
         outcome: Outcome::Region {
             screen,

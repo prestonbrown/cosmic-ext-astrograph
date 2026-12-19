@@ -74,12 +74,11 @@ impl Pin {
         let (sw, sh) = self.screen;
         let max_w = sw.min(sh * aspect);
         let min_w = MIN_SIDE / longest(1.0);
-        let new_w = (self.w * STEP.powf(steps)).clamp(min_w.min(max_w), max_w).round();
+        let new_w = (self.w * STEP.powf(steps))
+            .clamp(min_w.min(max_w), max_w)
+            .round();
         let new_h = (new_w / aspect).round().max(1.0);
-        let rel = (
-            (at.x - self.pos.x) / self.w,
-            (at.y - self.pos.y) / self.h,
-        );
+        let rel = ((at.x - self.pos.x) / self.w, (at.y - self.pos.y) / self.h);
         self.pos = Point::new(at.x - rel.0 * new_w, at.y - rel.1 * new_h);
         self.w = new_w;
         self.h = new_h;

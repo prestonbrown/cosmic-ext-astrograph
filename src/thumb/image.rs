@@ -188,7 +188,10 @@ mod tests {
         for (w, h) in [(1, 1), (3, 2), (20, 13), (7, 5)] {
             let out = resize(&flat, w, h);
             assert_eq!((out.w, out.h), (w, h));
-            assert!(out.bgra.chunks(4).all(|p| p == [9, 99, 199, 255]), "{w}x{h}");
+            assert!(
+                out.bgra.chunks(4).all(|p| p == [9, 99, 199, 255]),
+                "{w}x{h}"
+            );
         }
     }
 
