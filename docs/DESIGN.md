@@ -175,7 +175,7 @@ double-click to close.
   first. Both on are mixed to one track.
 - **Pointer**: shown by default. Mouse-click rings are drawn by Astrograph if the pointer data
   allows it (see Risks).
-- **Files**: MP4 with H.264 and AAC in Videos/Screen recordings. Written in fragments, so a
+- **Files**: MP4 with H.264 (H.265 as an option for wide screens) and AAC in Videos/Screen recordings. Written in fragments, so a
   crash or power cut loses seconds, not the recording.
 - **GIF**: exported from a finished recording, with width, frame rate and the expected size shown
   before exporting.
@@ -223,6 +223,10 @@ GStreamer, already used by Previewer. The first that works on the GPU showing th
 The GPU encoders are in `plugins-bad` and `plugins-extra` on this system; the .deb recommends them. A listed encoder may
 still fail or be too slow, so each candidate is timed at the recording's size and the frame rate is capped to match. The
 integrated AMD GPU here manages about 30 fps at 3440×1440, and 60 at 1600×900.
+
+**H.264 stops at 4096 pixels wide** on both GPUs here, so a 5120×2160 screen can't be recorded in it at full size.
+H.265 and AV1 on the NVIDIA card accepted that size in a test with a synthetic picture; speed wasn't settled. See Open
+questions.
 
 - The encoder starts during the countdown, because its first 0.2 s loses frames.
 - Stopping repeats the last picture. Otherwise a recording of a still screen comes out too short.
@@ -335,7 +339,7 @@ The other budgets are still targets.
 
 ## Risks, in the order to prove them
 
-1. **GPU recording path: done on one nested screen**, on NVIDIA and AMD. Still to check: real screens, 10-minute runs,
+1. **GPU recording path: done on one nested screen**, on NVIDIA and AMD. Still to check: real screens, anything at 5120×2160, 10-minute runs,
    sound, recording a single window, and whether a buffer can be reused before the GPU has finished reading it.
 2. **The frozen overlay within 100 ms: done on one screen**, drawn without libcosmic. Two screens and the real desktop
    are still to check. Early runs had 4 opens of about 150 that took 0.8 to 1.5 s; 589 later ones had none over 200 ms,
@@ -370,6 +374,9 @@ Each ends in something usable.
 4. **Where does the shared shortcuts code live?** Previewer is public and Sextant isn't yet.
    Recommended: a small public crate in its own repo, moved out of Previewer.
 5. **One app for photo and video, or two?** Recommended: one, with recording as release 2.
+
+6. **What happens when the recording is wider than 4096 pixels?** Recommended: scale it down to 4096 wide and keep H.264,
+   because it plays everywhere. Options offers full size in H.265.
 
 ## Sources
 
