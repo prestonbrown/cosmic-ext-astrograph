@@ -288,11 +288,12 @@ Budgets, each checked by a script:
 
 Test sizes: 5120×2160 at 120 Hz, scale 1.25, and 3440×1440 at 60 Hz.
 
-Measured for the overlay, p95, in a nested compositor with one screen. "Drawn" means the compositor has drawn the
+Measured for the overlay, p95. The last two rows are a nested compositor with one screen. "Drawn" means the compositor has drawn the
 frame, not that the monitor shows it.
 
 | | Open | Pointer event → drawn |
 |---|---|---|
+| **Real desktop, both screens at once** (31 opens, 153 moves) | **41 ms**, slowest 42 | **16 ms**, slowest 18 |
 | 5120×2160, 120 Hz | 52 ms | 16 ms |
 | 3440×1440, 60 Hz | 63 ms | 32 ms, all of it the compositor |
 
@@ -341,9 +342,9 @@ The other budgets are still targets.
 
 1. **GPU recording path: done on one nested screen**, on NVIDIA and AMD. Still to check: real screens, anything at 5120×2160, 10-minute runs,
    sound, recording a single window, and whether a buffer can be reused before the GPU has finished reading it.
-2. **The frozen overlay within 100 ms: done on one screen**, drawn without libcosmic. Two screens and the real desktop
-   are still to check. Early runs had 4 opens of about 150 that took 0.8 to 1.5 s; 589 later ones had none over 200 ms,
-   and the cause wasn't found.
+2. **The frozen overlay within 100 ms: done**, drawn without libcosmic, on the real desktop with both screens. Early nested
+   runs had 4 opens of about 150 that took 0.8 to 1.5 s. 589 later nested ones and 31 real ones had none, and the
+   cause wasn't found.
 3. **Dragging the thumbnail out of a layer surface** into Files, a browser and a chat app.
 4. **Open menus in the picture: done** for GTK 3, GTK 4 and COSMIC Files. Panel applets, browsers and XWayland apps
    weren't tried.
