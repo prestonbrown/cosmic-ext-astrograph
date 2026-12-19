@@ -16,6 +16,7 @@ use cosmic_ext_astrograph::editor::io;
 use cosmic_ext_astrograph::editor::keys::{Cmd, Key, Mods, Tool};
 use cosmic_ext_astrograph::editor::marks::{Color, RedactStyle};
 use cosmic_ext_astrograph::editor::session::Session;
+use cosmic_ext_astrograph::editor::textedit::Motion;
 use cosmic_ext_astrograph::overlay::text::Text;
 
 use crate::panel;
@@ -50,6 +51,7 @@ pub enum Message {
     SaveAsText(String),
     SaveAsConfirm,
     Copied(Result<(), String>),
+    Pasted(Option<String>),
     CloseRequested,
     CloseSave,
     CloseDiscard,
@@ -121,6 +123,12 @@ fn key_of<'a>(key: &'a IcedKey, text: &'a Option<String>) -> Key<'a> {
         IcedKey::Named(Named::Enter) => Key::Enter,
         IcedKey::Named(Named::Backspace) => Key::Backspace,
         IcedKey::Named(Named::Delete) => Key::Delete,
+        IcedKey::Named(Named::ArrowLeft) => Key::Arrow(Motion::Left),
+        IcedKey::Named(Named::ArrowRight) => Key::Arrow(Motion::Right),
+        IcedKey::Named(Named::ArrowUp) => Key::Arrow(Motion::Up),
+        IcedKey::Named(Named::ArrowDown) => Key::Arrow(Motion::Down),
+        IcedKey::Named(Named::Home) => Key::Arrow(Motion::Home),
+        IcedKey::Named(Named::End) => Key::Arrow(Motion::End),
         IcedKey::Character(c) => Key::Char {
             typed: text.as_deref().unwrap_or(""),
             letter: c
@@ -216,6 +224,9 @@ impl App {
     fn cmd(&mut self, cmd: Cmd) -> Task<Message> {
         match cmd {
             Cmd::Copy => self.copy_task(),
+            Cmd::Paste => {
+                cosmic::iced::clipboard::read().map(|t| cosmic::Action::App(Message::Pasted(t)))
+            }
             Cmd::Save => {
                 if self.save(None) {
                     return self.copy_task();
@@ -446,6 +457,11 @@ impl Application for App {
                     } else if let Some(s) = &self.session {
                         self.dialog = Some(Dialog::SaveAs(s.path.display().to_string()));
                     }
+                }
+            }
+            Message::Pasted(text) => {
+                if let (Some(s), Some(t)) = (self.session.as_mut(), text) {
+                    s.paste(&t);
                 }
             }
             Message::Copied(Ok(())) => self.banner("Copied.", false),

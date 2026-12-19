@@ -2,6 +2,7 @@
 //! interface hands in positions in window pixels and shows the frame it gets back.
 
 use std::path::PathBuf;
+use std::time::{Duration, Instant};
 
 use super::chrome;
 use super::constrain;
@@ -9,8 +10,9 @@ use super::history::History;
 use super::hit::{self, Handle};
 use super::io::{self, Picture, SaveError};
 use super::keys::{self, Cmd, Key, Mods, Tool};
-use super::marks::{Doc, Pt, Rect, RedactStyle, Shape, Style};
+use super::marks::{Doc, LINE_HEIGHT_FACTOR, Pt, Rect, RedactStyle, Shape, Style};
 use super::render::{self, View};
+use super::textedit::TextEdit;
 use super::view::{Display, Viewport};
 use crate::overlay::text::Text;
 
@@ -20,6 +22,8 @@ const HANDLE_REACH: f32 = 9.0;
 /// A drag shorter than this, in window pixels, draws nothing.
 const MIN_DRAG: f32 = 3.0;
 /// Pen points closer than this, in window pixels, are dropped.
+/// Two presses this close in time and place are a double click.
+const DOUBLE_CLICK: Duration = Duration::from_millis(450);
 const PEN_STEP: f32 = 1.5;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -53,12 +57,15 @@ enum Drag {
     Pan {
         last: (f32, f32),
     },
+    /// Dragging a selection through the text being edited.
+    TextSelect,
 }
 
 /// A text mark being typed into.
 struct Editing {
     id: u32,
     before: Doc,
+    edit: TextEdit,
 }
 
 pub struct Session {
@@ -72,6 +79,7 @@ pub struct Session {
     pub selected: Option<u32>,
     drag: Option<Drag>,
     editing: Option<Editing>,
+    last_click: Option<(Instant, Pt)>,
     pub viewport: Viewport,
     display: Display,
     font: Text,
@@ -93,6 +101,7 @@ impl Session {
             selected: None,
             drag: None,
             editing: None,
+            last_click: None,
             display: Display::new(),
             font,
             background: [0x20, 0x20, 0x20],
@@ -176,8 +185,25 @@ impl Session {
             return;
         }
         let p = self.at(x, y);
+        let double = self
+            .last_click
+            .is_some_and(|(t, q)| t.elapsed() < DOUBLE_CLICK && q.dist(p) <= self.px(PICK_REACH));
+        self.last_click = Some((Instant::now(), p));
+        if let Some(e) = &self.editing
+            && self.text_mark_at(p) == Some(e.id)
+        {
+            let id = e.id;
+            self.place_caret(id, p, false);
+            self.drag = Some(Drag::TextSelect);
+            return;
+        }
         if self.editing.is_some() {
             self.finish_text();
+        }
+        if double && let Some(id) = self.text_mark_at(p) {
+            self.drag = None;
+            self.begin_text(id, p);
+            return;
         }
         let before = self.doc.clone();
         let style = self.style;
@@ -254,13 +280,48 @@ impl Session {
         }
     }
 
-    fn press_text(&mut self, p: Pt, before: Doc) {
-        let existing = hit::topmost(&self.doc, p, 0.0, &self.font)
+    /// The text mark under `p`, if the topmost mark there is one.
+    fn text_mark_at(&self, p: Pt) -> Option<u32> {
+        hit::topmost(&self.doc, p, 0.0, &self.font)
             .and_then(|id| self.doc.get(id))
             .filter(|m| matches!(m.shape, Shape::Text { .. }))
-            .map(|m| m.id);
+            .map(|m| m.id)
+    }
+
+    /// Starts editing the text mark `id` with the caret where `p` is.
+    fn begin_text(&mut self, id: u32, p: Pt) {
+        self.selected = None;
+        self.editing = Some(Editing {
+            id,
+            before: self.doc.clone(),
+            edit: TextEdit::at_end(""),
+        });
+        self.place_caret(id, p, false);
+    }
+
+    /// Moves the caret of the text being edited to the character nearest `p`; with `extend` the selection grows.
+    fn place_caret(&mut self, id: u32, p: Pt, extend: bool) {
+        let Some(m) = self.doc.get(id) else { return };
+        let Shape::Text { at, text } = &m.shape else {
+            return;
+        };
+        let size = m.style.text_size;
+        let line = ((p.y - at.y) / (size * LINE_HEIGHT_FACTOR))
+            .floor()
+            .max(0.0) as usize;
+        let index = TextEdit::index_at(text, line, p.x - at.x, size, &self.font);
+        if let Some(e) = &mut self.editing {
+            e.edit.caret = index;
+            if !extend {
+                e.edit.anchor = index;
+            }
+        }
+    }
+
+    fn press_text(&mut self, p: Pt, before: Doc) {
+        let existing = self.text_mark_at(p);
         if let Some(id) = existing {
-            self.editing = Some(Editing { id, before });
+            self.begin_text(id, p);
             return;
         }
         let style = self.style;
@@ -271,7 +332,11 @@ impl Session {
             },
             style,
         );
-        self.editing = Some(Editing { id, before });
+        self.editing = Some(Editing {
+            id,
+            before,
+            edit: TextEdit::at_end(""),
+        });
     }
 
     pub fn motion(&mut self, x: f32, y: f32, mods: Mods) {
@@ -280,6 +345,11 @@ impl Session {
         let (w, h) = (self.pic.width as f32, self.pic.height as f32);
         match &mut self.drag {
             None => {}
+            Some(Drag::TextSelect) => {
+                if let Some(id) = self.editing.as_ref().map(|e| e.id) {
+                    self.place_caret(id, p, true);
+                }
+            }
             Some(Drag::Pan { last }) => {
                 let (dx, dy) = (x - last.0, y - last.1);
                 *last = (x, y);
@@ -353,7 +423,7 @@ impl Session {
         self.motion(x, y, mods);
         let min = self.px(MIN_DRAG);
         match self.drag.take() {
-            None | Some(Drag::Pan { .. }) => {}
+            None | Some(Drag::Pan { .. }) | Some(Drag::TextSelect) => {}
             Some(Drag::Draw { id, before, .. }) => {
                 let big_enough = self.doc.get(id).is_some_and(|m| {
                     let b = m.bounds(&self.font);
@@ -423,11 +493,13 @@ impl Session {
                     self.set_crop(None);
                 }
             }
-            Cmd::Type(s) => self.edit_text(|t| t.push_str(&s)),
-            Cmd::Newline => self.edit_text(|t| t.push('\n')),
-            Cmd::EraseChar => self.edit_text(|t| {
-                t.pop();
-            }),
+            Cmd::Type(s) => self.edit_text(|t, e| e.insert(t, &s)),
+            Cmd::Newline => self.edit_text(|t, e| e.insert(t, "\n")),
+            Cmd::EraseChar => self.edit_text(|t, e| e.backspace(t)),
+            Cmd::DeleteChar => self.edit_text(|t, e| e.delete(t)),
+            Cmd::Caret(m, extend) => self.edit_text(|t, e| e.motion(t, m, extend)),
+            Cmd::SelectAll => self.edit_text(|t, e| e.select_all(t)),
+            Cmd::Paste => return Some(cmd),
             Cmd::FinishText => self.finish_text(),
             Cmd::CancelText => self.cancel_text(),
             Cmd::Copy | Cmd::Save | Cmd::SaveAs => return Some(cmd),
@@ -471,11 +543,16 @@ impl Session {
         }
     }
 
-    fn edit_text(&mut self, change: impl FnOnce(&mut String)) {
-        let Some(e) = &self.editing else { return };
+    fn edit_text(&mut self, change: impl FnOnce(&mut String, &mut TextEdit)) {
+        let Some(e) = &mut self.editing else { return };
         if let Some(Shape::Text { text, .. }) = self.doc.get_mut(e.id).map(|m| &mut m.shape) {
-            change(text);
+            change(text, &mut e.edit);
         }
+    }
+
+    /// Types clipboard text into the text being edited.
+    pub fn paste(&mut self, s: &str) {
+        self.edit_text(|t, e| e.insert(t, s));
     }
 
     /// Keeps the typed text. An empty text mark is removed.
@@ -569,8 +646,12 @@ impl Session {
         if let Some(m) = self.selected.and_then(|id| self.doc.get(id)) {
             chrome::selection(&mut layer, m, view, &self.font);
         }
-        if let Some(m) = self.editing.as_ref().and_then(|e| self.doc.get(e.id)) {
-            chrome::caret(&mut layer, m, view, &self.font);
+        if let Some((e, m)) = self
+            .editing
+            .as_ref()
+            .and_then(|e| self.doc.get(e.id).map(|m| (e, m)))
+        {
+            chrome::caret(&mut layer, m, &e.edit, view, &self.font);
         }
         render::composite(&mut out, 4, &layer);
         (w, h, out)

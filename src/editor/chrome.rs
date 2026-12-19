@@ -6,6 +6,7 @@ use resvg::tiny_skia::{Color, FillRule, Paint, PathBuilder, Pixmap, Stroke, Tran
 use super::hit::handles;
 use super::marks::{Mark, Measure, Rect};
 use super::render::View;
+use super::textedit::TextEdit;
 
 const ACCENT: [u8; 3] = [0x4d, 0x9d, 0xff];
 const HANDLE: f32 = 4.5;
@@ -121,23 +122,46 @@ pub fn crop(layer: &mut Pixmap, keep: Rect, pic: (u32, u32), view: View) {
     }
 }
 
-/// A caret after the last character of the text being edited: a thin bar at the end of the last line.
-pub fn caret(layer: &mut Pixmap, mark: &Mark, view: View, m: &dyn Measure) {
-    use super::marks::{LINE_HEIGHT_FACTOR, Shape};
+/// The selected part of the text being edited, shaded, and the caret as a thin bar.
+pub fn caret(layer: &mut Pixmap, mark: &Mark, edit: &TextEdit, view: View, m: &dyn Measure) {
+    use super::marks::{LINE_HEIGHT_FACTOR, Pt, Shape};
     let Shape::Text { at, text } = &mark.shape else {
         return;
     };
     let size = mark.style.text_size;
-    let lines: Vec<&str> = text.split('\n').collect();
-    let last = lines.last().copied().unwrap_or("");
-    let x = at.x + m.width(last, size) + 1.0;
-    let y0 = at.y + (lines.len() - 1) as f32 * size * LINE_HEIGHT_FACTOR;
+    let line_h = size * LINE_HEIGHT_FACTOR;
+    let spot = |index: usize| {
+        let (line, x) = TextEdit::position(text, index, size, m);
+        (at.x + x, at.y + line as f32 * line_h)
+    };
+    if let Some((a, b)) = edit.selection() {
+        let (la, lb) = (
+            TextEdit::position(text, a, size, m).0,
+            TextEdit::position(text, b, size, m).0,
+        );
+        let (xa, xb) = (spot(a).0, spot(b).0);
+        for line in la..=lb {
+            let y = at.y + line as f32 * line_h;
+            let l = text.split('\n').nth(line).unwrap_or("");
+            let x0 = if line == la { xa } else { at.x };
+            let x1 = if line == lb {
+                xb
+            } else {
+                at.x + m.width(l, size) + size * 0.3
+            };
+            let (p, q) = (
+                view.to_layer(Pt::new(x0, y)),
+                view.to_layer(Pt::new(x1, y + line_h)),
+            );
+            if let Some(rect) = ltrb(p.x, p.y, q.x, q.y) {
+                layer.fill_rect(rect, &paint(ACCENT, 90), Transform::identity(), None);
+            }
+        }
+    }
+    let (x, y) = spot(edit.caret);
     let (p, q) = (
-        view.to_layer(super::marks::Pt::new(x, y0 + size * 0.1)),
-        view.to_layer(super::marks::Pt::new(
-            x + 1.5 / view.scale,
-            y0 + size * 1.15,
-        )),
+        view.to_layer(Pt::new(x, y + size * 0.1)),
+        view.to_layer(Pt::new(x + 1.5 / view.scale, y + size * 1.15)),
     );
     if let Some(rect) = ltrb(p.x, p.y, q.x.max(p.x + 1.5), q.y) {
         layer.fill_rect(rect, &paint(ACCENT, 255), Transform::identity(), None);

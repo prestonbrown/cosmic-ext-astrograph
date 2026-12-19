@@ -12,6 +12,7 @@ pub mod keys;
 pub mod marks;
 pub mod render;
 pub mod session;
+pub mod textedit;
 pub mod view;
 
 pub use history::History;

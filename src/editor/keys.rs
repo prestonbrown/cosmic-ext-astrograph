@@ -1,5 +1,7 @@
 //! What a key press means to the editor. Pure, so the rules about typing into a text mark can be tested.
 
+use super::textedit::Motion;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Tool {
     Select,
@@ -64,6 +66,7 @@ pub enum Key<'a> {
     Enter,
     Backspace,
     Delete,
+    Arrow(Motion),
     Other,
 }
 
@@ -89,6 +92,13 @@ pub enum Cmd {
     Type(String),
     Newline,
     EraseChar,
+    /// Delete the character after the caret.
+    DeleteChar,
+    /// Move the caret; true grows the selection.
+    Caret(Motion, bool),
+    SelectAll,
+    /// Type what the clipboard holds.
+    Paste,
     /// Keep the text typed so far and stop editing.
     FinishText,
     /// Throw away what was typed since editing began.
@@ -113,6 +123,10 @@ pub fn route(editing_text: bool, mods: Mods, key: Key) -> Vec<Cmd> {
             Key::Enter => vec![Newline],
             Key::Escape => vec![FinishText],
             Key::Backspace => vec![EraseChar],
+            Key::Delete => vec![DeleteChar],
+            Key::Arrow(m) if !mods.ctrl => vec![Caret(m, mods.shift)],
+            Key::Char { letter: 'a', .. } if mods.ctrl => vec![SelectAll],
+            Key::Char { letter: 'v', .. } if mods.ctrl => vec![Paste],
             Key::Char { typed, .. } if !mods.ctrl && !typed.is_empty() => vec![Type(typed.into())],
             _ => vec![],
         };
@@ -254,12 +268,32 @@ mod tests {
         assert_eq!(route(true, CTRL, Key::Enter), vec![Cmd::FinishText]);
         assert_eq!(route(true, NONE, Key::Escape), vec![Cmd::FinishText]);
         assert_eq!(route(true, NONE, Key::Backspace), vec![Cmd::EraseChar]);
-        assert_eq!(route(true, NONE, Key::Delete), vec![]);
+        assert_eq!(route(true, NONE, Key::Delete), vec![Cmd::DeleteChar]);
+    }
+
+    #[test]
+    fn editing_text_has_caret_keys_select_all_and_paste() {
+        let shift = Mods {
+            shift: true,
+            ..NONE
+        };
+        assert_eq!(
+            route(true, NONE, Key::Arrow(Motion::Left)),
+            vec![Cmd::Caret(Motion::Left, false)]
+        );
+        assert_eq!(
+            route(true, shift, Key::Arrow(Motion::End)),
+            vec![Cmd::Caret(Motion::End, true)]
+        );
+        assert_eq!(route(true, CTRL, ch('a')), vec![Cmd::SelectAll]);
+        assert_eq!(route(true, CTRL, ch('v')), vec![Cmd::Paste]);
+        assert_eq!(route(false, NONE, Key::Arrow(Motion::Left)), vec![]);
+        assert_eq!(route(false, CTRL, ch('v')), vec![]);
     }
 
     #[test]
     fn delete_does_not_fire_a_tool_or_command_with_ctrl_held_on_a_letter() {
         assert_eq!(route(false, CTRL, ch('a')), vec![]);
-        assert_eq!(route(true, CTRL, ch('a')), vec![]);
+        assert_eq!(route(true, CTRL, ch('q')), vec![]);
     }
 }

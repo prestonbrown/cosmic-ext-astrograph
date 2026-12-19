@@ -267,13 +267,14 @@ fn clicking_existing_text_with_the_text_tool_edits_it() {
     s.release(20.0, 20.0, NONE);
     s.key(NONE, ch('a'));
     s.key(NONE, Key::Escape);
+    // The click is 2 px into the text: the caret goes before the first letter.
     s.press(22.0, 30.0, Button::Left);
     s.release(22.0, 30.0, NONE);
     assert!(s.editing_text());
     s.key(NONE, ch('b'));
     s.key(NONE, Key::Escape);
     assert_eq!(s.doc.marks.len(), 1);
-    assert!(matches!(&s.doc.marks[0].shape, Shape::Text { text, .. } if text == "ab"));
+    assert!(matches!(&s.doc.marks[0].shape, Shape::Text { text, .. } if text == "ba"));
 }
 
 #[test]
@@ -428,4 +429,136 @@ fn the_frame_shows_the_marks_and_the_selection_but_the_export_shows_only_marks()
         &out.data[(15 * 200 + 50) * 3..(15 * 200 + 50) * 3 + 3],
         &[255, 255, 255]
     );
+}
+
+fn start_text(s: &mut Session, at: (f32, f32)) {
+    s.set_tool(Tool::Text);
+    s.press(at.0, at.1, Button::Left);
+    s.release(at.0, at.1, NONE);
+}
+
+fn text_of(s: &Session) -> String {
+    match &s.doc.marks[0].shape {
+        Shape::Text { text, .. } => text.clone(),
+        other => panic!("{other:?}"),
+    }
+}
+
+fn typed(s: &mut Session, word: &str) {
+    for c in word.chars() {
+        s.key(NONE, ch(c));
+    }
+}
+
+fn arrow(m: crate::editor::textedit::Motion) -> Key<'static> {
+    Key::Arrow(m)
+}
+
+#[test]
+fn the_caret_moves_and_typing_and_deleting_happen_at_it() {
+    use crate::editor::textedit::Motion::*;
+    let mut s = session();
+    start_text(&mut s, (20.0, 20.0));
+    typed(&mut s, "abc");
+    s.key(NONE, arrow(Left));
+    s.key(NONE, arrow(Left));
+    typed(&mut s, "X");
+    assert_eq!(text_of(&s), "aXbc");
+    s.key(NONE, arrow(Home));
+    s.key(NONE, Key::Delete);
+    assert_eq!(text_of(&s), "Xbc");
+    s.key(NONE, arrow(End));
+    s.key(NONE, Key::Backspace);
+    assert_eq!(text_of(&s), "Xb");
+    s.key(NONE, arrow(Left));
+    s.key(NONE, Key::Enter);
+    assert_eq!(text_of(&s), "X\nb");
+}
+
+#[test]
+fn a_selection_is_replaced_by_typing_and_select_all_covers_everything() {
+    use crate::editor::textedit::Motion::*;
+    let mut s = session();
+    start_text(&mut s, (20.0, 20.0));
+    typed(&mut s, "hello");
+    let shift = Mods {
+        shift: true,
+        ..NONE
+    };
+    s.key(shift, arrow(Left));
+    s.key(shift, arrow(Left));
+    typed(&mut s, "p");
+    assert_eq!(text_of(&s), "help");
+    s.key(CTRL, ch('a'));
+    typed(&mut s, "z");
+    assert_eq!(text_of(&s), "z");
+}
+
+#[test]
+fn paste_asks_the_interface_for_text_and_inserts_it_at_the_caret() {
+    use crate::editor::textedit::Motion::*;
+    let mut s = session();
+    start_text(&mut s, (20.0, 20.0));
+    typed(&mut s, "ad");
+    s.key(NONE, arrow(Left));
+    assert_eq!(s.key(CTRL, ch('v')), vec![Cmd::Paste]);
+    s.paste("bc");
+    assert_eq!(text_of(&s), "abcd");
+}
+
+#[test]
+fn clicking_in_the_text_places_the_caret_and_dragging_selects() {
+    let mut s = session();
+    start_text(&mut s, (20.0, 20.0));
+    typed(&mut s, "abcdef");
+    let b = s.doc.marks[0].bounds(&Text::load(None).unwrap());
+    // Click at the far left of the text: the caret goes to the start.
+    s.press(b.x0 + 0.5, 30.0, Button::Left);
+    s.release(b.x0 + 0.5, 30.0, NONE);
+    assert!(s.editing_text());
+    typed(&mut s, "X");
+    assert_eq!(text_of(&s), "Xabcdef");
+    // Drag from the start to the end: everything is selected and typing replaces it.
+    s.press(b.x0 + 0.5, 30.0, Button::Left);
+    s.motion(b.x1 + 40.0, 30.0, NONE);
+    s.release(b.x1 + 40.0, 30.0, NONE);
+    typed(&mut s, "Y");
+    assert_eq!(text_of(&s), "Y");
+}
+
+#[test]
+fn a_double_click_on_a_text_mark_edits_it_again_with_any_tool() {
+    let mut s = session();
+    start_text(&mut s, (20.0, 20.0));
+    typed(&mut s, "ab");
+    s.key(NONE, Key::Escape);
+    assert!(!s.editing_text());
+    for tool in [Tool::Select, Tool::Arrow] {
+        s.set_tool(tool);
+        s.press(24.0, 30.0, Button::Left);
+        s.release(24.0, 30.0, NONE);
+        s.press(24.0, 30.0, Button::Left);
+        s.release(24.0, 30.0, NONE);
+        assert!(s.editing_text(), "{tool:?}");
+        typed(&mut s, "c");
+        s.key(NONE, Key::Escape);
+    }
+    assert_eq!(s.doc.marks.len(), 1, "no stray arrow was drawn");
+    assert!(text_of(&s).contains("cc"));
+}
+
+#[test]
+fn clicking_away_from_the_text_being_edited_finishes_it() {
+    let mut s = session();
+    start_text(&mut s, (20.0, 20.0));
+    typed(&mut s, "ab");
+    s.set_tool(Tool::Text);
+    s.press(150.0, 80.0, Button::Left);
+    s.release(150.0, 80.0, NONE);
+    assert_eq!(
+        s.doc.marks.len(),
+        2,
+        "the old text stays, a new empty one starts"
+    );
+    assert!(s.editing_text());
 }
