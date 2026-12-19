@@ -200,16 +200,18 @@ fn a_file_in_the_socket_path_is_left_alone_and_serve_says_why() {
 }
 
 #[test]
-fn region_and_window_say_they_are_not_in_this_build() {
+fn region_and_window_are_accepted_and_the_service_returns_to_idle_when_there_is_no_compositor() {
     let mut env = Env::new();
     let mut child = env.serve();
     for verb in ["region", "window"] {
         let out = env.run(&[verb]);
-        assert_eq!(out.status.code(), Some(1), "{verb}");
-        assert_eq!(
-            text(&out.stderr),
-            "cosmic-ext-astrograph: not available in this build\n"
-        );
+        assert_eq!(out.status.code(), Some(0), "{verb}");
+        assert_eq!(text(&out.stderr), "", "{verb}");
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while text(&env.run(&["status"]).stdout) != "idle\n" {
+            assert!(std::time::Instant::now() < deadline, "{verb} never ended");
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
     }
     terminate(&mut child);
 }
