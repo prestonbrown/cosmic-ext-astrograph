@@ -169,10 +169,21 @@ impl Text {
                     corner_cover(x as f32 + 0.5, y as f32 + 0.5, w as f32, h as f32, radius)
                         * alpha;
                 let at = (y * w + x) * 4;
-                out[at] = (f32::from(panel[2]) * cover).round() as u8;
-                out[at + 1] = (f32::from(panel[1]) * cover).round() as u8;
-                out[at + 2] = (f32::from(panel[0]) * cover).round() as u8;
-                out[at + 3] = (255.0 * cover).round() as u8;
+                // A one pixel outline in the text color keeps the label's edge visible on a window that has
+                // the panel's own color.
+                let line = outline_cover(
+                    x as f32 + 0.5,
+                    y as f32 + 0.5,
+                    (w as f32, h as f32),
+                    radius,
+                    scale as f32,
+                ) * OUTLINE_ALPHA;
+                let under = |channel: u8| f32::from(channel) * cover;
+                let mix = |ink: u8, under: f32| f32::from(ink) * line + under * (1.0 - line);
+                out[at] = mix(ink[2], under(panel[2])).round() as u8;
+                out[at + 1] = mix(ink[1], under(panel[1])).round() as u8;
+                out[at + 2] = mix(ink[0], under(panel[0])).round() as u8;
+                out[at + 3] = (255.0 * line + 255.0 * cover * (1.0 - line)).round() as u8;
             }
         }
         let font = self.scaled(scale);
@@ -212,6 +223,24 @@ impl Text {
     }
 }
 
+/// How opaque the outline is where it is fully covered.
+const OUTLINE_ALPHA: f32 = 0.55;
+
+/// How much of the pixel centered at (x, y) lies in the one logical pixel wide band just inside the edge of a
+/// rounded rectangle of `size`, with corners of `radius`.
+fn outline_cover(x: f32, y: f32, size: (f32, f32), radius: f32, width: f32) -> f32 {
+    let (w, h) = size;
+    let outer = corner_cover(x, y, w, h, radius);
+    let inner = corner_cover(
+        x - width,
+        y - width,
+        w - 2.0 * width,
+        h - 2.0 * width,
+        (radius - width).max(0.0),
+    );
+    (outer - inner).clamp(0.0, 1.0)
+}
+
 /// How much of the pixel centered at (x, y) is inside a `w` x `h` rectangle with rounded corners of `radius`.
 fn corner_cover(x: f32, y: f32, w: f32, h: f32, radius: f32) -> f32 {
     let dx = (radius - x).max(x - (w - radius)).max(0.0);
@@ -241,6 +270,34 @@ mod tests {
         let half = 4.0 - 4.0 * std::f32::consts::FRAC_1_SQRT_2;
         let on_curve = corner_cover(half, half, 20.0, 10.0, 4.0);
         assert!((on_curve - 0.5).abs() < 1e-5, "{on_curve}");
+    }
+
+    fn unpremultiplied(buf: &[u8], w: usize, x: usize, y: usize) -> f32 {
+        let at = (y * w + x) * 4;
+        f32::from(buf[at]) / f32::from(buf[at + 3]) * 255.0
+    }
+
+    #[test]
+    fn the_label_has_a_dark_outline_one_logical_pixel_wide_on_a_light_panel() {
+        let t = font();
+        for scale in [1.0, 2.0] {
+            let size = t.label_size("5 × 5", scale);
+            let (w, h) = (size.real.0 as usize, size.real.1 as usize);
+            let mut buf = vec![0u8; w * h * 4];
+            t.draw(&mut buf, &size, "5 × 5", scale, [0xf0; 3], [0x1c; 3]);
+            let inside = unpremultiplied(&buf, w, 3 * scale as usize, h / 2);
+            assert!((inside - 240.0).abs() < 2.0, "panel color inside: {inside}");
+            let width = scale as usize;
+            for row in 0..width {
+                let edge = unpremultiplied(&buf, w, w / 2, row);
+                assert!(edge < 150.0, "row {row} at scale {scale}: {edge}");
+            }
+            let below = unpremultiplied(&buf, w, w / 2, width);
+            assert!(
+                (below - 240.0).abs() < 25.0 && below > 200.0,
+                "row {width} at scale {scale} is not outline: {below}"
+            );
+        }
     }
 
     #[test]
@@ -278,9 +335,11 @@ mod tests {
             [0x20, 0x20, 0x20],
             [255, 255, 255],
         );
-        // corner clear, edge midpoint at the panel opacity
+        // corner clear; the outline pixel is 0.55 of full opacity over the panel's: 255 * 0.55 + 235 * 0.45
         assert_eq!(alpha(&buf, w, 0, 0), 0);
-        assert_eq!(alpha(&buf, w, 0, h / 2), 235);
+        assert_eq!(alpha(&buf, w, 0, h / 2), 246);
+        // just inside the outline, the panel opacity
+        assert_eq!(alpha(&buf, w, 1, h / 2), 235);
         // some pixel is much brighter than the panel, and none is outside premultiplied range
         let mut inked = 0;
         for px in buf.chunks_exact(4) {
@@ -290,10 +349,10 @@ mod tests {
             }
         }
         assert!(inked > 40, "only {inked} inked pixels");
-        // the first and last column are free of ink
-        for y in 0..h {
-            assert!(buf[(y * w) * 4 + 1] < 0x40);
-            assert!(buf[(y * w + w - 1) * 4 + 1] < 0x40);
+        // the columns just inside the outline are free of ink
+        for y in h / 3..h - h / 3 {
+            assert!(buf[(y * w + 1) * 4 + 1] < 0x40);
+            assert!(buf[(y * w + w - 2) * 4 + 1] < 0x40);
         }
     }
 
