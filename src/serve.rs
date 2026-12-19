@@ -1,11 +1,12 @@
 //! `serve`: sets up the resident service and runs it until it is told to stop.
 
 use std::sync::Arc;
+use std::time::Duration;
 
 use crate::clipboard::{Clipboard, Protocol};
 use crate::naming::Dirs;
 use crate::notify::DBusNotifier;
-use crate::overlay::{Config as OverlayConfig, OverlaySelector};
+use crate::overlay::{Config as OverlayConfig, OverlaySelector, Timing};
 use crate::service::live::LiveScreens;
 use crate::service::server::{self, ClaimError};
 use crate::service::{Deps, Service};
@@ -44,18 +45,32 @@ pub fn run() -> i32 {
         libc::mallopt(libc::M_TRIM_THRESHOLD, 1024 * 1024);
     }
     crate::log!("service starting, pid {}", std::process::id());
+    let notifier = Arc::new(DBusNotifier::session());
+    // `ASTROGRAPH_COMPOSITOR_WAIT_MS` shortens how long a missing compositor is waited for, for tests.
+    let mut timing = Timing::default();
+    if let Some(ms) = std::env::var("ASTROGRAPH_COMPOSITOR_WAIT_MS")
+        .ok()
+        .and_then(|v| v.parse().ok())
+    {
+        timing.gone_after = Duration::from_millis(ms);
+    }
+    let overlay = Arc::new(OverlaySelector::start_with(
+        OverlayConfig::default(),
+        Deps::default_settings_path(&dirs),
+        notifier.clone(),
+        Box::new(server::request_stop),
+        timing,
+        OverlaySelector::folder_chooser(),
+    ));
     let service = Service::new(Deps {
-        selector: Some(Arc::new(OverlaySelector::start(
-            OverlayConfig::default(),
-            Deps::default_settings_path(&dirs),
-        ))),
-        screens: Box::new(LiveScreens::default()),
+        selector: Some(overlay.clone()),
+        screens: Box::new(LiveScreens::new(overlay)),
         clipboard: Arc::new(Clipboard {
             only: std::env::var("ASTROGRAPH_DATA_CONTROL")
                 .ok()
                 .and_then(|w| Protocol::parse(&w)),
         }),
-        notifier: Arc::new(DBusNotifier::session()),
+        notifier,
         settings_path: Deps::default_settings_path(&dirs),
         dirs,
         clock: || chrono::Local::now().naive_local(),

@@ -29,12 +29,15 @@ use deliver::{Delivered, Plan, capture_code, describe_capture, describe_io};
 use protocol::{Reply, Request};
 use selector::{SelectError, Selected, Selector};
 
+/// The version of this program, which the client compares with the running service's.
+pub const VERSION: &str = env!("CARGO_PKG_VERSION");
+
 /// Where captures come from when no selection is involved.
 pub trait ScreenSource: Send {
     /// Every screen, each with its own result.
     fn screens(&mut self, pointer: bool) -> Result<Vec<ScreenResult>, capture::Error>;
-    /// The screen that shows the focused window, if there is one.
-    fn active_screen(&mut self) -> Option<String>;
+    /// The screen that shows the focused window, if there is one, and the one that last did.
+    fn active_screens(&mut self) -> capture::ActiveScreens;
 }
 
 /// Everything the service touches, so tests can replace each part.
@@ -125,6 +128,7 @@ impl Service {
             let mut phase = self.shared.phase.lock().unwrap();
             match &request {
                 Request::Status => return Reply::Ok(phase.word().into()),
+                Request::Version => return Reply::Ok(VERSION.into()),
                 Request::Quit => return Reply::Ok("stopping".into()),
                 Request::Cancel => {
                     return if *phase == Phase::Selecting {
@@ -168,7 +172,9 @@ impl Service {
                     }
                     wait
                 }
-                Request::Cancel | Request::Status | Request::Quit => unreachable!("answered above"),
+                Request::Cancel | Request::Status | Request::Version | Request::Quit => {
+                    unreachable!("answered above")
+                }
             }
         };
         screen_reply
@@ -188,19 +194,41 @@ struct Worker {
     deps: Deps,
 }
 
+/// Why `pick_screen` chose the screen it did.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Rule {
+    Named,
+    Pointer,
+    ActiveWindow,
+    LastActiveWindow,
+    FirstScreen,
+}
+
+impl Rule {
+    pub fn word(self) -> &'static str {
+        match self {
+            Rule::Named => "named",
+            Rule::Pointer => "pointer",
+            Rule::ActiveWindow => "active window",
+            Rule::LastActiveWindow => "last active window",
+            Rule::FirstScreen => "first screen",
+        }
+    }
+}
+
 /// The screen a plain `screen` captures: the named one, else the one with the pointer, else the one showing the
-/// active window, else the first that was captured.
+/// active window, else the one that showed the active window last, else the first that was captured.
 pub fn pick_screen(
     results: Vec<ScreenResult>,
     name: Option<&str>,
     pointer: Option<&str>,
-    active: Option<&str>,
-) -> Result<capture::Screen, String> {
+    active: &capture::ActiveScreens,
+) -> Result<(capture::Screen, Rule), String> {
     let names: Vec<String> = results.iter().map(|(n, _)| n.clone()).collect();
     let wanted = |want: &str| results.iter().position(|(n, _)| n == want);
-    let index = if let Some(name) = name {
+    let (index, rule) = if let Some(name) = name {
         match wanted(name) {
-            Some(i) => i,
+            Some(i) => (i, Rule::Named),
             None => {
                 return Err(format!(
                     "no screen is named {name}; the screens are {}",
@@ -213,15 +241,25 @@ pub fn pick_screen(
             }
         }
     } else {
-        pointer
-            .and_then(wanted)
-            .or_else(|| active.and_then(wanted))
-            .or_else(|| results.iter().position(|(_, r)| r.is_ok()))
-            .or(if results.is_empty() { None } else { Some(0) })
+        let by = |want: &Option<&str>, rule| want.and_then(wanted).map(|i| (i, rule));
+        by(&pointer, Rule::Pointer)
+            .or_else(|| by(&active.active.as_deref(), Rule::ActiveWindow))
+            .or_else(|| by(&active.last.as_deref(), Rule::LastActiveWindow))
+            .or_else(|| {
+                results
+                    .iter()
+                    .position(|(_, r)| r.is_ok())
+                    .map(|i| (i, Rule::FirstScreen))
+            })
+            .or(if results.is_empty() {
+                None
+            } else {
+                Some((0, Rule::FirstScreen))
+            })
             .ok_or_else(|| "no screens".to_owned())?
     };
     match results.into_iter().nth(index).expect("index is in range") {
-        (_, Ok(screen)) => Ok(screen),
+        (_, Ok(screen)) => Ok((screen, rule)),
         (n, Err(e)) => Err(format!("{n}: {}", describe_capture(&e))),
     }
 }
@@ -238,7 +276,12 @@ fn region_pixels(
 impl Worker {
     fn run(mut self, queue: Receiver<Job>) {
         for job in queue {
-            match job {
+            let reply = match &job {
+                Job::Screen { reply, .. } => Some(reply.clone()),
+                Job::Select(_) => None,
+            };
+            // A panic costs the job, not the service: the phase is freed and the client gets an answer.
+            let caught = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| match job {
                 Job::Screen { name, reply } => {
                     let answer = self.screen(name.as_deref());
                     *self.shared.phase.lock().unwrap() = Phase::Idle;
@@ -247,6 +290,13 @@ impl Worker {
                 Job::Select(mode) => {
                     self.select(mode);
                     *self.shared.phase.lock().unwrap() = Phase::Idle;
+                }
+            }));
+            if caught.is_err() {
+                crate::log!("a job panicked; the service is idle again");
+                *self.shared.phase.lock().unwrap() = Phase::Idle;
+                if let Some(reply) = reply {
+                    let _ = reply.send(Reply::Error("the capture failed unexpectedly".into()));
                 }
             }
         }
@@ -275,12 +325,15 @@ impl Worker {
         };
         let captured = begun.elapsed();
         let active = if name.is_none() {
-            self.deps.screens.active_screen()
+            self.deps.screens.active_screens()
         } else {
-            None
+            capture::ActiveScreens::default()
         };
-        let screen = match pick_screen(results, name, None, active.as_deref()) {
-            Ok(s) => s,
+        let screen = match pick_screen(results, name, None, &active) {
+            Ok((s, rule)) => {
+                crate::log!("screen chosen by rule: {}", rule.word());
+                s
+            }
             Err(why) => {
                 crate::log!("screen request failed: {why}");
                 self.deps

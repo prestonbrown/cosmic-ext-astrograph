@@ -58,6 +58,13 @@ pub struct WindowInfo {
     pub active: bool,
 }
 
+/// Which screen had the focused window, now and when one last did.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ActiveScreens {
+    pub active: Option<String>,
+    pub last: Option<String>,
+}
+
 /// One screen's outcome from `screens`.
 pub type ScreenResult = (String, Result<Screen, Error>);
 
@@ -66,7 +73,13 @@ pub struct Capturer {
     queue: EventQueue<State>,
     state: State,
     broken: Option<Error>,
+    /// The screen of the window that had focus when one last did.
+    last_active: Option<String>,
 }
+
+/// The longest a request waits for a window that has just opened to be described and focused by the compositor.
+/// A nested compositor on a busy machine takes up to about 330 ms.
+const DESCRIBE_WAIT: Duration = Duration::from_millis(400);
 
 impl Capturer {
     /// Connects to the compositor named by the environment and reads its globals.
@@ -93,6 +106,7 @@ impl Capturer {
             queue,
             state: State::default(),
             broken: None,
+            last_active: None,
         };
         capturer.settle()?;
         Ok(capturer)
@@ -170,7 +184,26 @@ impl Capturer {
 
     /// The windows visible on the current workspaces, most recently used first. Windows never seen active
     /// follow in the order they opened.
+    ///
+    /// A window that opened a moment ago is waited for, for at most `DESCRIBE_WAIT`.
     pub fn windows(&mut self) -> Result<Vec<WindowInfo>, Error> {
+        self.refresh()?;
+        self.wait_described()?;
+        self.windows_now()
+    }
+
+    /// The screen showing the focused window, and the screen that showed one last. The focused window is waited
+    /// for like in `windows`.
+    pub fn active_screens(&mut self) -> Result<ActiveScreens, Error> {
+        let windows = self.windows()?;
+        Ok(ActiveScreens {
+            active: windows.into_iter().find(|w| w.active).map(|w| w.screen),
+            last: self.last_active.clone(),
+        })
+    }
+
+    /// Like `windows`, without waiting for windows that are still being described.
+    pub fn windows_now(&mut self) -> Result<Vec<WindowInfo>, Error> {
         self.refresh()?;
         self.state.require_windows()?;
         let mut windows: Vec<(usize, WindowInfo)> = Vec::new();
@@ -205,7 +238,30 @@ impl Capturer {
         }
         // Stable: windows with the same rank keep the order they opened in.
         windows.sort_by_key(|(rank, _)| *rank);
-        Ok(windows.into_iter().map(|(_, w)| w).collect())
+        let windows: Vec<WindowInfo> = windows.into_iter().map(|(_, w)| w).collect();
+        if let Some(active) = windows.iter().find(|w| w.active) {
+            self.last_active = Some(active.screen.clone());
+        }
+        Ok(windows)
+    }
+
+    fn wait_described(&mut self) -> Result<(), Error> {
+        if self.state.require_windows().is_err() {
+            return Ok(());
+        }
+        if !self.state.awaiting_description(Instant::now()) {
+            return Ok(());
+        }
+        let begun = Instant::now();
+        let done = self.wait_until(begun + DESCRIBE_WAIT, |s| {
+            !s.awaiting_description(Instant::now())
+        })?;
+        log(&format!(
+            "windows: waited {} ms for a new window, {}",
+            begun.elapsed().as_millis(),
+            if done { "complete" } else { "gave up" }
+        ));
+        Ok(())
     }
 
     /// One window's own contents, even when other windows cover it. A window with rounded corners keeps its
@@ -243,7 +299,12 @@ impl Capturer {
 
     /// Handles what the compositor sent while nothing was asked, so a long-lived `Capturer` does not pile it up.
     pub fn idle(&mut self) -> Result<(), Error> {
-        self.refresh()
+        self.refresh()?;
+        // Keeps the last active screen current for a request that finds no focused window.
+        if self.state.require_windows().is_ok() {
+            self.windows_now()?;
+        }
+        Ok(())
     }
 
     /// Handles what the compositor sent while idle. Round trips are only for objects that appeared meanwhile,
@@ -439,11 +500,8 @@ fn overlap(rect: &Rect, w: f64, h: f64) -> f64 {
 }
 
 /// A line on stderr with a timestamp. Sizes, timings and errors only; never window titles or pixels.
-fn log(message: &str) {
-    eprintln!(
-        "{} capture: {message}",
-        chrono::Local::now().format("%H:%M:%S%.3f")
-    );
+pub(crate) fn log(message: &str) {
+    crate::log!("capture: {message}");
 }
 
 #[cfg(test)]

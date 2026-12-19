@@ -120,6 +120,9 @@ pub struct Loaded {
     pub set_aside: Option<PathBuf>,
     /// Fields that were broken, or a note on why the whole file was.
     pub problems: Vec<String>,
+    /// Why an existing file could not be read at all. The file is left as it is, so callers that write must
+    /// not replace it.
+    pub unreadable: Option<io::ErrorKind>,
 }
 
 pub fn settings_path(config_home: &Path) -> PathBuf {
@@ -130,13 +133,14 @@ impl Settings {
     /// Reads `path`. A missing file gives the defaults. A file with broken fields gives the good fields, the
     /// defaults for the rest, and is moved to a `.broken` name beside it.
     pub fn load(path: &Path) -> Loaded {
-        let text = match fs::read_to_string(path) {
-            Ok(t) => t,
+        let bytes = match fs::read(path) {
+            Ok(b) => b,
             Err(e) if e.kind() == io::ErrorKind::NotFound => {
                 return Loaded {
                     settings: Settings::default(),
                     set_aside: None,
                     problems: vec![],
+                    unreadable: None,
                 };
             }
             Err(e) => {
@@ -145,10 +149,17 @@ impl Settings {
                     settings: Settings::default(),
                     set_aside: None,
                     problems,
+                    unreadable: Some(e.kind()),
                 };
             }
         };
-        let (settings, problems) = Settings::parse(&text);
+        let (settings, problems) = match String::from_utf8(bytes) {
+            Ok(text) => Settings::parse(&text),
+            Err(_) => (
+                Settings::default(),
+                vec!["the file is not UTF-8 text".to_owned()],
+            ),
+        };
         let set_aside = if problems.is_empty() {
             None
         } else {
@@ -158,6 +169,7 @@ impl Settings {
             settings,
             set_aside,
             problems,
+            unreadable: None,
         }
     }
 
@@ -225,7 +237,14 @@ impl Settings {
 
 /// Reads the settings, applies `change` and writes them back, so a change to one field never loses the others.
 pub fn update(path: &Path, change: impl FnOnce(&mut Settings)) -> io::Result<()> {
-    let mut settings = Settings::load(path).settings;
+    let loaded = Settings::load(path);
+    if let Some(kind) = loaded.unreadable {
+        return Err(io::Error::new(
+            kind,
+            "the settings file cannot be read and is left as it is",
+        ));
+    }
+    let mut settings = loaded.settings;
     change(&mut settings);
     settings.save(path)
 }
@@ -584,5 +603,38 @@ mod tests {
         let got = Settings::load(&path).settings;
         assert!(got.keys_offer_answered);
         assert_eq!(got.timer, Timer::None);
+    }
+
+    #[test]
+    fn a_file_that_is_not_utf8_is_set_aside_with_its_bytes() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("settings.ron");
+        fs::write(&path, [b'(', 0xff, 0xfe, b')']).unwrap();
+        let loaded = Settings::load(&path);
+        let aside = loaded.set_aside.expect("set aside");
+        assert_eq!(fs::read(aside).unwrap(), vec![b'(', 0xff, 0xfe, b')']);
+        assert!(!path.exists());
+    }
+
+    #[test]
+    fn a_file_that_cannot_be_read_is_never_replaced_by_an_update() {
+        use std::os::unix::fs::PermissionsExt;
+        assert_ne!(
+            unsafe { libc::geteuid() },
+            0,
+            "permissions do not bind root"
+        );
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("settings.ron");
+        fs::write(&path, "(timer: Secs5)").unwrap();
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o000)).unwrap();
+        let err = update(&path, |s| s.show_pointer = true).unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::PermissionDenied);
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
+        assert_eq!(fs::read_to_string(&path).unwrap(), "(timer: Secs5)");
+        assert!(
+            fs::read_dir(dir.path()).unwrap().count() == 1,
+            "no temp file is left behind"
+        );
     }
 }

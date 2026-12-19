@@ -450,3 +450,20 @@ fn upright_pixel_reads_each_letter_through_every_transform() {
         assert_eq!(upright_pixel(&picture, map.as_slice(), 0, 2), None);
     }
 }
+
+#[test]
+fn a_new_window_is_waited_for_until_it_is_described_and_has_the_focus() {
+    use state::needs_wait;
+    let ms = Duration::from_millis;
+    // new, nothing known yet
+    assert!(needs_wait(false, false, ms(5)));
+    // described but the focus has not moved to it yet
+    assert!(needs_wait(true, false, ms(100)));
+    // described and focused
+    assert!(!needs_wait(true, true, ms(100)));
+    // described a while ago, focus elsewhere (a window that never takes focus)
+    assert!(!needs_wait(true, false, ms(300)));
+    // never described, but long enough ago to give up
+    assert!(needs_wait(false, true, ms(1999)));
+    assert!(!needs_wait(false, true, ms(2000)));
+}

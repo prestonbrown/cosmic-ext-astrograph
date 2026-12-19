@@ -276,6 +276,138 @@ fn an_error_while_saving_reaches_the_user_as_a_notification() {
     rig.finish();
 }
 
+/// The rule the last `screen` request used to choose its screen, from the log.
+fn last_rule(log: &str) -> Option<String> {
+    log.lines()
+        .rev()
+        .find_map(|l| l.split("screen chosen by rule: ").nth(1))
+        .map(|r| r.trim().to_owned())
+}
+
+#[test]
+#[ignore = "needs a nested cosmic-comp: tools/toolbar-check.sh"]
+fn a_window_opened_just_before_screen_is_always_the_active_one() {
+    let mut s = Scratch::new();
+    s.set_settings(&answered());
+    let mut svc = s.serve();
+    let mut rules = Vec::new();
+    for round in 0..20 {
+        // No pause after the window is drawn: the request follows at once.
+        let window = TestWindow::open(Options {
+            seed: SEED,
+            fullscreen: true,
+            alpha: false,
+        });
+        window.wait_drawn(None);
+        let out = s.cli(&["screen"]);
+        assert!(out.status.success(), "{}", text(&out.stderr));
+        let rule = last_rule(&s.log()).expect("the rule is logged");
+        rules.push(rule);
+        assert_eq!(
+            rules.last().map(String::as_str),
+            Some("active window"),
+            "round {round}: {rules:?}\n{}",
+            s.log()
+        );
+        drop(window);
+    }
+    let waits: Vec<String> = s
+        .log()
+        .lines()
+        .filter_map(|l| l.split("waited ").nth(1).map(str::to_owned))
+        .collect();
+    println!(
+        "RULES {} active; WAITS {waits:?}",
+        rules.iter().filter(|r| *r == "active window").count()
+    );
+    terminate(&mut svc);
+}
+
+#[test]
+#[ignore = "needs a nested cosmic-comp: tools/toolbar-check.sh"]
+fn a_window_that_opens_while_selecting_can_be_clicked() {
+    let mut s = Scratch::new();
+    s.set_settings(&answered());
+    let mut svc = s.serve();
+    let mut input = Input::start();
+    let status = |s: &Scratch| text(&s.cli(&["status"]).stdout).trim().to_owned();
+    let out = s.cli(&["window"]);
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while s.log().matches("0 windows offered").count() < 1 {
+        assert!(Instant::now() < deadline, "{}", s.log());
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let window = TestWindow::open(Options {
+        seed: SEED,
+        fullscreen: true,
+        alpha: false,
+    });
+    window.wait_drawn(None);
+    // The open selection finds the window by itself.
+    std::thread::sleep(Duration::from_millis(1200));
+    input.send("move 600 500");
+    input.send("wait 0.3");
+    input.send("down");
+    input.send("up");
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while s.shots().is_empty() {
+        assert!(Instant::now() < deadline, "{}", s.log());
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while status(&s) != "idle" {
+        assert!(Instant::now() < deadline, "{}", s.log());
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    terminate(&mut svc);
+}
+
+/// How many windows the last selection offered, from the log.
+fn windows_offered(log: &str) -> Option<usize> {
+    log.lines()
+        .rev()
+        .find_map(|l| {
+            l.split(" overlay: ")
+                .nth(1)?
+                .strip_suffix(" windows offered")
+        })
+        .and_then(|n| n.trim().parse().ok())
+}
+
+#[test]
+#[ignore = "needs a nested cosmic-comp: tools/toolbar-check.sh"]
+fn a_service_started_by_the_key_press_offers_the_open_windows_every_time() {
+    let s = Scratch::new();
+    s.set_settings(&answered());
+    let window = TestWindow::open(Options {
+        seed: SEED,
+        fullscreen: true,
+        alpha: false,
+    });
+    window.wait_drawn(None);
+    std::thread::sleep(Duration::from_millis(500));
+    for round in 0..20 {
+        // The press starts the service, as the shortcut does.
+        let out = s.cli(&["window"]);
+        assert!(out.status.success(), "{}", text(&out.stderr));
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while s.log().matches("selection shown").count() <= round {
+            assert!(Instant::now() < deadline, "round {round}: {}", s.log());
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let offered = windows_offered(&s.log());
+        assert!(
+            offered.is_some_and(|n| n >= 1),
+            "round {round}: {offered:?}\n{}",
+            s.log()
+        );
+        s.cli(&["cancel"]);
+        let out = s.cli(&["quit"]);
+        assert!(out.status.success());
+    }
+}
+
 fn answered() -> Settings {
     Settings {
         keys_offer_answered: true,

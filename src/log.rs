@@ -85,8 +85,14 @@ static LOG: Mutex<Option<Log>> = Mutex::new(None);
 pub fn init() -> io::Result<PathBuf> {
     let dir = state_dir().ok_or_else(|| io::Error::other("no HOME or XDG_STATE_HOME"))?;
     let path = dir.join("log");
-    *LOG.lock().unwrap() = Some(Log::open(&path, LIMIT)?);
+    init_at(&path)?;
     Ok(path)
+}
+
+/// Starts logging to the file at `path`.
+pub fn init_at(path: &Path) -> io::Result<()> {
+    *LOG.lock().unwrap() = Some(Log::open(path, LIMIT)?);
+    Ok(())
 }
 
 pub fn write(text: &str) {
@@ -97,7 +103,8 @@ pub fn write(text: &str) {
             return;
         }
     }
-    eprint!("{line}");
+    // A closed standard error must not take the service down.
+    let _ = io::stderr().write_all(line.as_bytes());
 }
 
 #[macro_export]
@@ -109,6 +116,18 @@ macro_rules! log {
 mod tests {
     use super::*;
     use chrono::NaiveDate;
+
+    #[test]
+    fn lines_of_the_overlay_and_the_capturer_reach_the_log_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("log");
+        init_at(&path).unwrap();
+        crate::capture::log("marker one");
+        crate::overlay::log("marker two");
+        let text = fs::read_to_string(&path).unwrap();
+        assert!(text.contains(" capture: marker one\n"), "{text}");
+        assert!(text.contains(" overlay: marker two\n"), "{text}");
+    }
 
     #[test]
     fn a_line_starts_with_its_time_and_ends_with_one_newline() {

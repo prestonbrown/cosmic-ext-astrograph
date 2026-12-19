@@ -3,16 +3,46 @@
 
 use std::collections::HashMap;
 use std::path::PathBuf;
+use std::time::Duration;
 use zbus::blocking::{Connection, Proxy};
 use zbus::zvariant::{OwnedObjectPath, OwnedValue, Value};
 
 const DESTINATION: &str = "org.freedesktop.portal.Desktop";
 const PATH: &str = "/org/freedesktop/portal/desktop";
 
-/// Asks the user for a folder. `Ok(None)` when they cancel.
-pub fn choose_folder(title: &str) -> Result<Option<PathBuf>, String> {
+/// Asks the user for a folder and gives up after `limit`. `Ok(None)` when they cancel.
+pub fn choose_folder(title: &str, limit: Duration) -> Result<Option<PathBuf>, String> {
     let conn = Connection::session().map_err(|e| format!("no session bus: {e}"))?;
-    choose_folder_on(&conn, title)
+    let title = title.to_owned();
+    let asking = conn.clone();
+    let answer = with_limit(limit, move || choose_folder_on(&asking, &title));
+    match answer {
+        Some(result) => result,
+        None => {
+            // Closing the connection ends the wait of the thread that is still listening.
+            conn.graceful_shutdown();
+            Err(format!(
+                "the folder chooser gave no answer in {} s",
+                limit.as_secs()
+            ))
+        }
+    }
+}
+
+/// Runs `work` on its own thread and waits at most `limit` for its result. `None` when it is not done by then;
+/// the thread is left to finish on its own.
+pub fn with_limit<T: Send + 'static>(
+    limit: Duration,
+    work: impl FnOnce() -> T + Send + 'static,
+) -> Option<T> {
+    let (done, result) = std::sync::mpsc::sync_channel(1);
+    std::thread::Builder::new()
+        .name("portal".into())
+        .spawn(move || {
+            let _ = done.send(work());
+        })
+        .ok()?;
+    result.recv_timeout(limit).ok()
 }
 
 pub fn choose_folder_on(conn: &Connection, title: &str) -> Result<Option<PathBuf>, String> {
@@ -105,6 +135,24 @@ mod tests {
             path_from_uri("file:///caf%C3%A9"),
             Some(PathBuf::from("/café"))
         );
+    }
+
+    #[test]
+    fn work_that_never_ends_is_given_up_on_at_the_limit() {
+        let (hold, held) = std::sync::mpsc::channel::<()>();
+        let begun = std::time::Instant::now();
+        let got = with_limit(Duration::from_millis(100), move || {
+            let _ = held.recv();
+            1
+        });
+        assert_eq!(got, None);
+        assert!(begun.elapsed() < Duration::from_secs(2));
+        drop(hold);
+    }
+
+    #[test]
+    fn work_that_ends_in_time_gives_its_result() {
+        assert_eq!(with_limit(Duration::from_secs(5), || 7), Some(7));
     }
 
     #[test]

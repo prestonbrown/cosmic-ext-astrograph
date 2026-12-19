@@ -18,19 +18,33 @@ pub struct Screen {
     pub height: f64,
     /// Real pixels per logical unit.
     pub scale: f64,
+    /// The size of the screen's picture in real pixels: the one size a saved region is cut from and a size
+    /// label is computed against.
+    pub pixels: (u32, u32),
 }
 
 impl Screen {
+    /// A screen whose picture is its logical size times the scale, to the nearest pixel.
+    #[cfg(test)]
+    pub fn new(width: f64, height: f64, scale: f64) -> Screen {
+        Screen {
+            width,
+            height,
+            scale,
+            pixels: (
+                (width * scale).round() as u32,
+                (height * scale).round() as u32,
+            ),
+        }
+    }
+
     pub fn bounds(&self) -> Rect {
         Rect::new(0.0, 0.0, self.width, self.height)
     }
 
     /// Size of the screen's picture in real pixels.
     pub fn pixel_size(&self) -> (u32, u32) {
-        (
-            (self.width * self.scale).round() as u32,
-            (self.height * self.scale).round() as u32,
-        )
+        self.pixels
     }
 
     /// The pixels `rect` covers in this screen's picture.
@@ -242,6 +256,17 @@ impl Selection {
         }
         self.mode = mode;
         self.picked = None;
+    }
+
+    /// Replaces the window list while the selection is open, most recently used first. The window picked with Tab
+    /// stays picked while it is in the new list.
+    pub fn set_windows(&mut self, windows: Vec<Window>) {
+        if let Some(id) = self.picked
+            && !windows.iter().any(|w| w.id == id)
+        {
+            self.picked = None;
+        }
+        self.windows = windows;
     }
 
     /// Takes the whole screen under the pointer, as Enter does with no region drawn, whatever is drawn.
@@ -605,16 +630,8 @@ mod tests {
     fn setup() -> Setup {
         Setup {
             screens: vec![
-                Screen {
-                    width: 1000.0,
-                    height: 500.0,
-                    scale: 1.0,
-                },
-                Screen {
-                    width: 800.0,
-                    height: 600.0,
-                    scale: 2.0,
-                },
+                Screen::new(1000.0, 500.0, 1.0),
+                Screen::new(800.0, 600.0, 2.0),
             ],
             windows: vec![
                 Window {
@@ -1235,10 +1252,62 @@ mod tests {
     }
 
     #[test]
+    fn the_size_shown_is_computed_against_the_pictures_own_size() {
+        // 1707 x 1.5 = 2560.5 rounds to 2561, but the compositor's picture is 2560 wide.
+        let mut st = setup();
+        st.screens[0] = Screen {
+            width: 1707.0,
+            height: 960.0,
+            scale: 1.5,
+            pixels: (2560, 1440),
+        };
+        let mut s = Selection::new(st);
+        drag(&mut s, p(0.0, 0.0), p(1707.0, 960.0));
+        assert_eq!(s.view().size_px, Some((2560, 1440)));
+    }
+
+    #[test]
     fn a_pointer_on_a_missing_screen_falls_back_to_the_first() {
         let mut st = setup();
         st.pointer = (9, p(10.0, 10.0));
         assert_eq!(Selection::new(st).view().pointer_screen, 0);
+    }
+
+    #[test]
+    fn a_window_that_appears_while_selecting_can_be_chosen() {
+        let mut st = setup();
+        st.windows.clear();
+        let mut s = Selection::new(st);
+        s.set_mode(Mode::Window);
+        assert_eq!(s.view().window, None);
+        s.set_windows(setup().windows);
+        assert_eq!(s.view().window.map(|w| w.id), Some(2));
+        s.handle(Event::Press);
+        assert_eq!(
+            s.handle(Event::Release),
+            Some(Outcome::Window {
+                id: 2,
+                screen: 0,
+                rect: r(300.0, 200.0, 400.0, 250.0),
+                copy_only: false
+            })
+        );
+    }
+
+    #[test]
+    fn a_new_window_list_keeps_the_tab_choice_while_that_window_stays() {
+        let mut s = sel();
+        s.handle(Event::KeyDown(Key::Space));
+        s.handle(Event::KeyDown(Key::Tab));
+        assert_eq!(s.view().window.map(|w| w.id), Some(1));
+        s.set_windows(setup().windows);
+        assert_eq!(s.view().window.map(|w| w.id), Some(1));
+        let without_one: Vec<Window> = setup().windows.into_iter().filter(|w| w.id != 1).collect();
+        s.set_windows(without_one);
+        assert_eq!(s.view().window.map(|w| w.id), Some(2));
+        // The choice was dropped with the window: it does not come back when a window with that id does.
+        s.set_windows(setup().windows);
+        assert_eq!(s.view().window.map(|w| w.id), Some(2));
     }
 
     #[test]

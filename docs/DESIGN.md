@@ -111,7 +111,9 @@ the key again afterward. **First run**: until answered, a line in the toolbar ar
 Super+Shift+S and Print Screen. "Not now" never asks again, and `keys remove` undoes it.
 
 With a timer the frozen picture is dropped, the countdown shows on the live screen, and the
-capture happens at zero.
+capture happens at zero. The shortcut again, or `cancel`, stops it. Esc does not: the countdown
+takes no keyboard focus on purpose, because taking it would close the menu or popup the user is
+setting up for the picture.
 
 **Window mode** highlights the window under the pointer. It captures the window's own contents,
 so anything covering it is left out. The shadow isn't included.

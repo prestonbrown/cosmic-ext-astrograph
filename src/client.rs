@@ -113,11 +113,36 @@ pub fn quit(path: &Path) -> i32 {
     0
 }
 
+/// Whether a running service is replaced before this request: it is another version than this program (an
+/// upgrade happened) and it is doing nothing.
+pub fn should_replace(running_version: &str, own_version: &str, status: &str) -> bool {
+    running_version != own_version && status == "idle"
+}
+
+/// Stops a service left over from before an upgrade, when it is idle, so the request starts the new one.
+fn replace_old_service(path: &Path) {
+    let Outcome::Done(running) = send(path, &Request::Version, false) else {
+        return;
+    };
+    let Outcome::Done(status) = send(path, &Request::Status, false) else {
+        return;
+    };
+    if should_replace(&running, crate::service::VERSION, &status) {
+        eprintln!(
+            "cosmic-ext-astrograph: replacing the running service ({running}) with this version"
+        );
+        quit(path);
+    }
+}
+
 /// Runs one client command and returns the process exit code: 0 done, 1 refused, 3 no service.
 pub fn run(request: Request) -> i32 {
     let is_cancel = request == Request::Cancel;
     if request == Request::Quit {
         return quit(&socket_path());
+    }
+    if wants_service(&request) && std::env::var_os(NO_START).is_none() {
+        replace_old_service(&socket_path());
     }
     match send(&socket_path(), &request, true) {
         Outcome::Done(t) => {
@@ -138,5 +163,22 @@ pub fn run(request: Request) -> i32 {
             eprintln!("cosmic-ext-astrograph: {t}");
             3
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_idle_service_of_another_version_is_replaced() {
+        assert!(should_replace("0.1.0", "0.2.0", "idle"));
+    }
+
+    #[test]
+    fn a_busy_service_or_the_same_version_is_left_alone() {
+        assert!(!should_replace("0.1.0", "0.2.0", "working"));
+        assert!(!should_replace("0.1.0", "0.2.0", "selecting"));
+        assert!(!should_replace("0.2.0", "0.2.0", "idle"));
     }
 }

@@ -140,6 +140,36 @@ fn terminate(child: &mut Child) -> std::process::ExitStatus {
 }
 
 #[test]
+fn a_service_whose_compositor_never_appears_exits_and_frees_its_socket() {
+    let env = Env::new();
+    let begun = Instant::now();
+    let mut child = env
+        .command(&["serve"])
+        .env("ASTROGRAPH_COMPOSITOR_WAIT_MS", "600")
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    let deadline = Instant::now() + Duration::from_secs(15);
+    let status = loop {
+        if let Some(s) = child.try_wait().unwrap() {
+            break s;
+        }
+        if Instant::now() > deadline {
+            let _ = child.kill();
+            panic!("the service did not exit");
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    assert!(status.success(), "{status:?}");
+    assert!(
+        begun.elapsed() >= Duration::from_millis(600),
+        "it waited the whole limit first"
+    );
+    assert!(!env.socket().exists(), "the socket is removed");
+}
+
+#[test]
 fn status_reports_idle_and_a_second_serve_exits_with_a_clear_message() {
     let mut env = Env::new();
     let mut first = env.serve();

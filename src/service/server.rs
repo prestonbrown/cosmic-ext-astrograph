@@ -188,6 +188,9 @@ fn drain(stream: &mut UnixStream) {
     }
 }
 
+/// How long the accept loop pauses after `accept` fails.
+const ACCEPT_RETRY: Duration = Duration::from_millis(100);
+
 /// A pipe the signal handler writes to, so the accept loop can wake up and stop.
 static SIGNAL_PIPE: AtomicUsize = AtomicUsize::new(usize::MAX);
 
@@ -196,7 +199,7 @@ extern "C" fn on_signal(_: libc::c_int) {
 }
 
 /// Wakes the accept loop of [`run`], so it returns.
-fn request_stop() {
+pub fn request_stop() {
     let fd = SIGNAL_PIPE.load(Ordering::Relaxed);
     if fd != usize::MAX {
         let byte = 1u8;
@@ -255,6 +258,8 @@ pub fn run(listener: &UnixListener, service: &Service, stop: &OwnedFd) {
             continue;
         }
         let Ok((stream, _)) = listener.accept() else {
+            // A failing accept (no free descriptors, for one) stays ready: without a pause this loop would spin.
+            std::thread::sleep(ACCEPT_RETRY);
             continue;
         };
         let now_active = active.fetch_add(1, Ordering::SeqCst);

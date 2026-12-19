@@ -184,6 +184,27 @@ mod tests {
     }
 
     #[test]
+    fn the_right_and_bottom_edges_round_up_even_when_the_nearest_pixel_is_below() {
+        let r = Rect::new;
+        // Right edge 301 x 1.25 = 376.25, up to 377 (nearest would give 376): 377 - 125 = 252 wide.
+        // Bottom edge 253 x 1.25 = 316.25, up to 317 (nearest would give 316): 317 - 125 = 192 high.
+        assert_eq!(
+            px(r(100., 100., 201., 153.), 1.25, 5120, 2160),
+            (125, 125, 252, 192)
+        );
+    }
+
+    #[test]
+    fn the_left_and_top_edges_round_down_even_when_the_nearest_pixel_is_above() {
+        let r = Rect::new;
+        // 101 x 1.25 = 126.25 down to 126; 103 x 1.25 = 128.75 down to 128 (nearest would give 129).
+        assert_eq!(
+            px(r(101., 103., 10., 10.), 1.25, 5120, 2160),
+            (126, 128, 13, 14)
+        );
+    }
+
+    #[test]
     fn fully_outside_rects_stay_one_pixel_inside() {
         let r = Rect::new;
         assert_eq!(px(r(-50., -50., 10., 10.), 1.0, 100, 80), (0, 0, 1, 1));

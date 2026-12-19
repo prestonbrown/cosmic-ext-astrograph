@@ -49,7 +49,8 @@ env_for() {   # $1 = WxH
 start 1920x1080
 echo "load before: $(cut -d' ' -f1-3 /proc/loadavg)"
 EXPECT=$((TOTAL - TIMING))
-OUT=$(EXTRA="$(env_for 1920x1080)" "$ROOT/tools/nest.sh" in "$BIN" --ignored --test-threads=1 --skip timing --nocapture 2>&1)
+[ -n "${TEST_FILTER:-}" ] && EXPECT=1
+OUT=$(EXTRA="$(env_for 1920x1080)" "$ROOT/tools/nest.sh" in "$BIN" --ignored --test-threads=1 --skip timing --nocapture ${TEST_FILTER:-} 2>&1)
 STATUS=$?
 echo "$OUT" | grep -E '^(test |MEMORY|test result)|panicked|FAILED' | tail -60
 PASSED=$(echo "$OUT" | grep -o '[0-9]* passed' | tail -1 | cut -d' ' -f1)
