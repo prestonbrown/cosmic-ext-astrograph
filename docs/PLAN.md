@@ -18,6 +18,20 @@ screen is saved to Pictures/Screenshots and copied to the clipboard.
 
 An item edits only its own modules. A change to a type in `geometry` made by another item is agreed first.
 
+## Known, for later
+
+- `Screen::show` failing part-way drops the remaining `Pending` surfaces without destroying them.
+- A selection in progress restarts on a screen change, not only one still opening.
+- Window mode saves the window as it is at the click, not as frozen.
+- The idle service wakes once a second, and `fc-match` runs at every opening without a time limit.
+- Rules written twice: shared-memory buffers, the config folder lookup (one accepts a relative path).
+- SIGTERM between a selection and its file being written could lose the picture: `serve.rs` does not join the
+  worker.
+- The magnifier can skip an update when its buffers are busy.
+- The lock file is unlinked when the claim is dropped, so two services could start in a tiny window.
+- An overlay thread panic is caught per task and the connection is made again; no test forces it.
+- The accept loop pauses after a failed `accept`; no test forces a failure.
+
 ## Interfaces
 
 - **`geometry`** owns `Point` and `Rect` (logical, one screen) and `PixelRect` (picture pixels), with the conversion.
