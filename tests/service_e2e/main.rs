@@ -585,6 +585,8 @@ fn timing_screen_desktop_from_client_start_to_file_saved() {
     assert!(s.cli(&["desktop"]).status.success());
     let _window = fullscreen_window(14);
     capture_until_pattern(&s, &["desktop"], 14, AFTER_REPEAT_GUARD);
+    // The harness has printed the test's name without a newline.
+    println!();
     report(
         "desktop, full-screen noise pattern, 20 runs",
         &time_desktops(&s, 20),
