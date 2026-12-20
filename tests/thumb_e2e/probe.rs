@@ -57,6 +57,9 @@ pub struct Seen {
     pub drawn: bool,
 }
 
+/// Milliseconds the window waits after a drop before it asks for the data.
+pub static DROP_DELAY: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
 pub struct Probe {
     seen: Arc<Mutex<Seen>>,
     stop: Arc<AtomicBool>,
@@ -229,6 +232,7 @@ impl St {
 
     /// Reads the dropped file address from the offer, then tells the source the drop is finished.
     fn take_drop(&mut self, offer: &WlDataOffer, conn: &Connection) {
+        std::thread::sleep(Duration::from_millis(DROP_DELAY.load(Ordering::SeqCst)));
         let mut fds = [0i32; 2];
         assert_eq!(unsafe { libc::pipe2(fds.as_mut_ptr(), libc::O_CLOEXEC) }, 0);
         let (read, write) = unsafe { (OwnedFd::from_raw_fd(fds[0]), OwnedFd::from_raw_fd(fds[1])) };

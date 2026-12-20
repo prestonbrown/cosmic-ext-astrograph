@@ -189,4 +189,39 @@ mod tests {
         assert!(!d.press(3100, Point::new(50.0, 0.0)));
         assert!(d.press(3400, Point::new(50.0, 0.0)));
     }
+
+    #[test]
+    fn zooming_out_and_back_in_keeps_the_picture_shape() {
+        let mut p = Pin::new(1000, 700, 1.0, SCREEN);
+        let at = Point::new(960.0, 540.0);
+        for _ in 0..40 {
+            p.zoom(-1.0, at);
+        }
+        for _ in 0..40 {
+            p.zoom(1.0, at);
+        }
+        let off = (p.w / p.h) / (1000.0 / 700.0) - 1.0;
+        assert!(off.abs() < 0.005, "{}x{} is {:.1}% off", p.w, p.h, off * 100.0);
+    }
+
+    #[test]
+    fn small_scroll_steps_add_up_on_a_small_pin() {
+        let mut p = Pin::new(400, 300, 1.0, SCREEN);
+        let at = Point::new(960.0, 540.0);
+        for _ in 0..30 {
+            p.zoom(-1.0, at);
+        }
+        let before = p.w;
+        for _ in 0..100 {
+            p.zoom(0.066, at);
+        }
+        assert!(p.w > before * 1.2, "{before} grew to {}", p.w);
+    }
+
+    #[test]
+    fn a_thin_pin_never_gets_a_zero_side() {
+        let mut p = Pin::new(4, 900, 1.0, SCREEN);
+        p.zoom(-20.0, Point::new(960.0, 540.0));
+        assert!(p.rect().w >= 1.0 && p.rect().h >= 1.0, "{}x{}", p.w, p.h);
+    }
 }

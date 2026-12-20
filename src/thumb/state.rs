@@ -756,4 +756,18 @@ mod tests {
         s.add(1300);
         assert!(s.release(1400, p).is_empty());
     }
+
+    #[test]
+    fn a_swipe_that_stopped_and_was_held_is_not_a_flick() {
+        let (mut s, _) = one();
+        s.tick(1000);
+        let p = at(0, 100.0, 30.0);
+        s.press(1000, 1000, p);
+        s.pointer_move(1010, 1010, Point::new(p.x + 10.0, p.y));
+        s.pointer_move(1040, 1040, Point::new(p.x + 40.0, p.y));
+        s.release(3000, Point::new(p.x + 40.0, p.y));
+        assert_eq!(s.views(3000)[0].card, card_rect(0));
+        s.tick(3000 + SLIDE_MS);
+        assert_eq!(s.len(), 1);
+    }
 }
