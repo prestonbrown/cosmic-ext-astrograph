@@ -3,7 +3,8 @@ and compares the saved file's pixels with hand-written expectations.
 
 usage: editor-check.py EDITOR_BINARY WORKDIR SHOTDIR [scenario ...]
 Scenarios: marks (draw, select, move, delete, undo, redact, crop, save, reopen), close (the unsaved-marks prompt),
-narrow (600 px wide, light and dark), perf (pointer event to redraw on a 5120x2160 picture).
+narrow (600 px wide, light and dark), perf (pointer event to redraw on a 5120x2160 picture), text, scale,
+safety (save notes, Save as onto an existing file, the clipboard after Close with Save).
 """
 import importlib.util
 import os
@@ -17,7 +18,7 @@ import time
 import zlib
 
 BIN, WORK, SHOTS = sys.argv[1], sys.argv[2], sys.argv[3]
-SCENARIOS = sys.argv[4:] or ["marks", "close", "narrow", "perf", "scale", "text"]
+SCENARIOS = sys.argv[4:] or ["marks", "close", "narrow", "perf", "scale", "text", "safety"]
 HERE = os.path.dirname(os.path.abspath(__file__))
 NAME = os.environ.get("VDESK_NAME", "astroedit")
 RUN = f"/run/user/{os.getuid()}/vdesk-{NAME}"
@@ -520,6 +521,72 @@ def scenario_scale():
             check(len(grays) <= 2, f"scale {factor}: no gray from resampling")
         finally:
             rig.stop()
+
+
+def vdesk_paste():
+    """The clipboard's picture as another client sees it in the virtual desktop, or None."""
+    r = subprocess.run(["vdesk", "sh", "timeout", "5", "wl-paste", "--no-newline", "--type", "image/png"],
+                       capture_output=True)
+    return r.stdout if r.returncode == 0 and r.stdout else None
+
+
+def scenario_safety():
+    print("== safety", flush=True)
+    pic = (1600, 900)
+    d = os.path.join(WORK, "safety")
+    shutil.rmtree(d, ignore_errors=True)
+    os.makedirs(d)
+    shutil.rmtree(os.path.join(WORK, "state"), ignore_errors=True)
+    path = os.path.join(d, "a.png")
+    taken = os.path.join(d, "taken.png")
+    sh("python3", "-I", os.path.join(HERE, "editor-fixture.py"), path, "1600", "900")
+    shutil.copy(path, taken)
+    taken_bytes = open(taken, "rb").read()
+    rig = Rig((1200, 800))
+    try:
+        r = rig
+        # The first save with a redaction: the notes stay on screen after the copy, and both markers are written.
+        r.launch(path)
+        r.send("key b"); r.drag((200, 300), (500, 400), pic)
+        r.send("chord ctrl+s", settle=1.5)
+        check(r.wait_log("saved \\d+x\\d+"), "Ctrl+S saved")
+        r.shot("safety-first-save.png")
+        sd = os.path.join(WORK, "state", "cosmic-ext-astrograph")
+        check(os.path.exists(os.path.join(sd, "editor-notice-seen")), "the first-save marker is written")
+        check(os.path.exists(os.path.join(sd, "editor-redaction-notice-seen")), "the redaction marker is written")
+        # Save as onto a file that exists: a prompt, and the file is not touched until it is answered.
+        r.send("chord ctrl+shift+s", settle=0.6)
+        r.send("move 600 408", "down", "up", "key end", *["key backspace"] * 5, "text taken", "key period", "text png", "key enter", settle=0.8)
+        r.shot("safety-replace.png")
+        check(open(taken, "rb").read() == taken_bytes, "Save as onto an existing file waits for an answer")
+        r.send("key esc", settle=0.4)
+        check(open(taken, "rb").read() == taken_bytes, "cancelling leaves the other file alone")
+        r.close_editor()
+
+        # Close with Save: a clipboard that still holds the opened picture is emptied.
+        sh("python3", "-I", os.path.join(HERE, "editor-fixture.py"), path, "1600", "900")
+        sh("vdesk", "sh", "sh", "-c", f"wl-copy --type image/png < '{path}' > /dev/null 2>&1")
+        time.sleep(0.5)
+        check(vdesk_paste() == open(path, "rb").read(), "the clipboard holds the opened picture")
+        r.launch(path)
+        r.send("key r"); r.drag((100, 500), (300, 650), pic)
+        r.send("key b"); r.drag((200, 300), (500, 400), pic)
+        r.send("chord ctrl+q", settle=0.6)
+        bx, by = CLOSE_BUTTONS["save"]
+        r.send(f"move {bx} {by}", "down", "up", settle=2.0)
+        check(not r.running(), "Save closes the window")
+        check(vdesk_paste() is None, "the unredacted picture is gone from the clipboard")
+
+        # Something else on the clipboard stays.
+        sh("vdesk", "sh", "sh", "-c", "printf other | wl-copy --type text/plain > /dev/null 2>&1")
+        r.launch(path)
+        r.send("key b"); r.drag((200, 300), (500, 400), pic)
+        r.send("chord ctrl+q", settle=0.6)
+        r.send(f"move {bx} {by}", "down", "up", settle=2.0)
+        text = subprocess.run(["vdesk", "sh", "timeout", "5", "wl-paste", "--no-newline"], capture_output=True).stdout
+        check(text == b"other", f"a clipboard with other content is left alone ({text!r})")
+    finally:
+        rig.stop()
 
 
 for name in SCENARIOS:

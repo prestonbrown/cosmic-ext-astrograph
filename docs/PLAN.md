@@ -31,6 +31,7 @@ the original. Copy text and Pin are later items.
 | 3d Window | `crates/editor`: libcosmic window, own package and program; `edit` starts it | done |
 | 3e Package | `just install`, editor desktop entry ("Open with", hidden from the app list), deb check | done |
 | 3g Polish | text editing (`editor/textedit`), per-tool styles sized from the picture, device-pixel canvas, fit margin, JPEG orientation | done |
+| 3h Review fixes | safe saving (links, read-only, changed file, no silent replace, other formats to a new name), whole-pixel redaction, drag and undo fixes, save as a worker-thread job, clipboard emptied on Close with Save | done |
 | 3f Check | `tools/editor-check.sh`: marks, close prompt, errors, 600 and 1200 px, light and dark, pointer-to-redraw timing in vdesk | done |
 
 Interfaces and decisions:
@@ -56,7 +57,7 @@ gray 100 gives (178, 50, 50).
 
 - Editor: a copy to the clipboard lasts while the editor window is open. The editor is not a clipboard holder after
   it exits.
-- Editor: Open another file, EXIF orientation, 16-bit PNG and JPEG color profiles are not handled.
+- Editor: Open another file is not handled. Animated and 16-bit PNGs, WebP and GIF are saved as a new PNG beside the original. A color profile does not carry from JPEG to PNG or back.
 
 - `Screen::show` failing part-way drops the remaining `Pending` surfaces without destroying them.
 - A selection in progress restarts on a screen change, not only one still opening.
