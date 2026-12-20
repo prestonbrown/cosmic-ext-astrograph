@@ -562,4 +562,65 @@ mod tests {
         assert_eq!(color, png::ColorType::Rgba);
         assert_eq!(pixels, RGBA3X2.to_vec());
     }
+
+    #[test]
+    fn replacing_swaps_the_file_instead_of_writing_into_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("a.png");
+        let other_name = dir.path().join("b.png");
+        fs::write(&path, b"old").unwrap();
+        fs::hard_link(&path, &other_name).unwrap();
+        replace(&path, b"new").unwrap();
+        assert_eq!(fs::read(&path).unwrap(), b"new");
+        assert_eq!(
+            fs::read(&other_name).unwrap(),
+            b"old",
+            "the old file was written into"
+        );
+    }
+
+    #[test]
+    fn the_new_file_keeps_the_permissions_of_the_old_one() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("a.png");
+        fs::write(&path, b"old").unwrap();
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o640)).unwrap();
+        replace(&path, b"new").unwrap();
+        assert_eq!(
+            fs::metadata(&path).unwrap().permissions().mode() & 0o777,
+            0o640
+        );
+    }
+
+    #[test]
+    fn a_private_temp_file_is_never_created_wider_than_asked() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let tmp = write_temp(dir.path(), b"x", 0o600).unwrap();
+        assert_eq!(
+            fs::metadata(&tmp).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
+    }
+
+    #[test]
+    fn a_failed_replace_leaves_no_temp_file_and_the_target_alone() {
+        let dir = tempfile::tempdir().unwrap();
+        let target = dir.path().join("a.png");
+        fs::create_dir(&target).unwrap();
+        assert!(replace(&target, b"new").is_err());
+        assert_eq!(files(dir.path()), ["a.png"]);
+    }
+
+    #[test]
+    fn create_new_never_replaces_a_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("a.png");
+        create_new(&path, b"first").unwrap();
+        let err = create_new(&path, b"second").unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::AlreadyExists);
+        assert_eq!(fs::read(&path).unwrap(), b"first");
+        assert_eq!(files(dir.path()), ["a.png"]);
+    }
 }

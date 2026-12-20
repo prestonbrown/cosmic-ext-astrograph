@@ -147,13 +147,7 @@ impl Display {
         target.fill(resvg::tiny_skia::Color::from_rgba8(
             bg[0], bg[1], bg[2], 255,
         ));
-        // Halve the picture until one step of resampling is no more than a factor of two.
-        let mut level = 0;
-        let mut s = view.scale;
-        while s < 0.5 && (pic.width >> (level + 1)) > 1 && (pic.height >> (level + 1)) > 1 {
-            s *= 2.0;
-            level += 1;
-        }
+        let (level, s) = mip_level(view.scale, pic.width, pic.height);
         let src = self.level(pic, level);
         let quality = if view.scale >= 2.0 {
             FilterQuality::Nearest
@@ -174,6 +168,18 @@ impl Default for Display {
     fn default() -> Display {
         Display::new()
     }
+}
+
+/// How many times to halve a `w` x `h` picture shown at `scale`, and the scale left for the last resampling
+/// step: the picture is halved until that step shrinks it by no more than a factor of two.
+fn mip_level(scale: f32, w: u32, h: u32) -> (usize, f32) {
+    let mut level = 0;
+    let mut s = scale;
+    while s < 0.5 && (w >> (level + 1)) > 1 && (h >> (level + 1)) > 1 {
+        s *= 2.0;
+        level += 1;
+    }
+    (level, s)
 }
 
 fn unpremultiply(data: &[u8]) -> Vec<u8> {
@@ -296,6 +302,17 @@ mod tests {
         assert_eq!(at(6, 2), vec![200, 200, 200, 255]);
         assert_eq!(at(13, 9), vec![200, 200, 200, 255]);
         assert_eq!(at(14, 9), vec![10, 20, 30, 255]);
+    }
+
+    #[test]
+    fn the_picture_is_halved_until_the_last_step_shrinks_it_by_at_most_two() {
+        assert_eq!(mip_level(1.0, 1000, 1000), (0, 1.0));
+        assert_eq!(mip_level(0.5, 1000, 1000), (0, 0.5));
+        assert_eq!(mip_level(0.3, 1000, 1000), (1, 0.6));
+        assert_eq!(mip_level(0.25, 1000, 1000), (1, 0.5));
+        assert_eq!(mip_level(0.2, 1000, 1000), (2, 0.8));
+        // A picture that cannot be halved again stays where it is.
+        assert_eq!(mip_level(0.01, 5, 1000), (1, 0.02));
     }
 
     #[test]

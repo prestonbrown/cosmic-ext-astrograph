@@ -95,3 +95,36 @@ fn deleting_all_the_text_of_a_mark_can_be_undone() {
     s.undo();
     assert!(matches!(&s.doc.marks[0].shape, Shape::Text { text, .. } if text == "a"));
 }
+
+#[test]
+fn only_the_button_that_began_a_drag_ends_it() {
+    let mut s = session(picture(200, 100, [255; 3], Format::Png), "/x/a.png".into());
+    s.set_tool(Tool::Rect);
+    s.press(10.0, 10.0, Button::Left);
+    s.motion(60.0, 60.0, NONE);
+    s.release_button(60.0, 60.0, NONE, Button::Middle);
+    s.motion(90.0, 80.0, NONE);
+    s.release_button(90.0, 80.0, NONE, Button::Left);
+    // The rectangle followed the pointer to the left button's release.
+    assert!(matches!(
+        s.doc.marks[0].shape,
+        Shape::Rect { b, .. } if b.x == 90.0 && b.y == 80.0
+    ));
+}
+
+#[test]
+fn a_pan_ends_with_the_middle_button_only() {
+    let mut s = session(picture(1000, 500, [255; 3], Format::Png), "/x/a.png".into());
+    s.resize(200.0, 100.0);
+    s.wheel(100.0, 50.0, 5.0);
+    let center = |s: &cosmic_ext_astrograph::editor::session::Session| s.viewport.center;
+    s.press(100.0, 50.0, Button::Middle);
+    s.release_button(100.0, 50.0, NONE, Button::Left);
+    let before = center(&s);
+    s.motion(120.0, 50.0, NONE);
+    assert_ne!(center(&s), before, "still panning");
+    s.release_button(120.0, 50.0, NONE, Button::Middle);
+    let after = center(&s);
+    s.motion(160.0, 50.0, NONE);
+    assert_eq!(center(&s), after, "the pan ended");
+}

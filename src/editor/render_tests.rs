@@ -385,3 +385,18 @@ fn view_maps_picture_and_layer_both_ways() {
     assert_eq!(v.to_layer(Pt::new(100.0, 40.0)), Pt::new(40.0, 16.0));
     assert_eq!(v.to_picture(Pt::new(40.0, 16.0)), Pt::new(100.0, 40.0));
 }
+
+#[test]
+fn block_grays_stay_in_range_and_differ_between_marks_and_places() {
+    let grays: Vec<u8> = (1..=40).map(|id| block_gray(id, 0, 0)).collect();
+    assert!(grays.iter().all(|g| (48..=207).contains(g)));
+    assert!(
+        grays.iter().any(|g| *g != grays[0]),
+        "the same gray for every mark"
+    );
+    let places: Vec<u8> = (0..40).map(|i| block_gray(1, i, 3)).collect();
+    assert!(
+        places.iter().any(|g| *g != places[0]),
+        "the same gray for every block"
+    );
+}

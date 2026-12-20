@@ -104,3 +104,102 @@ fn save_as_into_a_missing_folder_does_not_say_the_file_is_gone() {
         Err(SaveError::Vanished)
     );
 }
+
+#[test]
+fn a_second_name_for_the_file_is_reported_and_keeps_the_old_picture() {
+    let d = tempfile::tempdir().unwrap();
+    let (path, other) = (d.path().join("a.png"), d.path().join("other.png"));
+    write_png(&path, 40, 20, [255; 3]);
+    fs::hard_link(&path, &other).unwrap();
+    let mut s = open(&path);
+    redact_all(&mut s);
+    s.save(None).unwrap();
+    assert!(s.outcome().other_names);
+    assert_eq!(io::open(&other).unwrap().data[0], 255);
+    assert_eq!(io::open(&path).unwrap().data[0], 0);
+
+    let alone = d.path().join("b.png");
+    write_png(&alone, 40, 20, [255; 3]);
+    let mut s = open(&alone);
+    redact_all(&mut s);
+    s.save(None).unwrap();
+    assert!(!s.outcome().other_names);
+}
+
+#[test]
+fn the_outcome_says_whether_the_original_is_still_there_unredacted() {
+    let d = tempfile::tempdir().unwrap();
+    let path = d.path().join("a.png");
+    write_png(&path, 40, 20, [255; 3]);
+    let mut s = open(&path);
+    redact_all(&mut s);
+    s.save(Some(d.path().join("b.png"))).unwrap();
+    assert!(s.outcome().original_kept && !s.outcome().replaced_original);
+    assert_eq!(io::open(&path).unwrap().data[0], 255);
+
+    let mut s = open(&path);
+    redact_all(&mut s);
+    s.save(None).unwrap();
+    assert!(s.outcome().replaced_original && !s.outcome().original_kept);
+}
+
+#[test]
+fn save_as_asks_before_replacing_another_file_and_never_replaces_without_a_yes() {
+    let d = tempfile::tempdir().unwrap();
+    let (path, taken) = (d.path().join("a.png"), d.path().join("taken.png"));
+    write_png(&path, 40, 20, [255; 3]);
+    write_png(&taken, 10, 10, [7; 3]);
+    let before = fs::read(&taken).unwrap();
+    let mut s = open(&path);
+    redact_all(&mut s);
+    assert!(s.would_replace(&taken));
+    assert!(!s.would_replace(&path));
+    assert_eq!(s.save(Some(taken.clone())), Err(SaveError::Exists));
+    assert_eq!(fs::read(&taken).unwrap(), before);
+    assert_eq!(s.save_replacing(taken.clone()).unwrap(), taken);
+    assert_eq!(io::open(&taken).unwrap().width, 40);
+}
+
+#[test]
+fn save_as_refuses_a_name_that_does_not_say_png_or_jpeg() {
+    let d = tempfile::tempdir().unwrap();
+    let mut s = session(
+        picture(40, 20, [200; 3], Format::Png),
+        d.path().join("a.png"),
+    );
+    redact_all(&mut s);
+    assert_eq!(
+        s.save(Some(d.path().join("b.txt"))),
+        Err(SaveError::BadName)
+    );
+    assert_eq!(s.save(Some(d.path().join("b"))), Err(SaveError::BadName));
+    assert_eq!(fs::read_dir(d.path()).unwrap().count(), 0);
+}
+
+#[test]
+fn a_webp_saved_twice_takes_the_next_free_name_each_time() {
+    let d = tempfile::tempdir().unwrap();
+    let webp = d.path().join("a.webp");
+    let mut s = session(picture(40, 20, [255; 3], Format::Other), webp.clone());
+    redact_all(&mut s);
+    assert_eq!(s.save(None).unwrap(), d.path().join("a.png"));
+    let mut s = session(picture(40, 20, [255; 3], Format::Other), webp);
+    redact_all(&mut s);
+    assert_eq!(s.save(None).unwrap(), d.path().join("a (2).png"));
+}
+
+#[test]
+fn a_private_file_is_replaced_by_a_private_file() {
+    use std::os::unix::fs::PermissionsExt;
+    let d = tempfile::tempdir().unwrap();
+    let path = d.path().join("a.png");
+    write_png(&path, 40, 20, [255; 3]);
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
+    let mut s = open(&path);
+    redact_all(&mut s);
+    s.save(None).unwrap();
+    assert_eq!(
+        fs::metadata(&path).unwrap().permissions().mode() & 0o777,
+        0o600
+    );
+}

@@ -113,3 +113,31 @@ fn a_turned_jpeg_stays_upright_after_saving() {
         back.height
     );
 }
+
+#[test]
+fn a_jpeg_keeps_its_color_profile_through_a_save() {
+    let d = tempfile::tempdir().unwrap();
+    let path = d.path().join("a.jpg");
+    let mut pic = picture(40, 20, [120; 3], Format::Jpeg);
+    pic.color_chunks = (0..300u32).map(|i| (i % 251) as u8).collect();
+    let profile = pic.color_chunks.clone();
+    fs::write(&path, io::encode(&pic).unwrap()).unwrap();
+    assert_eq!(io::open(&path).unwrap().color_chunks, profile);
+    let mut s = open(&path);
+    redact_all(&mut s);
+    s.save(None).unwrap();
+    assert_eq!(io::open(&path).unwrap().color_chunks, profile);
+}
+
+#[test]
+fn a_profile_does_not_cross_from_jpeg_to_png() {
+    let d = tempfile::tempdir().unwrap();
+    let mut pic = picture(40, 20, [120; 3], Format::Jpeg);
+    pic.color_chunks = vec![1; 300];
+    let mut s = session(pic, d.path().join("a.jpg"));
+    redact_all(&mut s);
+    let to = d.path().join("b.png");
+    s.save(Some(to.clone())).unwrap();
+    let now = fs::read(&to).unwrap();
+    assert!(!now.windows(4).any(|w| w == b"iCCP"));
+}

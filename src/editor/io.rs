@@ -421,6 +421,28 @@ mod tests {
         assert!(back.data.iter().all(|v| (118..=122).contains(v)));
     }
 
+    #[test]
+    fn a_jpeg_is_saved_at_high_quality() {
+        // Black and white squares of 4 pixels: sharp edges are what a low quality smears.
+        let mut pic = rgb(64, 64, Format::Jpeg);
+        for (i, px) in pic.data.chunks_mut(3).enumerate() {
+            let (x, y) = (i % 64, i / 64);
+            px.fill(if (x / 4 + y / 4) % 2 == 0 { 255 } else { 0 });
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("a.jpg");
+        fs::write(&path, encode(&pic).unwrap()).unwrap();
+        let back = open(&path).unwrap();
+        let total: u32 = pic
+            .data
+            .iter()
+            .zip(&back.data)
+            .map(|(a, b)| u32::from(a.abs_diff(*b)))
+            .sum();
+        let mean = total as f32 / pic.data.len() as f32;
+        assert!(mean < 3.0, "mean error {mean} is too coarse for quality 95");
+    }
+
     /// A JPEG whose Exif orientation tag is `value`, 4 px wide and 2 px tall: the left half red, the right blue.
     fn oriented_jpeg(value: u8) -> Vec<u8> {
         let mut pic = rgb(4, 2, Format::Jpeg);

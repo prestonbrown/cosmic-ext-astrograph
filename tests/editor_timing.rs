@@ -49,13 +49,21 @@ fn timing_on_a_5120x2160_picture() {
         s.frame();
         println!("  zoom step {:?}", t.elapsed());
         let t = Instant::now();
-        s.save(None).unwrap();
-        println!("  save {:?} {}", t.elapsed(), rss());
+        let job = s.begin_save(None, false, true).unwrap();
+        let begin = t.elapsed();
         let t = Instant::now();
-        s.png().unwrap();
+        let done = std::thread::spawn(move || job.run()).join().unwrap();
+        let worker = t.elapsed();
+        let t = Instant::now();
+        s.finish_save(done).unwrap();
+        let finish = t.elapsed();
         println!(
-            "  png for clipboard (on the window's thread) {:?}",
-            t.elapsed()
+            "  save: window thread {:?} (begin {begin:?}, finish {finish:?}), worker {worker:?}, {}",
+            begin + finish,
+            rss()
         );
+        let t = Instant::now();
+        s.frame();
+        println!("  first frame after the save {:?}", t.elapsed());
     }
 }

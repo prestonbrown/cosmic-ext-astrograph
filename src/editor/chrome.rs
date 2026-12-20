@@ -22,6 +22,13 @@ fn ltrb(l: f32, t: f32, r: f32, b: f32) -> Option<resvg::tiny_skia::Rect> {
     resvg::tiny_skia::Rect::from_ltrb(l, t, r.max(l + 0.01), b.max(t + 0.01))
 }
 
+/// A filled box on whole layer pixels at least one pixel wide and tall. Edges between pixels would take the
+/// renderer's partial-coverage path, which cannot fill a box that starts and ends inside neighboring pixels.
+fn whole_pixels(l: f32, t: f32, r: f32, b: f32) -> Option<resvg::tiny_skia::Rect> {
+    let (l, t) = (l.round(), t.round());
+    resvg::tiny_skia::Rect::from_ltrb(l, t, r.round().max(l + 1.0), b.round().max(t + 1.0))
+}
+
 /// Outlines `mark` and draws its handles.
 pub fn selection(layer: &mut Pixmap, mark: &Mark, view: View, m: &dyn Measure) {
     let b = mark.bounds(m);
@@ -153,7 +160,7 @@ pub fn caret(layer: &mut Pixmap, mark: &Mark, edit: &TextEdit, view: View, m: &d
                 view.to_layer(Pt::new(x0, y)),
                 view.to_layer(Pt::new(x1, y + line_h)),
             );
-            if let Some(rect) = ltrb(p.x, p.y, q.x, q.y) {
+            if let Some(rect) = whole_pixels(p.x, p.y, q.x, q.y) {
                 layer.fill_rect(rect, &paint(ACCENT, 90), Transform::identity(), None);
             }
         }
@@ -163,7 +170,7 @@ pub fn caret(layer: &mut Pixmap, mark: &Mark, edit: &TextEdit, view: View, m: &d
         view.to_layer(Pt::new(x, y + size * 0.1)),
         view.to_layer(Pt::new(x + 1.5 / view.scale, y + size * 1.15)),
     );
-    if let Some(rect) = ltrb(p.x, p.y, q.x.max(p.x + 1.5), q.y) {
+    if let Some(rect) = whole_pixels(p.x, p.y, q.x.max(p.x + 2.0), q.y) {
         layer.fill_rect(rect, &paint(ACCENT, 255), Transform::identity(), None);
     }
 }
