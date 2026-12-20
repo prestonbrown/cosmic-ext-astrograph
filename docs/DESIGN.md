@@ -133,9 +133,11 @@ saved by then, so a crash or a missed click can't lose it.
 - **Hover**: it stays, and shows Copy, Copy text, Pin and Delete.
 - **Drag it** into another app: drops the file.
 - **Click it**: opens the editor.
-- **Swipe or flick right, or Esc while hovering**: dismisses it.
+- **Swipe or flick right**: dismisses it.
 
-A second capture stacks above the first, up to three.
+A second capture stacks above the first, up to three. A card never moves while the pointer is over the stack or a
+button is held. Cards never take the keyboard, so Esc is not a card key. Cards are not in captures; a pin is, because
+the user placed it and sees it there.
 
 ## The editor
 
@@ -166,8 +168,8 @@ history (Sextant's included) still has it. The editor points that out when it ap
 **Copy text** runs Tesseract on this machine on the whole picture or a dragged area. Without
 Tesseract the button explains which package to install.
 
-**Pin** keeps the picture above other windows. Drag to move, scroll to resize, Esc or
-double-click to close.
+**Pin** keeps the picture above other windows. Drag to move, scroll to resize, double-click to close. Esc closes it
+after a click on it; the pin takes the keyboard only on a click.
 
 **Open** takes any image from disk, so the editor is also the markup tool for Previewer
 ("Mark up" there opens the file here).

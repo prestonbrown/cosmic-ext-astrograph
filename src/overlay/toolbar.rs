@@ -13,6 +13,7 @@ pub struct Options {
     pub timer: Timer,
     pub show_pointer: bool,
     pub remember: bool,
+    pub show_thumbnail: bool,
 }
 
 /// What the overlay must do because of something the toolbar saw.
@@ -314,6 +315,10 @@ impl Toolbar {
                 self.options.remember = !self.options.remember;
                 vec![Effect::Changed(self.options.clone())]
             }
+            Item::ShowThumbnail => {
+                self.options.show_thumbnail = !self.options.show_thumbnail;
+                vec![Effect::Changed(self.options.clone())]
+            }
             Item::SetUp => vec![Effect::InstallKeys],
             Item::NotNow => {
                 self.offer = Offer::None;
@@ -340,7 +345,11 @@ impl Toolbar {
         let panel = |i: &Item| {
             matches!(
                 i,
-                Item::Save(_) | Item::Timer(_) | Item::ShowPointer | Item::Remember
+                Item::Save(_)
+                    | Item::Timer(_)
+                    | Item::ShowPointer
+                    | Item::Remember
+                    | Item::ShowThumbnail
             )
         };
         self.layout
@@ -457,7 +466,7 @@ impl Toolbar {
 
     /// Up and Down inside the options: rows in order, the timer's three buttons count as one row.
     fn move_vertically(&mut self, down: bool) {
-        let rows: [Vec<Item>; 7] = [
+        let rows: [Vec<Item>; 8] = [
             vec![Item::Save(Dest::Screenshots)],
             vec![Item::Save(Dest::Desktop)],
             vec![Item::Save(Dest::Clipboard)],
@@ -469,6 +478,7 @@ impl Toolbar {
             ],
             vec![Item::ShowPointer],
             vec![Item::Remember],
+            vec![Item::ShowThumbnail],
         ];
         let at = self
             .focus

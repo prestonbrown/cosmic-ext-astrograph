@@ -19,6 +19,7 @@ fn drawn(scale: f64, setup: impl FnOnce(&mut Toolbar)) -> (Toolbar, Vec<u8>, usi
             timer: Timer::None,
             show_pointer: false,
             remember: false,
+            show_thumbnail: true,
         },
         Mode::Region,
         false,

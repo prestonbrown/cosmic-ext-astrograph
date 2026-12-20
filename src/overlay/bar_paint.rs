@@ -84,7 +84,7 @@ impl Painter<'_> {
         )
     }
 
-    fn put_text(
+    pub(crate) fn put_text(
         &self,
         c: &mut Canvas,
         text: &str,
@@ -217,6 +217,15 @@ impl Painter<'_> {
                     fr,
                     "Remember last selection",
                     tb.options.remember,
+                    false,
+                    icons,
+                    tb,
+                ),
+                Item::ShowThumbnail => self.row(
+                    c,
+                    fr,
+                    "Show thumbnail",
+                    tb.options.show_thumbnail,
                     false,
                     icons,
                     tb,
