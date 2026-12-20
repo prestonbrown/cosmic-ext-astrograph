@@ -36,6 +36,7 @@ pub enum Item {
     Timer(Timer),
     ShowPointer,
     Remember,
+    ShowThumbnail,
     SetUp,
     NotNow,
     Close,
@@ -345,7 +346,7 @@ pub fn layout(
         .map(|d| width(&save_label(*d, input.folder_name)))
         .max()
         .unwrap_or(0);
-    let toggles = ["Show pointer", "Remember last selection"];
+    let toggles = ["Show pointer", "Remember last selection", "Show thumbnail"];
     let toggle_w = toggles.iter().map(|t| width(t)).max().unwrap_or(0);
     let panel_w = up4((2 * m.panel_pad + radio + m.gap + row_text_w.max(toggle_w))
         .max(280)
@@ -361,7 +362,7 @@ pub fn layout(
         + heading_h
         + m.row_h
         + m.stack_gap
-        + 2 * m.row_h
+        + 3 * m.row_h
         + m.stack_gap
         + note_h
         + m.panel_pad;
@@ -417,7 +418,7 @@ pub fn layout(
             ));
         }
         y += m.row_h + m.stack_gap;
-        for item in [Item::ShowPointer, Item::Remember] {
+        for item in [Item::ShowPointer, Item::Remember, Item::ShowThumbnail] {
             panel_items.push((item, IRect::new(px, y, inner_w, m.row_h)));
             y += m.row_h;
         }

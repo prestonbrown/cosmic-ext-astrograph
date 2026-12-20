@@ -71,6 +71,14 @@ impl Dirs {
         Some(Self { home, config_home })
     }
 
+    /// `$XDG_DATA_HOME`, or `~/.local/share`.
+    pub fn data_home(&self) -> PathBuf {
+        std::env::var_os("XDG_DATA_HOME")
+            .map(PathBuf::from)
+            .filter(|p| p.is_absolute())
+            .unwrap_or_else(|| self.home.join(".local/share"))
+    }
+
     /// A folder from `user-dirs.dirs` such as `XDG_PICTURES_DIR`, if set to an absolute path.
     pub fn user_dir(&self, key: &str) -> Option<PathBuf> {
         let text = std::fs::read_to_string(self.config_home.join("user-dirs.dirs")).ok()?;

@@ -25,6 +25,7 @@ use crate::notify::Notifier;
 use crate::save::Pixels;
 use crate::select::{Mode, Outcome};
 use crate::settings::{RememberedRegion, Settings, settings_path};
+use crate::thumb::{NewShot, Thumbnails};
 use deliver::{Delivered, Plan, capture_code, describe_capture, describe_io};
 use protocol::{Reply, Request};
 use selector::{SelectError, Selected, Selector};
@@ -46,6 +47,8 @@ pub struct Deps {
     pub screens: Box<dyn ScreenSource>,
     pub clipboard: Arc<dyn ClipboardSink>,
     pub notifier: Arc<dyn Notifier>,
+    /// The corner thumbnails: hidden around every capture, one added per saved still.
+    pub thumbs: Arc<dyn Thumbnails>,
     pub dirs: Dirs,
     pub settings_path: PathBuf,
     pub clock: fn() -> NaiveDateTime,
@@ -280,6 +283,8 @@ impl Worker {
                 Job::Screen { reply, .. } => Some(reply.clone()),
                 Job::Select(_) => None,
             };
+            // The thumbnails of earlier pictures must not be in this one.
+            self.deps.thumbs.hide();
             // A panic costs the job, not the service: the phase is freed and the client gets an answer.
             let caught = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| match job {
                 Job::Screen { name, reply } => {
@@ -292,6 +297,7 @@ impl Worker {
                     *self.shared.phase.lock().unwrap() = Phase::Idle;
                 }
             }));
+            self.deps.thumbs.show();
             if caught.is_err() {
                 crate::log!("a job panicked; the service is idle again");
                 *self.shared.phase.lock().unwrap() = Phase::Idle;
@@ -347,7 +353,7 @@ impl Worker {
             Err(e) => return self.capture_failed(&e),
         };
         let rect = PixelRect::new(0, 0, image.width, image.height);
-        let reply = self.finish((&image).into(), rect, false, &settings);
+        let reply = self.finish((&image).into(), rect, false, &settings, Some(&screen));
         crate::log!(
             "screen {}x{}: captured in {} ms, done in {} ms",
             image.width,
@@ -416,7 +422,7 @@ impl Worker {
                 Some(match to_rgb(&s.picture) {
                     Ok(image) => {
                         let px = region_pixels(s, &rect, (image.width, image.height));
-                        self.finish((&image).into(), px, copy_only, settings)
+                        self.finish((&image).into(), px, copy_only, settings, Some(s))
                     }
                     Err(e) => self.capture_failed(&e),
                 })
@@ -428,16 +434,16 @@ impl Worker {
                 Some(match to_rgb(&s.picture) {
                     Ok(image) => {
                         let px = PixelRect::new(0, 0, image.width, image.height);
-                        self.finish((&image).into(), px, copy_only, settings)
+                        self.finish((&image).into(), px, copy_only, settings, Some(s))
                     }
                     Err(e) => self.capture_failed(&e),
                 })
             }
-            Outcome::Window { .. } => {
+            Outcome::Window { screen, .. } => {
                 let Some(picture) = window else {
                     return Some(self.not_delivered("the selected window has no picture"));
                 };
-                Some(self.window(&picture, copy_only, settings))
+                Some(self.window(&picture, copy_only, settings, screens.get(screen)))
             }
         }
     }
@@ -457,7 +463,13 @@ impl Worker {
     }
 
     /// A window keeps its alpha when its format has any (rounded corners).
-    fn window(&mut self, picture: &Picture, copy_only: bool, settings: &Settings) -> Reply {
+    fn window(
+        &mut self,
+        picture: &Picture,
+        copy_only: bool,
+        settings: &Settings,
+        on: Option<&capture::Screen>,
+    ) -> Reply {
         let image = if picture.format().has_alpha() {
             to_rgba(picture)
         } else {
@@ -466,7 +478,7 @@ impl Worker {
         match image {
             Ok(image) => {
                 let px = PixelRect::new(0, 0, image.width, image.height);
-                self.finish((&image).into(), px, copy_only, settings)
+                self.finish((&image).into(), px, copy_only, settings, on)
             }
             Err(e) => self.capture_failed(&e),
         }
@@ -489,13 +501,15 @@ impl Worker {
     }
 
     /// Saves and copies as the settings say, and reports what went wrong. The picture is never dropped silently:
-    /// a failed save still copies it, and a failure of both is reported.
+    /// a failed save still copies it, and a failure of both is reported. A saved file gets a thumbnail on `on`,
+    /// the screen it was taken on, if the settings ask for one.
     fn finish(
         &mut self,
         pixels: Pixels,
         rect: PixelRect,
         copy_only: bool,
         settings: &Settings,
+        on: Option<&capture::Screen>,
     ) -> Reply {
         let plan: Plan = deliver::plan(settings, &self.deps.dirs, copy_only);
         let time = (self.deps.clock)();
@@ -516,6 +530,17 @@ impl Worker {
             }
         };
         let size = png.len();
+        if let (Some(path), Some(screen), true) = (&file, on, settings.show_thumbnail) {
+            self.deps.thumbs.add(NewShot {
+                file: path.clone(),
+                screen: screen.name.clone(),
+                scale: screen.scale,
+                logical: (
+                    screen.logical.w.round() as i32,
+                    screen.logical.h.round() as i32,
+                ),
+            });
+        }
         let mut problems = Vec::new();
         if let Some(e) = &save_error {
             crate::log!(
@@ -563,3 +588,5 @@ impl Worker {
 
 #[cfg(test)]
 pub(crate) mod tests;
+#[cfg(test)]
+mod thumb_tests;

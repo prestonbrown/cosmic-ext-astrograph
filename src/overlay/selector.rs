@@ -399,6 +399,7 @@ impl Host for Bridge {
                     s.timer = o.timer;
                     s.show_pointer = o.show_pointer;
                     s.remember_selection = o.remember;
+                    s.show_thumbnail = o.show_thumbnail;
                 });
                 None
             }
@@ -566,6 +567,7 @@ impl Worker {
                     timer: settings.timer,
                     show_pointer: settings.show_pointer,
                     remember: settings.remember_selection,
+                    show_thumbnail: settings.show_thumbnail,
                 },
                 offer_keys: !settings.keys_offer_answered
                     && keys::Setup::from_env().is_ok_and(|s| !keys::is_set_up(&s)),
