@@ -66,12 +66,11 @@ pub(crate) struct Handle {
 }
 
 impl Handle {
-    fn send(&self, cmd: Cmd) -> bool {
-        if self.tx.send(cmd).is_err() {
-            return false;
-        }
+    /// Sends `cmd`; a thread that has died gives it back.
+    fn send(&self, cmd: Cmd) -> Result<(), Cmd> {
+        self.tx.send(cmd).map_err(|e| e.0)?;
         ring(&self.bell);
-        true
+        Ok(())
     }
 }
 
@@ -118,13 +117,21 @@ impl Thumbs {
     /// Sends to the thread, starting one if none is running.
     fn send(&self, cmd: Cmd) {
         let mut handle = self.shared.handle.lock().unwrap();
-        let mut cmd = Some(cmd);
-        if let Some(h) = handle.as_ref()
-            && h.send(cmd.take().expect("not sent yet"))
-        {
-            return;
+        let mut cmd = cmd;
+        if let Some(h) = handle.as_ref() {
+            match h.send(cmd) {
+                Ok(()) => return,
+                Err(back) => {
+                    // The thread is gone without clearing its mailbox; whatever it counted went with it.
+                    crate::log!("thumbnail: the thread was gone, starting a new one");
+                    self.shared.cards.store(0, Ordering::Release);
+                    if matches!(back, Cmd::Add(_)) {
+                        self.shared.cards.store(1, Ordering::Release);
+                    }
+                    cmd = back;
+                }
+            }
         }
-        let Some(cmd) = cmd else { return };
         let fd = unsafe { libc::eventfd(0, libc::EFD_CLOEXEC) };
         if fd < 0 {
             return;
@@ -135,7 +142,7 @@ impl Thumbs {
             tx,
             bell: bell.clone(),
         };
-        h.send(cmd);
+        let _ = h.send(cmd);
         *handle = Some(h);
         let config = (self.make)();
         let shared = self.shared.clone();
@@ -174,5 +181,32 @@ impl Thumbnails for Thumbs {
             return;
         }
         self.send(Cmd::Show);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_mailbox_whose_thread_is_gone_gives_the_command_back() {
+        let (tx, rx) = mpsc::channel();
+        drop(rx);
+        let fd = unsafe { libc::eventfd(0, libc::EFD_CLOEXEC) };
+        assert!(fd >= 0);
+        let h = Handle {
+            tx,
+            bell: Arc::new(unsafe { OwnedFd::from_raw_fd(fd) }),
+        };
+        let shot = NewShot {
+            file: "/x/a.png".into(),
+            screen: "S".into(),
+            scale: 1.0,
+            logical: (10, 10),
+        };
+        match h.send(Cmd::Add(shot.clone())) {
+            Err(Cmd::Add(back)) => assert_eq!(back, shot),
+            _ => panic!("the command was lost"),
+        }
     }
 }

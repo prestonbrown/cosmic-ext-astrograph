@@ -5,7 +5,9 @@ use super::*;
 
 impl Rig {
     fn trashed(&self) -> usize {
-        fs::read_dir(self.s.p("home/data/Trash/files")).map(|d| d.count()).unwrap_or(0)
+        fs::read_dir(self.s.p("home/data/Trash/files"))
+            .map(|d| d.count())
+            .unwrap_or(0)
     }
 
     fn two_cards(&mut self) {
@@ -20,7 +22,11 @@ impl Rig {
         self.hover(from);
         self.input.send("down");
         self.input.send("wait 0.1");
-        for (x, y) in [(from.0 - 20.0, from.1 - 20.0), (from.0 - 200.0, from.1 - 200.0), (800.0, 500.0)] {
+        for (x, y) in [
+            (from.0 - 20.0, from.1 - 20.0),
+            (from.0 - 200.0, from.1 - 200.0),
+            (800.0, 500.0),
+        ] {
             self.input.send(&format!("move {x} {y}"));
             self.input.send("wait 0.1");
         }
@@ -63,7 +69,10 @@ fn the_card_under_the_pointer_stays_the_same_when_an_older_one_expires() {
     rig.input.send("up");
     rig.input.send("wait 0.5");
     let left = rig.s.shots();
-    assert!(!left.contains(&middle), "the middle card was pointed at, another picture was deleted");
+    assert!(
+        !left.contains(&middle),
+        "the middle card was pointed at, another picture was deleted"
+    );
     rig.finish();
 }
 
@@ -80,7 +89,11 @@ fn a_drag_held_for_seven_seconds_still_drops() {
     rig.input.send("up");
     rig.input.send("wait 1");
     let drops = rig.probe.seen(|s| s.drops.clone());
-    assert!(drops.len() == 1 && drops[0].starts_with("file://"), "{drops:?}\n{}", rig.s.log());
+    assert!(
+        drops.len() == 1 && drops[0].starts_with("file://"),
+        "{drops:?}\n{}",
+        rig.s.log()
+    );
     rig.finish();
 }
 
@@ -97,7 +110,11 @@ fn an_app_that_asks_for_the_drop_after_a_second_gets_it() {
     rig.probe.wait(|s| !s.drops.is_empty(), "the drop");
     probe::DROP_DELAY.store(0, std::sync::atomic::Ordering::SeqCst);
     let drops = rig.probe.seen(|s| s.drops.clone());
-    assert!(drops[0].starts_with("file://"), "{drops:?}\n{}", rig.s.log());
+    assert!(
+        drops[0].starts_with("file://"),
+        "{drops:?}\n{}",
+        rig.s.log()
+    );
     rig.finish();
 }
 
@@ -115,8 +132,13 @@ fn a_pin_is_in_a_later_capture_and_stays_undisturbed_on_screen() {
     let shots = rig.s.shots();
     let (_, _, _, data) = decode(&fs::read(rig.s.shots_dir().join(shots.last().unwrap())).unwrap());
     let bad = mismatches(&data, W);
-    assert!((500_000..=960 * 540).contains(&bad), "{bad} pixels differ from the bare screen; the pin covers 518400");
-    rig.wait_changed("the new card to leave", |c| c == Some((480, 270, 1440, 810)));
+    assert!(
+        (500_000..=960 * 540).contains(&bad),
+        "{bad} pixels differ from the bare screen; the pin covers 518400"
+    );
+    rig.wait_changed("the new card to leave", |c| {
+        c == Some((480, 270, 1440, 810))
+    });
     rig.finish();
 }
 
@@ -243,7 +265,10 @@ fn the_hovered_card_does_not_move_when_the_others_expire() {
     rig.hover(card_picture_point(1));
     std::thread::sleep(Duration::from_millis(5500));
     let c = rig.changed();
-    assert!(c.is_some_and(|c| c.1 <= card(1).1 + 2), "the card moved away from the pointer");
+    assert!(
+        c.is_some_and(|c| c.1 <= card(1).1 + 2),
+        "the card moved away from the pointer"
+    );
     rig.finish();
 }
 
@@ -302,7 +327,12 @@ fn a_scale_change_with_a_card_and_a_pin_up() {
 }
 
 fn set_scale(scale: f64) {
-    let name = Capturer::connect().unwrap().screens(false).unwrap().remove(0).0;
+    let name = Capturer::connect()
+        .unwrap()
+        .screens(false)
+        .unwrap()
+        .remove(0)
+        .0;
     let ok = std::process::Command::new("cosmic-randr")
         .args(["mode", "--scale", &scale.to_string(), &name, "1920", "1080"])
         .status()
@@ -322,6 +352,11 @@ fn escape_while_hovering_a_card_reaches_the_app() {
     rig.hover(card_picture_point(0));
     rig.input.send("key esc");
     rig.input.send("wait 0.5");
-    assert_eq!(rig.probe.seen(|s| s.keys.clone()), vec![1], "{}", rig.s.log());
+    assert_eq!(
+        rig.probe.seen(|s| s.keys.clone()),
+        vec![1],
+        "{}",
+        rig.s.log()
+    );
     rig.finish();
 }

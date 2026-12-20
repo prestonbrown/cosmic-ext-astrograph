@@ -28,14 +28,15 @@ checks need a real session. Each line says what to do and what should happen.
     app inserts it.
 12. Take a picture and leave it alone: a thumbnail appears at the bottom right of the screen that was captured, and
     slides away after 5 seconds. With two screens, it is on the screen of the capture.
-13. Hover the thumbnail and press Esc without clicking: it goes. Keys typed in another window before the hover
-    still reach that window; while the pointer is on the card they go to the card.
+13. Type in another window, then hover the thumbnail and keep typing, with Esc among the keys: all keys reach that
+    window and the card stays until it times out or is swiped away.
 14. Take three pictures quickly: three cards stack, newest on top. A fourth removes the oldest.
 15. Drag a card into a chat window, a file manager and a mail compose window: each gets the file. Dragging from the
     card to the right and slightly up is a drag, not a swipe; a quick flick to the right dismisses the card.
 16. Delete a file on the Pictures folder: it appears in the trash of the file manager and can be restored.
 17. Pin a picture, then open another window: the pin stays above it. Drag moves it, the wheel resizes it, Esc
-    while the pointer is over it and a double click close it. Pin on a screen with scale 1.5: the pin is as sharp as
+    after a click on it and a double click close it. Moving the pointer over it takes no keys from the other window;
+    a new capture still shows it. With two screens, unplug the one it is on: it appears on the other. Pin on a screen with scale 1.5: the pin is as sharp as
     the thumbnail.
 18. Start a region selection while a thumbnail is showing: the selection opens as fast as without it and the saved
     picture does not contain the thumbnail.

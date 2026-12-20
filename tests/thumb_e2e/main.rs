@@ -6,10 +6,10 @@
 //! What is on screen is read back by capturing the output on a separate connection and comparing it with a
 //! capture taken before the first thumbnail. Screen sizes below are logical pixels at scale 1.
 
+mod behavior;
 #[allow(dead_code)]
 #[path = "../overlay_e2e/input.rs"]
 mod input;
-mod behavior;
 mod probe;
 #[allow(dead_code)]
 #[path = "../service_e2e/scratch.rs"]
@@ -655,12 +655,12 @@ fn a_pin_stays_above_moves_with_a_drag_resizes_with_the_wheel_and_closes_with_es
         .unwrap();
     assert_eq!(moved, (580, 320, 1540, 860));
     rig.shot("08-pin-moved");
-    // Two notches up at (800, 450) enlarge it by 1.1 twice around that point.
+    // Two notches up at (800, 450) enlarge it by 1.1 twice around that point: 960 x 540 becomes 1162 x 653.
     rig.input.send("scroll -2");
     let grown = rig
-        .wait_changed("the pin to grow", |c| c == Some((534, 293, 1696, 947)))
+        .wait_changed("the pin to grow", |c| c == Some((534, 293, 1696, 946)))
         .unwrap();
-    assert_eq!(grown, (534, 293, 1696, 947));
+    assert_eq!(grown, (534, 293, 1696, 946));
     rig.shot("09-pin-resized");
     // Escape goes to the pin once it has the keyboard from the click.
     rig.input.send("key esc");

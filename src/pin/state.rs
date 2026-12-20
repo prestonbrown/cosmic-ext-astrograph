@@ -21,8 +21,13 @@ const DOUBLE_DISTANCE: f64 = 6.0;
 pub struct Pin {
     /// Top left corner.
     pub pos: Point,
+    /// The size drawn: whole logical pixels, never below 1.
     pub w: f64,
     pub h: f64,
+    /// The picture's width over its height.
+    aspect: f64,
+    /// The width before rounding, so many small zoom steps add up and the shape does not drift.
+    width: f64,
     screen: (f64, f64),
 }
 
@@ -43,8 +48,33 @@ impl Pin {
             ),
             w: pw,
             h: ph,
+            aspect: nw / nh,
+            width: pw,
             screen,
         }
+    }
+
+    /// The screen is now `screen` logical pixels: the pin shrinks if it no longer fits and stays reachable.
+    pub fn set_screen(&mut self, screen: (f64, f64)) {
+        self.screen = screen;
+        self.set_width(self.width);
+        self.keep_on_screen();
+    }
+
+    /// The smallest and largest width: the longest side is at least [`MIN_SIDE`] and the pin fits the screen.
+    fn width_limits(&self) -> (f64, f64) {
+        let (sw, sh) = self.screen;
+        let max_w = sw.min(sh * self.aspect);
+        let min_w = MIN_SIDE / (1.0f64).max(1.0 / self.aspect);
+        (min_w.min(max_w), max_w)
+    }
+
+    /// Sets the width, clamped, and derives the drawn size from it.
+    fn set_width(&mut self, width: f64) {
+        let (lo, hi) = self.width_limits();
+        self.width = width.clamp(lo, hi);
+        self.w = self.width.round().max(1.0);
+        self.h = (self.width / self.aspect).round().max(1.0);
     }
 
     pub fn rect(&self) -> Rect {
@@ -69,19 +99,9 @@ impl Pin {
 
     /// Resizes by `steps` scroll steps (positive is larger), keeping the point under `at` where it is.
     pub fn zoom(&mut self, steps: f64, at: Point) {
-        let aspect = self.w / self.h;
-        let longest = |w: f64| w.max(w / aspect);
-        let (sw, sh) = self.screen;
-        let max_w = sw.min(sh * aspect);
-        let min_w = MIN_SIDE / longest(1.0);
-        let new_w = (self.w * STEP.powf(steps))
-            .clamp(min_w.min(max_w), max_w)
-            .round();
-        let new_h = (new_w / aspect).round().max(1.0);
         let rel = ((at.x - self.pos.x) / self.w, (at.y - self.pos.y) / self.h);
-        self.pos = Point::new(at.x - rel.0 * new_w, at.y - rel.1 * new_h);
-        self.w = new_w;
-        self.h = new_h;
+        self.set_width(self.width * STEP.powf(steps));
+        self.pos = Point::new(at.x - rel.0 * self.w, at.y - rel.1 * self.h);
         self.keep_on_screen();
     }
 }
@@ -201,7 +221,13 @@ mod tests {
             p.zoom(1.0, at);
         }
         let off = (p.w / p.h) / (1000.0 / 700.0) - 1.0;
-        assert!(off.abs() < 0.005, "{}x{} is {:.1}% off", p.w, p.h, off * 100.0);
+        assert!(
+            off.abs() < 0.005,
+            "{}x{} is {:.1}% off",
+            p.w,
+            p.h,
+            off * 100.0
+        );
     }
 
     #[test]
@@ -223,5 +249,17 @@ mod tests {
         let mut p = Pin::new(4, 900, 1.0, SCREEN);
         p.zoom(-20.0, Point::new(960.0, 540.0));
         assert!(p.rect().w >= 1.0 && p.rect().h >= 1.0, "{}x{}", p.w, p.h);
+    }
+
+    #[test]
+    fn a_smaller_screen_shrinks_the_pin_to_fit_and_keeps_its_shape() {
+        // 1000 x 700 starts at 685 x 480 on 1920 x 1080 (half the height); on 800 x 600 it is 800 wide at most.
+        let mut p = Pin::new(1000, 700, 1.0, (1920.0, 1080.0));
+        for _ in 0..20 {
+            p.zoom(1.0, Point::new(960.0, 540.0));
+        }
+        p.set_screen((800.0, 600.0));
+        assert_eq!((p.w, p.h), (800.0, 560.0));
+        assert!(p.pos.x >= KEEP_VISIBLE - p.w && p.pos.x <= 800.0 - KEEP_VISIBLE);
     }
 }

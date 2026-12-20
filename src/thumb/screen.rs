@@ -34,7 +34,6 @@ struct Surface {
     ring: Ring,
     /// The places of the cards the input region covers.
     region_slots: Option<Vec<usize>>,
-    keyboard: bool,
 }
 
 pub struct Screen {
@@ -43,6 +42,8 @@ pub struct Screen {
     pub logical: (i32, i32),
     pub stack: Stack,
     pub cards: HashMap<u32, Card>,
+    /// How many times in a row the compositor closed the surface.
+    pub refusals: u32,
     surf: Option<Surface>,
     drawn: Option<Vec<View>>,
 }
@@ -55,6 +56,7 @@ impl Screen {
             logical,
             stack: Stack::new(),
             cards: HashMap::new(),
+            refusals: 0,
             surf: None,
             drawn: None,
         }
@@ -116,7 +118,7 @@ impl Screen {
         layer.set_anchor(Anchor::Bottom | Anchor::Right);
         layer.set_size(SURFACE_W as u32, SURFACE_H as u32);
         layer.set_exclusive_zone(0);
-        // The keyboard stays with the user's window until the pointer is over a card (see `want_keyboard`).
+        // The keyboard always stays with the user's window.
         layer.set_keyboard_interactivity(KeyboardInteractivity::None);
         let viewport = viewporter.get_viewport(&surface, qh, ());
         let (w, h) = self.size_px();
@@ -131,29 +133,22 @@ impl Screen {
             viewport,
             ring,
             region_slots: None,
-            keyboard: false,
         });
         self.drawn = None;
         Ok(())
     }
 
-    /// Lets the surface take the keyboard when asked (for Esc) while the pointer is over it, and never otherwise.
-    pub fn want_keyboard(&mut self, on: bool) {
-        if let Some(s) = &mut self.surf
-            && s.keyboard != on
-        {
-            s.layer.set_keyboard_interactivity(if on {
-                KeyboardInteractivity::OnDemand
-            } else {
-                KeyboardInteractivity::None
-            });
-            s.surface.commit();
-            s.keyboard = on;
-        }
+    /// Drops every card of this screen and returns how many there were.
+    pub fn give_up(&mut self) -> usize {
+        let n = self.cards.len();
+        self.stack = Stack::new();
+        self.cards.clear();
+        n
     }
 
-    /// Takes the surface off the screen. The cards stay.
+    /// Takes the surface off the screen. The cards stay; the pointer and button state go with the surface.
     pub fn hide(&mut self, state: &mut State) {
+        self.stack.forget_pointer();
         if let Some(s) = self.surf.take() {
             state.layers.remove(&s.id);
             state.surfaces.retain(|x| *x != s.surface.id());
@@ -189,6 +184,7 @@ impl Screen {
             // Not configured yet.
             return true;
         }
+        self.refusals = 0;
         if self.drawn.as_ref() == Some(&views) {
             return true;
         }

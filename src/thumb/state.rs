@@ -95,6 +95,8 @@ struct Item {
     swipe_dx: f64,
     /// Being dragged into another app; it stays until the drag ends.
     dragging: bool,
+    /// The pointer has moved since the card appeared. A card that appears under a resting pointer is not hovered.
+    armed: bool,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -172,6 +174,7 @@ impl Stack {
             id,
             slot,
             dragging: false,
+            armed: false,
             born: now,
             expires: now + SHOW_MS,
             leaving: None,
@@ -237,7 +240,9 @@ impl Stack {
     }
 
     fn hovered_index(&self, now: Ms) -> Option<usize> {
-        self.pointer.and_then(|p| self.hit(p, now))
+        self.pointer
+            .and_then(|p| self.hit(p, now))
+            .filter(|&i| self.items[i].armed)
     }
 
     /// A card under the pointer, or held by a press, has [`SHOW_MS`] left from now.
@@ -347,6 +352,11 @@ impl Stack {
     /// is measured with; `now` is the caller's clock.
     pub fn pointer_move(&mut self, now: Ms, at: Ms, p: Point) -> Vec<Effect> {
         self.refresh_hover(now);
+        if self.pointer != Some(p) {
+            for item in &mut self.items {
+                item.armed = true;
+            }
+        }
         self.pointer = Some(p);
         self.refresh_hover(now);
         let mut effects = Vec::new();
@@ -380,10 +390,25 @@ impl Stack {
         effects
     }
 
+    /// The pointer entered the screen's surface at `p`. It does not count as hovering until it moves.
+    pub fn pointer_enter(&mut self, p: Point) {
+        self.pointer = Some(p);
+    }
+
     /// The pointer left the screen's surface.
     pub fn pointer_leave(&mut self, now: Ms) {
         self.refresh_hover(now);
         self.pointer = None;
+    }
+
+    /// The surface is gone, so is every pointer and button state it had; a card is hovered again only after the
+    /// pointer moves.
+    pub fn forget_pointer(&mut self) {
+        self.pointer = None;
+        self.press = None;
+        for item in &mut self.items {
+            item.armed = false;
+        }
     }
 
     /// The primary button went down at `p`. Returns whether a card took it.
@@ -396,6 +421,7 @@ impl Stack {
         let Some(i) = self.hit(p, now) else {
             return false;
         };
+        self.items[i].armed = true;
         let card = self.card(i, now);
         let target = BUTTONS
             .iter()
@@ -414,7 +440,7 @@ impl Stack {
 
     /// The primary button went up at `p`. A button's effect leaves the card where it is; the caller dismisses it
     /// once the action has worked.
-    pub fn release(&mut self, now: Ms, p: Point) -> Vec<Effect> {
+    pub fn release(&mut self, now: Ms, at: Ms, p: Point) -> Vec<Effect> {
         self.refresh_hover(now);
         self.pointer = Some(p);
         let Some(press) = self.press.take() else {
@@ -426,7 +452,13 @@ impl Stack {
         let id = press.id;
         if press.swiping {
             let dx = self.items[i].swipe_dx;
-            let speed = match (press.samples.first(), press.samples.last()) {
+            // Only the last moments before the release count: a swipe that stopped and was held is not a flick.
+            let recent: Vec<&(Ms, f64)> = press
+                .samples
+                .iter()
+                .filter(|(t, _)| at.saturating_sub(*t) <= FLICK_WINDOW)
+                .collect();
+            let speed = match (recent.first(), recent.last()) {
                 (Some((t0, x0)), Some((t1, x1))) if t1 > t0 => (x1 - x0) / (t1 - t0) as f64,
                 // Two samples in the same millisecond: as fast as the clock can say.
                 (Some((_, x0)), Some((_, x1))) if x1 != x0 => (x1 - x0) / 1.0,
@@ -457,17 +489,6 @@ impl Stack {
             Target::Body => None,
         };
         effect.into_iter().collect()
-    }
-
-    /// Esc: dismisses the card under the pointer. Returns whether there was one.
-    pub fn escape(&mut self, now: Ms) -> bool {
-        match self.hovered_index(now) {
-            Some(i) => {
-                self.begin_leaving(i, now);
-                true
-            }
-            None => false,
-        }
     }
 }
 
@@ -605,7 +626,7 @@ mod tests {
         s.pointer_move(1000, 1000, p);
         assert!(s.press(1000, 1000, p));
         assert_eq!(
-            s.release(1100, Point::new(p.x + 2.0, p.y + 1.0)),
+            s.release(1100, 1100, Point::new(p.x + 2.0, p.y + 1.0)),
             vec![Effect::Open(id)]
         );
         assert_eq!(s.views(1200)[0].card, card_rect(0), "stays until dismissed");
@@ -626,7 +647,7 @@ mod tests {
             let p = center(s.views(1000)[0].buttons[slot].1);
             s.pointer_move(1000, 1000, p);
             assert!(s.press(1000, 1000, p));
-            assert_eq!(s.release(1050, p), vec![want]);
+            assert_eq!(s.release(1050, 1050, p), vec![want]);
             assert_eq!(s.views(1300)[0].card, card_rect(0), "stays until dismissed");
             s.dismiss(id, 1050);
             assert!(
@@ -644,7 +665,7 @@ mod tests {
         let p = center(s.views(1000)[0].buttons[2].1);
         s.pointer_move(1000, 1000, p);
         s.press(1000, 1000, p);
-        assert!(s.release(1050, at(0, 100.0, 30.0)).is_empty());
+        assert!(s.release(1050, 1050, at(0, 100.0, 30.0)).is_empty());
         assert_eq!(s.views(1300)[0].card, card_rect(0));
     }
 
@@ -652,7 +673,7 @@ mod tests {
     fn a_press_outside_every_card_is_not_taken() {
         let (mut s, _) = one();
         assert!(!s.press(10, 10, Point::new(1.0, 1.0)));
-        assert!(s.release(20, Point::new(1.0, 1.0)).is_empty());
+        assert!(s.release(20, 20, Point::new(1.0, 1.0)).is_empty());
     }
 
     #[test]
@@ -676,7 +697,7 @@ mod tests {
                 .is_empty()
         );
         assert!(
-            s.release(1040, Point::new(p.x - 50.0, p.y + 60.0))
+            s.release(1040, 1040, Point::new(p.x - 50.0, p.y + 60.0))
                 .is_empty()
         );
         assert_eq!(s.views(1100)[0].card, card_rect(0));
@@ -694,7 +715,7 @@ mod tests {
         // The card follows the pointer.
         assert_eq!(s.views(2500)[0].card.x, card_rect(0).x + 40.0);
         assert!(
-            s.release(3000, Point::new(p.x + 40.0, p.y + 3.0))
+            s.release(3000, 3000, Point::new(p.x + 40.0, p.y + 3.0))
                 .is_empty()
         );
         assert_eq!(s.views(3000)[0].card, card_rect(0));
@@ -703,7 +724,7 @@ mod tests {
         s.press(3100, 3100, p);
         s.pointer_move(3600, 3600, Point::new(p.x + 50.0, p.y));
         s.pointer_move(4100, 4100, Point::new(p.x + 90.0, p.y));
-        s.release(4200, Point::new(p.x + 90.0, p.y));
+        s.release(4200, 4200, Point::new(p.x + 90.0, p.y));
         // It carries on from where the swipe left it.
         assert_eq!(s.views(4200)[0].card.x, card_rect(0).x + 90.0);
         assert_eq!(s.tick(4200 + SLIDE_MS), vec![Effect::Gone(id)]);
@@ -719,7 +740,7 @@ mod tests {
         s.pointer_move(1010, 1010, Point::new(p.x + 10.0, p.y));
         s.pointer_move(1030, 1030, Point::new(p.x + 30.0, p.y));
         // 20 px in 20 ms: 1 px/ms.
-        s.release(1040, Point::new(p.x + 30.0, p.y));
+        s.release(1040, 1040, Point::new(p.x + 30.0, p.y));
         assert_eq!(s.tick(1040 + SLIDE_MS), vec![Effect::Gone(id)]);
     }
 
@@ -732,7 +753,7 @@ mod tests {
         s.press(1000, 1000, p);
         s.pointer_move(1005, 1000, Point::new(p.x + 10.0, p.y));
         s.pointer_move(1006, 1000, Point::new(p.x + 30.0, p.y));
-        s.release(1007, Point::new(p.x + 30.0, p.y));
+        s.release(1007, 1007, Point::new(p.x + 30.0, p.y));
         assert_eq!(s.tick(1007 + SLIDE_MS), vec![Effect::Gone(id)]);
     }
 
@@ -753,20 +774,6 @@ mod tests {
         assert!(!swipe_dismisses(23.9, 5.0));
         assert!(swipe_dismisses(24.0, 0.5));
         assert!(!swipe_dismisses(60.0, 0.49));
-    }
-
-    #[test]
-    fn escape_dismisses_the_hovered_card_only() {
-        let mut s = Stack::new();
-        let (a, _) = s.add(0);
-        let (b, _) = s.add(0);
-        s.tick(1000);
-        assert!(!s.escape(1000));
-        s.pointer_move(1000, 1000, at(1, 20.0, 20.0));
-        assert!(s.escape(1000));
-        assert_eq!(s.tick(1000 + SLIDE_MS), vec![Effect::Gone(b)]);
-        assert_eq!(s.views(1300)[0].id, a);
-        assert_eq!(s.views(1300)[0].card, card_rect(0));
     }
 
     #[test]
@@ -813,7 +820,7 @@ mod tests {
         s.add(1100);
         s.add(1200);
         s.add(1300);
-        assert!(s.release(1400, p).is_empty());
+        assert!(s.release(1400, 1400, p).is_empty());
     }
 
     /// Two cards, both settled; the pointer rests on the card in `slot`.
@@ -856,7 +863,7 @@ mod tests {
         s.dismiss(a, 2200);
         s.tick(2200 + SLIDE_MS);
         assert_eq!(s.views(2500)[0].card, card_rect(1));
-        s.release(2600, at(1, 100.0, 30.0));
+        s.release(2600, 2600, at(1, 100.0, 30.0));
         s.pointer_leave(2600);
         s.tick(2600);
         let v = s.views(2600);
@@ -901,9 +908,47 @@ mod tests {
         s.press(1000, 1000, p);
         s.pointer_move(1010, 1010, Point::new(p.x + 10.0, p.y));
         s.pointer_move(1040, 1040, Point::new(p.x + 40.0, p.y));
-        s.release(3000, Point::new(p.x + 40.0, p.y));
+        s.release(3000, 3000, Point::new(p.x + 40.0, p.y));
         assert_eq!(s.views(3000)[0].card, card_rect(0));
         s.tick(3000 + SLIDE_MS);
         assert_eq!(s.len(), 1);
+    }
+
+    #[test]
+    fn a_card_that_appears_under_a_resting_pointer_is_not_hovered_and_expires() {
+        let mut s = Stack::new();
+        s.pointer_enter(at(0, 100.0, 30.0));
+        s.add(0);
+        s.tick(1000);
+        assert!(!s.views(1000)[0].hovered);
+        s.tick(SHOW_MS);
+        s.tick(SHOW_MS + SLIDE_MS);
+        assert_eq!(s.len(), 0);
+    }
+
+    #[test]
+    fn moving_the_pointer_makes_the_card_under_it_hovered() {
+        let mut s = Stack::new();
+        s.pointer_enter(at(0, 100.0, 30.0));
+        s.add(0);
+        s.tick(1000);
+        s.pointer_move(1000, 1000, at(0, 101.0, 30.0));
+        assert!(s.views(1000)[0].hovered);
+    }
+
+    #[test]
+    fn forgetting_the_pointer_unhovers_cards_and_drops_a_held_press() {
+        let (mut s, _) = one();
+        s.tick(1000);
+        let p = at(0, 100.0, 30.0);
+        s.pointer_move(1000, 1000, p);
+        assert!(s.press(1000, 1000, p));
+        s.forget_pointer();
+        assert!(!s.views(1100)[0].hovered);
+        assert!(s.release(1100, 1100, p).is_empty(), "the press is gone");
+        // Back at the same place without moving: still not hovered.
+        s.pointer_enter(p);
+        assert!(!s.views(1200)[0].hovered);
+        assert!(s.next_wake(1200).is_some(), "the card runs out its time");
     }
 }

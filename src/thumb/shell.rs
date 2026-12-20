@@ -46,6 +46,12 @@ pub struct Config {
     pub notifier: Arc<dyn Notifier>,
 }
 
+/// How many times in a row the compositor may close a screen's surface before the thumbnails there are given up.
+const MAX_REFUSALS: u32 = 3;
+
+/// How many times a pin is opened again after its screen went away.
+const MAX_REOPENS: u8 = 3;
+
 /// How long a performed drop may wait for the app to say it has the data.
 const DROP_LIMIT: std::time::Duration = std::time::Duration::from_secs(30);
 
@@ -277,7 +283,7 @@ impl Shell {
                 }
             }
         }
-        if self.retry || self.pins.iter().any(|p| p.dirty) {
+        if self.retry || self.pins.iter().any(|p| p.dirty || p.keyboard_pending()) {
             sooner(16);
         }
         if !self.drags.is_empty() {
@@ -445,20 +451,19 @@ impl Shell {
                 } => {
                     self.cursor_serial = serial;
                     self.focus = self.focus_of(&surface);
+                    self.set_cursor(Kind::Arrow);
+                    self.pointer = Point::new(x, y);
                     if let Some(Focus::Thumbs(name)) = &self.focus
                         && let Some(s) = self.screens.iter_mut().find(|s| &s.name == name)
                     {
-                        s.want_keyboard(true);
+                        s.stack.pointer_enter(self.pointer);
                     }
-                    self.set_cursor(Kind::Arrow);
-                    self.motion(now, now, Point::new(x, y));
                 }
                 Input::Leave => {
                     if let Some(Focus::Thumbs(name)) = self.focus.take()
                         && let Some(s) = self.screens.iter_mut().find(|s| s.name == name)
                     {
                         s.stack.pointer_leave(now);
-                        s.want_keyboard(false);
                     }
                     self.focus = None;
                 }
@@ -480,7 +485,7 @@ impl Shell {
                     key: Some(Key::Escape),
                     pressed: true,
                     ..
-                } => self.escape(now),
+                } => self.escape(),
                 _ => {}
             }
         }
@@ -543,7 +548,7 @@ impl Shell {
                         s.stack.press(now, at, p);
                         Vec::new()
                     }
-                    Some(s) => s.stack.release(now, p),
+                    Some(s) => s.stack.release(now, at, p),
                     None => return,
                 };
                 self.apply(&name, effects);
@@ -562,11 +567,13 @@ impl Shell {
                 if !model.contains(p) {
                     return;
                 }
+                let grab = Point::new(p.x - model.pos.x, p.y - model.pos.y);
                 if w.double.press(now, p) {
                     self.close_pin(id);
                     return;
                 }
-                w.grab = Some(Point::new(p.x - model.pos.x, p.y - model.pos.y));
+                w.grab = Some(grab);
+                w.take_keyboard();
             }
             None => {}
         }
@@ -587,13 +594,7 @@ impl Shell {
         }
     }
 
-    fn escape(&mut self, now: u64) {
-        // A hovered card goes first.
-        for s in &mut self.screens {
-            if s.stack.escape(now) {
-                return;
-            }
-        }
+    fn escape(&mut self) {
         let keyboard = self.keyboard.clone();
         let target = self
             .pins
@@ -606,6 +607,51 @@ impl Shell {
             .map(|p| p.id);
         if let Some(id) = target {
             self.close_pin(id);
+        }
+    }
+
+    /// The compositor closed a pin's surface, as it does when the screen goes away: the picture opens again on a
+    /// screen that is left, centered, a few times at most.
+    fn reopen_pin(&mut self, id: usize) {
+        let Some(i) = self.pins.iter().position(|p| p.id == id) else {
+            return;
+        };
+        let pin = self.pins.remove(i);
+        if self.focus == Some(Focus::Pin(id)) {
+            self.focus = None;
+        }
+        let (scale, reopened) = (pin.scale(), pin.reopened + 1);
+        let source = pin.into_source(&mut self.state);
+        let Some((output, name)) = self
+            .state
+            .outputs
+            .first()
+            .map(|o| (o.wl.clone(), o.name.clone().unwrap_or_default()))
+        else {
+            log("pin closed: no screen left");
+            return;
+        };
+        if reopened > MAX_REOPENS {
+            log("pin closed: the compositor keeps closing it");
+            return;
+        }
+        let new_id = self.next_id;
+        self.next_id += 1;
+        match PinWindow::create(
+            &mut self.state,
+            &self.qh,
+            new_id,
+            &name,
+            Some(&output),
+            scale,
+            source,
+        ) {
+            Ok(mut w) => {
+                w.reopened = reopened;
+                self.pins.push(w);
+                log("pin moved to another screen");
+            }
+            Err(e) => log(&format!("pin closed: {e}")),
         }
     }
 
@@ -872,7 +918,10 @@ impl Shell {
         let mut i = 0;
         while i < self.drags.len() {
             let how = self.drags[i].payload.outcome();
-            if how == Outcome::Performed && self.drags[i].performed.is_none() {
+            // "Dropped" can arrive in the same read as "performed"; either way the card has done its job.
+            if matches!(how, Outcome::Performed | Outcome::Dropped)
+                && self.drags[i].performed.is_none()
+            {
                 // The card has done its job; the transfer goes on until the app says it has the data.
                 self.drags[i].performed = Some(Instant::now());
                 let (screen, card) = (self.drags[i].screen.clone(), self.drags[i].card);
@@ -920,6 +969,18 @@ impl Shell {
             for k in 0..self.screens.len() {
                 if self.screens[k].closed(&self.state) {
                     self.screens[k].hide(&mut self.state);
+                    self.screens[k].refusals += 1;
+                    if self.screens[k].refusals > MAX_REFUSALS {
+                        // The compositor keeps closing it: give up on this screen rather than ask forever.
+                        let n = self.screens[k].give_up();
+                        log(&format!(
+                            "the compositor refuses the thumbnails here; {n} dropped"
+                        ));
+                        for _ in 0..n {
+                            self.lose_card();
+                        }
+                        continue;
+                    }
                 }
                 if !self.screens[k].stack.is_empty() && !self.screens[k].is_shown() {
                     let id = self.next_id;
@@ -947,7 +1008,14 @@ impl Shell {
             }
         }
         self.screens.retain(|s| !s.stack.is_empty());
+        if let Some(Focus::Thumbs(name)) = &self.focus
+            && !self.screens.iter().any(|s| &s.name == name && s.is_shown())
+        {
+            self.focus = None;
+        }
         for k in 0..self.pins.len() {
+            let granted = self.keyboard.as_ref() == Some(&self.pins[k].surface_id());
+            self.pins[k].settle_keyboard(granted);
             self.pins[k].configured(&self.state, &self.qh);
             if !self.pins[k].draw(&self.state, &self.qh, &self.theme) {
                 self.retry = true;
@@ -960,7 +1028,7 @@ impl Shell {
             .map(|p| p.id)
             .collect();
         for id in closed {
-            self.close_pin(id);
+            self.reopen_pin(id);
         }
     }
 
