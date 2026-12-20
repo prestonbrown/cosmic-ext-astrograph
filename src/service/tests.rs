@@ -57,7 +57,7 @@ pub(crate) fn screen(name: &str, w: u32, h: u32, scale: f64) -> capture::Screen 
 }
 
 /// An Argb8888 window picture, 2 x 2: red, half green, clear, blue (straight alpha stored premultiplied).
-fn window_picture() -> Picture {
+pub(crate) fn window_picture() -> Picture {
     // Premultiplied: half-transparent green (0, 255, 0, 128) is stored as (0, 128, 0, 128).
     let px: [[u8; 4]; 4] = [
         [0, 0, 255, 255],
@@ -128,6 +128,9 @@ struct FakeScreens {
     fail: Option<capture::Error>,
     gate: Option<Arc<Gate>>,
     pointer_asked: Arc<Mutex<Vec<bool>>>,
+    origins: Vec<(f64, f64)>,
+    /// The screen of the focused window, whose picture is `window_picture()`.
+    window_on: Option<&'static str>,
 }
 
 impl ScreenSource for FakeScreens {
@@ -146,8 +149,36 @@ impl ScreenSource for FakeScreens {
         Ok(self
             .screens
             .iter()
-            .map(|(n, w, h, s)| (n.to_string(), Ok(screen(n, *w, *h, *s))))
+            .enumerate()
+            .map(|(i, (n, w, h, s))| {
+                let mut one = screen(n, *w, *h, *s);
+                let (x, y) = self.origins.get(i).copied().unwrap_or((0.0, 0.0));
+                one.logical.x = x;
+                one.logical.y = y;
+                (n.to_string(), Ok(one))
+            })
             .collect())
+    }
+    fn active_window(
+        &mut self,
+        pointer: bool,
+    ) -> Result<Option<capture::ActiveWindow>, capture::Error> {
+        self.pointer_asked.lock().unwrap().push(pointer);
+        self.events.lock().unwrap().push("capture window".into());
+        if let Some(e) = self.fail.clone() {
+            return Err(e);
+        }
+        Ok(self.window_on.map(|on| capture::ActiveWindow {
+            info: capture::WindowInfo {
+                id: capture::WindowId("w".into()),
+                screen: on.into(),
+                rect: Rect::new(10.0, 10.0, 2.0, 2.0),
+                active: true,
+            },
+            picture: window_picture(),
+            screen: Rect::new(0.0, 0.0, 6.0, 4.0),
+            scale: 1.0,
+        }))
     }
     fn active_screens(&mut self) -> capture::ActiveScreens {
         hints(self.active, self.last_active)
@@ -215,7 +246,7 @@ pub(crate) struct Rig {
     clipboard: Arc<FakeClipboard>,
     notices: Arc<Recorder>,
     selector: Option<Arc<FakeSelector>>,
-    pointer_asked: Arc<Mutex<Vec<bool>>>,
+    pub(crate) pointer_asked: Arc<Mutex<Vec<bool>>>,
     pub(crate) events: Events,
 }
 
@@ -230,6 +261,8 @@ pub(crate) struct Setup {
     pub(crate) selector: Option<FakeSelector>,
     pub(crate) clipboard_fails: bool,
     pub(crate) settings: Option<Settings>,
+    pub(crate) origins: Vec<(f64, f64)>,
+    pub(crate) window_on: Option<&'static str>,
 }
 
 pub(crate) fn rig(setup: Setup) -> Rig {
@@ -266,6 +299,8 @@ pub(crate) fn rig(setup: Setup) -> Rig {
             fail: setup.capture_error,
             gate: setup.gate,
             pointer_asked: pointer_asked.clone(),
+            origins: setup.origins,
+            window_on: setup.window_on,
         }),
         clipboard: clipboard.clone(),
         notifier: notices.clone(),
@@ -297,15 +332,15 @@ impl Rig {
         names
     }
 
-    fn file(&self, name: &str) -> Vec<u8> {
+    pub(crate) fn file(&self, name: &str) -> Vec<u8> {
         fs::read(self.dir.path().join("shots").join(name)).unwrap()
     }
 
-    fn notices(&self) -> Vec<(String, String)> {
+    pub(crate) fn notices(&self) -> Vec<(String, String)> {
         self.notices.0.lock().unwrap().clone()
     }
 
-    fn copies(&self) -> Vec<Vec<u8>> {
+    pub(crate) fn copies(&self) -> Vec<Vec<u8>> {
         self.clipboard.got.lock().unwrap().clone()
     }
 
@@ -318,7 +353,7 @@ impl Rig {
     }
 }
 
-fn decode(png_bytes: &[u8]) -> (u32, u32, png::ColorType, Vec<u8>) {
+pub(crate) fn decode(png_bytes: &[u8]) -> (u32, u32, png::ColorType, Vec<u8>) {
     let mut reader = png::Decoder::new(io::Cursor::new(png_bytes))
         .read_info()
         .unwrap();
@@ -328,7 +363,7 @@ fn decode(png_bytes: &[u8]) -> (u32, u32, png::ColorType, Vec<u8>) {
     (info.width, info.height, info.color_type, buf)
 }
 
-fn expected_rgb(x0: u32, y0: u32, w: u32, h: u32) -> Vec<u8> {
+pub(crate) fn expected_rgb(x0: u32, y0: u32, w: u32, h: u32) -> Vec<u8> {
     let mut out = Vec::new();
     for y in y0..y0 + h {
         for x in x0..x0 + w {

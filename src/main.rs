@@ -3,6 +3,8 @@
 //!   serve                       the resident service (started on demand or at login)
 //!   region | window             open the selection; the same command again closes it
 //!   screen [NAME]               capture a whole screen
+//!   desktop [--copy]            every screen in one picture, at once
+//!   window --active [--copy]    the window with the focus, at once
 //!   cancel | status | quit
 //!   --version | --help
 //!   keys install [--replace] [--mac] | remove | status
@@ -12,7 +14,7 @@ use std::process::ExitCode;
 use cosmic_ext_astrograph::service::protocol::Request;
 use cosmic_ext_astrograph::{client, keys, serve};
 
-const USAGE: &str = "usage: cosmic-ext-astrograph serve | region | window | screen [NAME] | cancel | status | quit | keys install [--replace] [--mac] | keys remove | keys status | --version | --help";
+const USAGE: &str = "usage: cosmic-ext-astrograph serve | region | window | window --active [--copy] | screen [NAME] | desktop [--copy] | cancel | status | quit | keys install [--replace] [--mac] | keys remove | keys status | --version | --help";
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -21,6 +23,10 @@ fn main() -> ExitCode {
         ["serve"] => serve::run(),
         ["region"] => client::run(Request::Region),
         ["window"] => client::run(Request::Window),
+        ["desktop"] => client::run(Request::Desktop { copy: false }),
+        ["desktop", "--copy"] => client::run(Request::Desktop { copy: true }),
+        ["window", "--active"] => client::run(Request::ActiveWindow { copy: false }),
+        ["window", "--active", "--copy"] => client::run(Request::ActiveWindow { copy: true }),
         ["screen"] => client::run(Request::Screen(None)),
         ["screen", name] => client::run(Request::Screen(Some((*name).to_owned()))),
         ["--version" | "-V"] => {

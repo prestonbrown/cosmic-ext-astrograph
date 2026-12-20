@@ -6,7 +6,7 @@
 //! It makes a new connection when the old one is gone, and tells the service when the compositor stays away.
 
 use super::{Action, Config, Ended, Error, Finished, Host, Options, Overlay, Remembered, Request};
-use crate::capture::{self, ActiveScreens, Picture, ScreenResult};
+use crate::capture::{self, ActiveScreens, ActiveWindow, Picture, ScreenResult};
 use crate::keys;
 use crate::notify::Notifier;
 use crate::portal;
@@ -46,6 +46,10 @@ enum Task {
     },
     Active {
         reply: SyncSender<ActiveScreens>,
+    },
+    ActiveWindow {
+        pointer: bool,
+        reply: SyncSender<Result<Option<ActiveWindow>, capture::Error>>,
     },
 }
 
@@ -313,6 +317,16 @@ impl OverlaySelector {
             .unwrap_or(Err(capture::Error::Stopped))
     }
 
+    /// The focused window's contents, captured on the overlay's connection.
+    pub fn active_window(&self, pointer: bool) -> Result<Option<ActiveWindow>, capture::Error> {
+        let (reply, wait) = sync_channel(1);
+        if !self.send(Task::ActiveWindow { pointer, reply }) {
+            return Err(capture::Error::Stopped);
+        }
+        wait.recv_timeout(CAPTURE_WAIT)
+            .unwrap_or(Err(capture::Error::Stopped))
+    }
+
     /// The screens of the focused window now and of the one that last had focus.
     pub fn active_screens(&self) -> ActiveScreens {
         let (reply, wait) = sync_channel(1);
@@ -456,6 +470,9 @@ impl Worker {
             Task::Active { reply } => {
                 let _ = reply.send(self.active_screens());
             }
+            Task::ActiveWindow { pointer, reply } => {
+                let _ = reply.send(self.active_window(pointer));
+            }
         }
     }
 
@@ -471,6 +488,24 @@ impl Worker {
             .expect("connected")
             .capturer()
             .screens(pointer);
+        if let Err(e) = &result {
+            self.drop_if_broken(e);
+        }
+        result
+    }
+
+    fn active_window(&mut self, pointer: bool) -> Result<Option<ActiveWindow>, capture::Error> {
+        if !self.connect() {
+            return Err(capture::Error::Connect(
+                "no connection to the compositor".into(),
+            ));
+        }
+        let result = self
+            .overlay
+            .as_mut()
+            .expect("connected")
+            .capturer()
+            .active_window(pointer);
         if let Err(e) = &result {
             self.drop_if_broken(e);
         }

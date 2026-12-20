@@ -4,7 +4,7 @@
 
 use std::sync::Arc;
 
-use crate::capture::{ActiveScreens, Error, ScreenResult};
+use crate::capture::{ActiveScreens, ActiveWindow, Error, ScreenResult};
 use crate::overlay::OverlaySelector;
 
 use super::ScreenSource;
@@ -26,5 +26,9 @@ impl ScreenSource for LiveScreens {
 
     fn active_screens(&mut self) -> ActiveScreens {
         self.overlay.active_screens()
+    }
+
+    fn active_window(&mut self, pointer: bool) -> Result<Option<ActiveWindow>, Error> {
+        self.overlay.active_window(pointer)
     }
 }
