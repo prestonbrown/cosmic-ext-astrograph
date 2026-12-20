@@ -3,13 +3,14 @@
 
 use std::collections::HashMap;
 use std::path::PathBuf;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use super::chrome;
 use super::constrain;
 use super::history::History;
 use super::hit::{self, Handle};
-use super::io::{self, FileStamp, Picture, SaveError};
+use super::io::{FileStamp, Picture};
 use super::keys::{self, Cmd, Key, Mods, Tool};
 use super::marks::{Doc, LINE_HEIGHT_FACTOR, Pt, Rect, RedactStyle, Shape, Style};
 use super::render::{self, View};
@@ -73,17 +74,6 @@ struct Editing {
     edit: TextEdit,
 }
 
-/// What the last save did, for the words the window shows.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct SaveOutcome {
-    /// The picture that was opened is still on disk as it was, so what lies under a redaction is still in it.
-    pub original_kept: bool,
-    /// The file replaced has other names, which still lead to the old picture.
-    pub other_names: bool,
-    /// The opened file itself was replaced.
-    pub replaced_original: bool,
-}
-
 pub struct Session {
     pub path: PathBuf,
     /// The file that was opened. Saving to another name leaves it as it was.
@@ -94,7 +84,7 @@ pub struct Session {
     /// The button that began the drag, and the last pointer position in viewport pixels.
     drag_button: Button,
     pointer: (f32, f32),
-    pic: Picture,
+    pic: Arc<Picture>,
     pub doc: Doc,
     history: History,
     saved: Doc,
@@ -132,7 +122,7 @@ impl Session {
             logical: (1.0, 1.0),
             dpr: 1.0,
             fit_margin: FIT_MARGIN,
-            pic,
+            pic: Arc::new(pic),
             doc: Doc::default(),
             history: History::default(),
             saved: Doc::default(),
@@ -703,98 +693,6 @@ impl Session {
 
     // ---- result ----
 
-    /// The picture as it would be saved.
-    pub fn export(&self) -> Picture {
-        render::export(&self.pic, &self.doc, &self.font)
-    }
-
-    /// Encodes the result in the original's format, for saving.
-    pub fn encoded(&self) -> std::io::Result<Vec<u8>> {
-        io::encode(&self.export())
-    }
-
-    /// The result as a PNG for the clipboard.
-    pub fn png(&self) -> std::io::Result<Vec<u8>> {
-        let mut out = self.export();
-        out.format = io::Format::Png;
-        io::encode(&out)
-    }
-
-    /// What the last save did.
-    pub fn outcome(&self) -> SaveOutcome {
-        self.outcome
-    }
-
-    /// Writes the result over the file it came from, or to `to`. A picture of a format that is not written back
-    /// goes to a new PNG beside it. `to` must be a new name unless it is the opened file: see
-    /// [`Session::save_replacing`]. On success the session holds the saved pixels and no marks: nothing of what
-    /// lay under a redaction is kept.
-    pub fn save(&mut self, to: Option<PathBuf>) -> Result<PathBuf, SaveError> {
-        self.save_with(to, false)
-    }
-
-    /// Like [`Session::save`] to `to`, replacing a different file of that name.
-    pub fn save_replacing(&mut self, to: PathBuf) -> Result<PathBuf, SaveError> {
-        self.save_with(Some(to), true)
-    }
-
-    fn save_with(
-        &mut self,
-        to: Option<PathBuf>,
-        replace_other: bool,
-    ) -> Result<PathBuf, SaveError> {
-        self.finish_drag();
-        self.finish_text();
-        let mut result = self.export();
-        let (target, format) = match &to {
-            Some(p) => (p.clone(), io::format_for_name(p).ok_or(SaveError::BadName)?),
-            None if self.pic.format == io::Format::Other => (
-                io::unused_png_name(&self.path, |p| p.symlink_metadata().is_ok()),
-                io::Format::Png,
-            ),
-            None => (self.path.clone(), self.pic.format),
-        };
-        // A profile is written in the file's own way; across PNG and JPEG it is dropped.
-        if (result.format == io::Format::Jpeg) != (format == io::Format::Jpeg) {
-            result.color_chunks.clear();
-        }
-        result.format = format;
-        let bytes = io::encode(&result).map_err(|e| SaveError::Other(e.to_string()))?;
-
-        let in_place = to.is_none() && self.pic.format != io::Format::Other
-            || to.as_ref().is_some_and(|p| io::same_file(p, &self.path));
-        let mut other_names = false;
-        if in_place {
-            if !target.exists() {
-                return Err(SaveError::Vanished);
-            }
-            if FileStamp::of(&target) != self.stamp {
-                return Err(SaveError::Changed);
-            }
-            other_names = io::has_other_names(&target);
-            io::save_over(&target, &bytes, true)?;
-        } else if replace_other && target.exists() {
-            io::save_over(&target, &bytes, false)?;
-        } else {
-            io::save_new(&target, &bytes)?;
-        }
-        self.outcome = SaveOutcome {
-            original_kept: !io::same_file(&target, &self.original),
-            other_names,
-            replaced_original: io::same_file(&target, &self.original),
-        };
-        self.pic = result;
-        self.doc = Doc::default();
-        self.saved = Doc::default();
-        self.history = History::default();
-        self.selected = None;
-        self.display.reset();
-        self.viewport.fit(self.pic.width, self.pic.height);
-        self.stamp = FileStamp::of(&target);
-        self.path = target.clone();
-        Ok(target)
-    }
-
     /// True when the marks include a redaction.
     pub fn has_redaction(&self) -> bool {
         self.doc
@@ -834,6 +732,10 @@ impl Session {
         (w, h, out)
     }
 }
+
+#[path = "session_saving.rs"]
+mod saving;
+pub use saving::{RenderJob, SaveDone, SaveJob, SaveOutcome, Saved};
 
 #[cfg(test)]
 #[path = "session_tests.rs"]

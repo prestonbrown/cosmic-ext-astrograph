@@ -10,9 +10,11 @@ pub mod hit;
 pub mod io;
 pub mod keys;
 pub mod marks;
+pub mod notes;
 pub mod render;
 pub mod session;
 pub mod textedit;
+pub mod thumbnails;
 pub mod view;
 
 pub use history::History;

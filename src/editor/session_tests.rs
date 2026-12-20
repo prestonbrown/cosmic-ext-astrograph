@@ -1,5 +1,5 @@
 use super::*;
-use crate::editor::io::Format;
+use crate::editor::io::{self, Format, SaveError};
 
 const NONE: Mods = Mods {
     ctrl: false,

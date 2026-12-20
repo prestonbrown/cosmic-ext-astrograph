@@ -88,6 +88,155 @@ struct State {
     wlr: Option<wlr::Manager>,
     transfers: Option<Transfers>,
     cancelled: bool,
+    /// Reading the clipboard instead of serving it: offers are kept and their types recorded.
+    reading: bool,
+    selection: Option<Selection>,
+    /// (protocol id of an offer, a type it offers)
+    mimes: Vec<(u32, String)>,
+}
+
+/// The clipboard's current offer, from whichever protocol is in use.
+enum Selection {
+    Ext(ext::Offer),
+    Wlr(wlr::Offer),
+}
+
+impl Selection {
+    fn id(&self) -> u32 {
+        use wayland_client::Proxy;
+        match self {
+            Selection::Ext(o) => o.id().protocol_id(),
+            Selection::Wlr(o) => o.id().protocol_id(),
+        }
+    }
+
+    fn receive(&self, fd: std::os::fd::BorrowedFd<'_>) {
+        match self {
+            Selection::Ext(o) => o.receive(MIME.to_owned(), fd),
+            Selection::Wlr(o) => o.receive(MIME.to_owned(), fd),
+        }
+    }
+}
+
+/// How long reading the clipboard's current picture may take.
+const READ_TIME: Duration = Duration::from_secs(3);
+/// The largest picture read back.
+const READ_LIMIT: usize = 256 << 20;
+
+/// Reads from `fd` until the other end closes it, within `READ_TIME`. `None` on timeout, error or too much data.
+fn read_all(fd: std::os::fd::OwnedFd) -> Option<Vec<u8>> {
+    let deadline = Instant::now() + READ_TIME;
+    let mut file = std::fs::File::from(fd);
+    let mut out = Vec::new();
+    let mut buf = [0u8; 65536];
+    loop {
+        let left = deadline.checked_duration_since(Instant::now())?;
+        let mut p = libc::pollfd {
+            fd: file.as_raw_fd(),
+            events: libc::POLLIN,
+            revents: 0,
+        };
+        let n = unsafe { libc::poll(&mut p, 1, left.as_millis().min(i32::MAX as u128) as i32) };
+        if n <= 0 {
+            return None;
+        }
+        match std::io::Read::read(&mut file, &mut buf) {
+            Ok(0) => return Some(out),
+            Ok(n) => {
+                out.extend_from_slice(&buf[..n]);
+                if out.len() > READ_LIMIT {
+                    return None;
+                }
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
+            Err(_) => return None,
+        }
+    }
+}
+
+impl Clipboard {
+    /// Empties the clipboard if it holds a picture for which `is_ours` says yes (it is given the PNG bytes).
+    /// Returns whether it was emptied. Anything else the user copied is left alone.
+    pub fn clear_if(&self, is_ours: impl Fn(&[u8]) -> bool) -> Result<bool, String> {
+        let conn = Connection::connect_to_env().map_err(|e| format!("no compositor: {e}"))?;
+        let mut queue = conn.new_event_queue();
+        let qh = queue.handle();
+        conn.display().get_registry(&qh, ());
+        let mut state = State {
+            reading: true,
+            ..State::default()
+        };
+        let roundtrip = |queue: &mut wayland_client::EventQueue<State>, state: &mut State| {
+            queue
+                .roundtrip(state)
+                .map_err(|e| format!("compositor connection: {e}"))
+        };
+        roundtrip(&mut queue, &mut state)?;
+        let seat = state.seat.clone().ok_or("the compositor has no seat")?;
+        let ext = state
+            .ext
+            .clone()
+            .filter(|_| self.only != Some(Protocol::Wlr));
+        let wlr = state
+            .wlr
+            .clone()
+            .filter(|_| self.only != Some(Protocol::Ext));
+        enum Device {
+            Ext(ext::Device),
+            Wlr(wlr::Device),
+        }
+        let device = match (ext, wlr) {
+            (Some(m), _) => Device::Ext(ext::watch(&m, &seat, &qh)),
+            (None, Some(m)) => Device::Wlr(wlr::watch(&m, &seat, &qh)),
+            (None, None) => {
+                return Err(
+                    "the compositor offers neither ext-data-control nor wlr-data-control".into(),
+                );
+            }
+        };
+        roundtrip(&mut queue, &mut state)?;
+        roundtrip(&mut queue, &mut state)?;
+        let result = (|| {
+            let Some(selection) = state.selection.take() else {
+                return Ok(false);
+            };
+            if !state
+                .mimes
+                .iter()
+                .any(|(id, mime)| *id == selection.id() && mime == MIME)
+            {
+                return Ok(false);
+            }
+            let mut fds = [0 as libc::c_int; 2];
+            if unsafe { libc::pipe2(fds.as_mut_ptr(), libc::O_CLOEXEC) } != 0 {
+                return Err("cannot make a pipe".to_string());
+            }
+            use std::os::fd::{FromRawFd, OwnedFd};
+            let (read, write) =
+                unsafe { (OwnedFd::from_raw_fd(fds[0]), OwnedFd::from_raw_fd(fds[1])) };
+            selection.receive(std::os::fd::AsFd::as_fd(&write));
+            queue.flush().map_err(|e| e.to_string())?;
+            drop(write);
+            let Some(bytes) = read_all(read) else {
+                return Ok(false);
+            };
+            if !is_ours(&bytes) {
+                return Ok(false);
+            }
+            match &device {
+                Device::Ext(d) => d.set_selection(None),
+                Device::Wlr(d) => d.set_selection(None),
+            }
+            roundtrip(&mut queue, &mut state)?;
+            Ok(true)
+        })();
+        match &device {
+            Device::Ext(d) => d.destroy(),
+            Device::Wlr(d) => d.destroy(),
+        }
+        let _ = queue.flush();
+        result
+    }
 }
 
 impl Dispatch<wl_registry::WlRegistry, ()> for State {
@@ -129,7 +278,7 @@ impl Dispatch<wl_seat::WlSeat, ()> for State {
 
 /// The two protocols have the same requests and events under different names. This writes the handlers once.
 macro_rules! protocol {
-    ($m:ident, $client:path, $mgr:ident, $dev:ident, $src:ident, $off:ident, $Mgr:ident, $Dev:ident, $Src:ident, $Off:ident) => {
+    ($m:ident, $client:path, $mgr:ident, $dev:ident, $src:ident, $off:ident, $Mgr:ident, $Dev:ident, $Src:ident, $Off:ident, $Var:ident) => {
         mod $m {
             use super::State;
             use std::time::Instant;
@@ -144,6 +293,15 @@ macro_rules! protocol {
             pub struct Offered {
                 pub device: Device,
                 pub source: Source,
+            }
+
+            /// A device that reports the clipboard's current offer, to read it.
+            pub fn watch(
+                manager: &Manager,
+                seat: &wayland_client::protocol::wl_seat::WlSeat,
+                qh: &QueueHandle<State>,
+            ) -> Device {
+                manager.get_data_device(seat, qh, ())
             }
 
             /// Creates the source for `State.transfers`' bytes and makes it the clipboard.
@@ -174,16 +332,21 @@ macro_rules! protocol {
 
             impl Dispatch<Device, ()> for State {
                 fn event(
-                    _: &mut Self,
+                    state: &mut Self,
                     _: &Device,
                     event: $dev::Event,
                     _: &(),
                     _: &Connection,
                     _: &QueueHandle<Self>,
                 ) {
-                    // Offers other clients make are never read; freeing them keeps the compositor's list short.
-                    if let $dev::Event::DataOffer { id } = event {
-                        id.destroy();
+                    match event {
+                        // Offers other clients make are never read while serving; freeing them keeps the
+                        // compositor's list short.
+                        $dev::Event::DataOffer { id } if !state.reading => id.destroy(),
+                        $dev::Event::Selection { id } if state.reading => {
+                            state.selection = id.map(super::Selection::$Var);
+                        }
+                        _ => {}
                     }
                 }
 
@@ -194,13 +357,19 @@ macro_rules! protocol {
 
             impl Dispatch<Offer, ()> for State {
                 fn event(
-                    _: &mut Self,
-                    _: &Offer,
-                    _: $off::Event,
+                    state: &mut Self,
+                    offer: &Offer,
+                    event: $off::Event,
                     _: &(),
                     _: &Connection,
                     _: &QueueHandle<Self>,
                 ) {
+                    use wayland_client::Proxy;
+                    if let $off::Event::Offer { mime_type } = event
+                        && state.reading
+                    {
+                        state.mimes.push((offer.id().protocol_id(), mime_type));
+                    }
                 }
             }
 
@@ -238,7 +407,8 @@ protocol!(
     ExtDataControlManagerV1,
     ExtDataControlDeviceV1,
     ExtDataControlSourceV1,
-    ExtDataControlOfferV1
+    ExtDataControlOfferV1,
+    Ext
 );
 protocol!(
     wlr,
@@ -250,7 +420,8 @@ protocol!(
     ZwlrDataControlManagerV1,
     ZwlrDataControlDeviceV1,
     ZwlrDataControlSourceV1,
-    ZwlrDataControlOfferV1
+    ZwlrDataControlOfferV1,
+    Wlr
 );
 
 /// Keeps the objects alive while the thread runs.
