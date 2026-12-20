@@ -156,17 +156,17 @@ fn style_controls(s: &Session) -> Element<'_, Message> {
                 b.class(theme::Button::Standard)
             }
         };
-        col = col
-            .push(widget::text::caption("Redact"))
-            .push(
-                widget::row::with_capacity(8)
-                    .spacing(6)
-                    .push(pick("Solid", RedactStyle::Solid))
-                    .push(pick("Blocks", RedactStyle::Blocks)),
-            )
-            .push(widget::text::caption(
+        col = col.push(widget::text::caption("Redact")).push(
+            widget::row::with_capacity(8)
+                .spacing(6)
+                .push(pick("Solid", RedactStyle::Solid))
+                .push(pick("Blocks", RedactStyle::Blocks)),
+        );
+        if s.style.redact == RedactStyle::Blocks {
+            col = col.push(widget::text::caption(
                 "Blocks are random grays. Nothing underneath is used.",
             ));
+        }
     }
     if !(rel.color || rel.thickness || rel.text_size || rel.redact) {
         col = col.push(widget::text::caption("Pick a tool, or select a mark."));

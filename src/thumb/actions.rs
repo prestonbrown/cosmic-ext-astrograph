@@ -51,6 +51,11 @@ fn editor_program(over: Option<OsString>, own: io::Result<PathBuf>) -> io::Resul
     }
 }
 
+/// Whether the file at `path` is no longer the one `was` describes: replaced, rewritten or removed.
+pub fn replaced(path: &Path, was: Option<crate::editor::io::FileStamp>) -> bool {
+    crate::editor::io::FileStamp::of(path) != was
+}
+
 /// Starts the editor for `file` and leaves it running on its own.
 pub fn open_in_editor(file: &Path) -> io::Result<()> {
     let program = editor_program(
@@ -190,6 +195,28 @@ mod tests {
             .unwrap()
             .and_hms_opt(14, 5, 9)
             .unwrap()
+    }
+
+    #[test]
+    fn a_file_replaced_or_removed_is_no_longer_the_one_a_card_was_made_from() {
+        use crate::editor::io::FileStamp;
+        let d = tempfile::tempdir().unwrap();
+        let file = d.path().join("a.png");
+        fs::write(&file, b"old pixels").unwrap();
+        let stamp = FileStamp::of(&file);
+        assert!(!replaced(&file, stamp), "untouched");
+        // The editor writes a new file and renames it over the original.
+        let new = d.path().join("a.png.new");
+        fs::write(&new, b"redacted").unwrap();
+        fs::rename(&new, &file).unwrap();
+        assert!(replaced(&file, stamp), "replaced by rename");
+        let stamp = FileStamp::of(&file);
+        fs::write(&file, b"a longer rewrite in place").unwrap();
+        assert!(replaced(&file, stamp), "rewritten in place");
+        let stamp = FileStamp::of(&file);
+        fs::remove_file(&file).unwrap();
+        assert!(replaced(&file, stamp), "removed");
+        assert!(!replaced(&file, None), "a file that was never there stays absent");
     }
 
     #[test]
