@@ -1,7 +1,8 @@
 # Astrograph
 
 Screenshots for the COSMIC desktop. It takes a picture of a region, a window or a whole
-screen, saves it as a PNG and copies it to the clipboard.
+screen, saves it as a PNG and copies it to the clipboard. A small thumbnail appears after each
+picture, and a markup window lets you draw on it and black out parts.
 
 This is an early version (0.1.0). So far it has only been tested in a nested COSMIC
 compositor, not on a real desktop.
@@ -13,6 +14,41 @@ compositor, not on a real desktop.
 ![The Options panel: save folder, timer, pointer, remember last selection](docs/images/options.png)
 
 The pictures use a made-up window.
+
+## Thumbnail, pin and editor
+
+![The thumbnail in the bottom right corner, with Copy, Pin and Delete](docs/images/thumbnail.png)
+
+After a still is saved, a thumbnail of it slides in at the bottom right of that screen and goes
+away after 5 seconds.
+
+- **Hover** keeps it and shows Copy, Pin and Delete.
+- **Click** it to open the picture in the editor. The thumbnail goes.
+- **Drag** it into another app to drop the file there.
+- **Swipe** it to the right to dismiss it.
+- Up to three stack. Thumbnails are not in later captures.
+- If the file is replaced or removed while its thumbnail is up, the thumbnail goes.
+
+![A pin: the picture on top of other windows](docs/images/pin.png)
+
+**Pin** keeps the picture above other windows. Drag it to move it, scroll to resize it, and
+double-click to close it. Click it and press Esc to close it too.
+
+![The editor with a redaction, an arrow and a rectangle](docs/images/editor.png)
+
+The **editor** opens from a thumbnail, from `cosmic-ext-astrograph edit FILE`, or from "Open with" on
+a picture.
+
+- Tools: select, arrow, line, rectangle, ellipse, pen, highlighter, text, numbered step, redact, crop.
+- **Redact** paints solid blocks, or random gray blocks that use nothing from the picture.
+- Ctrl+Z and Ctrl+Shift+Z undo and redo. Ctrl+C copies, Ctrl+S saves over the original, and
+  Ctrl+Shift+S saves under another name.
+- Closing with unsaved marks asks to Save, Discard or Cancel.
+- A saved redaction replaces the pixels in the file. Nothing under it is kept.
+
+The service keeps a picture copied or saved in the editor on the clipboard after the editor
+closes. If the service is not running, the picture stays only while the editor is open. A save
+with a redaction then empties the clipboard if it still holds the original picture.
 
 ## What it does
 
@@ -62,7 +98,8 @@ just package                       # builds ../cosmic-ext-astrograph_<version>_a
 sudo apt install ../cosmic-ext-astrograph_*_amd64.deb
 ```
 
-`just build-release` builds only the binary, in `target/release/`. `just install` copies the
+`just build-release` builds the service and the editor window (`cosmic-ext-astrograph-editor`) in
+`target/release/`. `just install` copies the
 files under `/usr`. A package built on a newer distribution needs that distribution's C library
 (glibc); the release package is built on Ubuntu 24.04 for that reason.
 
@@ -173,8 +210,7 @@ Nothing on the network. The program talks to:
 
 ## Planned
 
-Markup of the saved picture (arrows, text, redaction), a thumbnail after the capture, and screen
-recording. None of it is in this version.
+Copy text from a picture and screen recording. Neither is in this version.
 
 ## Uninstall
 
@@ -196,7 +232,10 @@ program; `apt purge` removes it. Your pictures, settings and log stay where they
 - `tools/speed-gate.sh`: checks the time to the frozen selection and to a saved file at
   3440x1440 and 5120x2160 against the budgets in `docs/DESIGN.md`, in a nested compositor.
 - `tools/overlay-check.sh`, `tools/service-check.sh`, `tools/toolbar-check.sh`,
-  `tools/capture-check.sh`: end-to-end tests in a nested compositor.
+  `tools/capture-check.sh`, `tools/thumb-check.sh`, `tools/editor-check.sh`: end-to-end tests in a
+  nested compositor or virtual desktop.
+- `tools/join-check.sh`: capture, click the thumbnail, redact, save, close and paste, with the
+  service running, stopped and killed, with two editors, and with a deleted file.
 - `docs/DESIGN.md` covers the design, `docs/PLAN.md` the work items, and
   `docs/COSMIC-CHECKLIST.md` the checks that need a real COSMIC session.
 

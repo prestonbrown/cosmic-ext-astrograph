@@ -119,7 +119,9 @@ def setup():
                 f"ASTROGRAPH_EDITOR_TRACE=1 exec '{EDITOR}' \"$2\" 2>> '{V}/editor-'$$'.log'\n")
     os.chmod(WRAPPER, 0o755)
     open(STARTS, "w").close()
-    nest("bg", "notes", "python3", "-I", os.path.join(ROOT, "tools", "demo-window.py"))
+    # A smaller notes window for the README pictures sits whole on the screen, in the middle.
+    size = ["env", "DEMO_WIDTH=820", "DEMO_HEIGHT=540"] if SCENARIOS == ["shots"] else []
+    nest("bg", "notes", *size, "python3", "-I", os.path.join(ROOT, "tools", "demo-window.py"))
     time.sleep(3)
 
 
@@ -387,8 +389,42 @@ def scenario_gone():
     stop_service()
 
 
+def scenario_shots():
+    """The pictures for the README: thumbnail with its buttons, a pin, the editor with marks."""
+    print("== shots: pictures for the README", flush=True)
+    start_service()
+    capture()
+    time.sleep(0.8)
+    x, y = CARD_PICTURE
+    send(f"move {x - 3} {y - 3}", f"move {x} {y}", "wait 0.6")
+    shot("readme-thumbnail.png")
+    pin = (1684 + 8 + 70 + 32, 1064 - 8 - 14)
+    send(f"move {pin[0]} {pin[1]}", "wait 0.3", "down", "wait 0.05", "up", "move 300 300", "wait 1.5")
+    shot("readme-pin.png")
+    send("move 960 540", "wait 0.3", "down", "wait 0.04", "up", "wait 0.08", "down", "wait 0.04", "up", "wait 0.5")
+    time.sleep(5)
+    taken = capture()
+    # The notes window is not always where it started: its selected row, which is green, tells where it is.
+    found = probe("find", taken, 58, 125, 92, 8, 0, 0, W, H)
+    ox, oy = int(found[1]) - 148, int(found[2]) - 77
+    known = editors_started()
+    click_card()
+    ed = Editor(known)
+    ed.calibrate()
+    ed.redact((ox + 320, oy + 117), (ox + 750, oy + 169))
+    ed.calibrate()
+    marks = (("key a", (ox - 170, oy + 295), (ox + 15, oy + 133)), ("key r", (ox + 300, oy + 335), (ox + 700, oy + 377)))
+    for tool, a, b in marks:
+        (ax, ay), (bx, by) = ed.to_screen(a, (W, H)), ed.to_screen(b, (W, H))
+        send(tool, f"move {ax:.0f} {ay:.0f}", "down", f"move {(ax + bx) / 2:.0f} {(ay + by) / 2:.0f}", f"move {bx:.0f} {by:.0f}", "up", settle=0.3)
+    send("move 1700 120", "wait 0.5")
+    shot("readme-editor.png")
+    os.kill(ed.pid, 15)
+    stop_service()
+
+
 SCENARIO_FUNCS = {"card": scenario_card, "stopped": scenario_stopped, "killed": scenario_killed,
-                  "two": scenario_two, "gone": scenario_gone}
+                  "two": scenario_two, "gone": scenario_gone, "shots": scenario_shots}
 setup()
 try:
     for name in SCENARIOS:
