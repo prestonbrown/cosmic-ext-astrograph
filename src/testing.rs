@@ -21,21 +21,31 @@ pub fn is_session_socket(socket: &Path) -> bool {
     dir.parent() == Some(Path::new("/run/user")) && dir.starts_with("/run/user")
 }
 
+/// Why a test may not run against `display` (the value of `WAYLAND_DISPLAY`), or `None` when it may.
+pub fn refusal(display: Option<&str>, runtime_dir: &Path) -> Option<String> {
+    let Some(display) = display else {
+        return Some("WAYLAND_DISPLAY is not set: this test needs a nested compositor (run the tools/*-check.sh script for it)".into());
+    };
+    let socket = socket_of(display, runtime_dir);
+    is_session_socket(&socket).then(|| {
+        format!(
+            "refusing to run: WAYLAND_DISPLAY points at {}, which is a user session's own socket. Run the tools/*-check.sh \
+             script for this test; it starts a nested compositor.",
+            socket.display()
+        )
+    })
+}
+
 /// Panics unless `WAYLAND_DISPLAY` names a compositor that is not the user's session.
 pub fn require_private_compositor() {
-    let Some(display) = std::env::var_os("WAYLAND_DISPLAY") else {
-        panic!(
-            "WAYLAND_DISPLAY is not set: this test needs a nested compositor (run the tools/*-check.sh script for it)"
-        );
-    };
+    let display = std::env::var_os("WAYLAND_DISPLAY");
     let runtime = std::env::var_os("XDG_RUNTIME_DIR").unwrap_or_default();
-    let socket = socket_of(&display.to_string_lossy(), Path::new(&runtime));
-    assert!(
-        !is_session_socket(&socket),
-        "refusing to run: WAYLAND_DISPLAY points at {}, which is a user session's own socket. Run the tools/*-check.sh \
-         script for this test; it starts a nested compositor.",
-        socket.display()
-    );
+    if let Some(why) = refusal(
+        display.as_deref().map(|d| d.to_str().unwrap_or("")),
+        Path::new(&runtime),
+    ) {
+        panic!("{why}");
+    }
 }
 
 /// Panics when `WAYLAND_DISPLAY` is set at all, for tests that expect to find no compositor.
@@ -68,6 +78,17 @@ mod tests {
         )));
         assert!(!is_session_socket(Path::new("/tmp/asjoin/run/wayland-1")));
         assert!(!is_session_socket(Path::new("/run/user/wayland-1")));
+    }
+
+    #[test]
+    fn the_guard_trips_for_a_session_socket_and_for_no_socket_and_passes_a_nested_one() {
+        let live = Path::new("/run/user/1000");
+        let why = refusal(Some("wayland-1"), live).expect("the live session is refused");
+        assert!(why.contains("/run/user/1000/wayland-1"), "{why}");
+        assert!(refusal(Some("/run/user/1000/wayland-7"), Path::new("/tmp/n/run")).is_some());
+        assert!(refusal(None, live).is_some());
+        assert_eq!(refusal(Some("wayland-1"), Path::new("/tmp/n/run")), None);
+        assert_eq!(refusal(Some("/tmp/n/run/wayland-1"), live), None);
     }
 
     #[test]
