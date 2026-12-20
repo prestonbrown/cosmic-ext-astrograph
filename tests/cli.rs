@@ -360,7 +360,8 @@ fn keys_install_status_and_remove_work_on_scratch_files() {
     };
     let out = env.run(&["keys", "install"]);
     assert!(out.status.success(), "{}", text(&out.stderr));
-    let command = BIN.to_owned() + " region";
+    // The command names the program by its real path, whatever links lead to it.
+    let command = fs::canonicalize(BIN).unwrap().display().to_string() + " region";
     assert!(
         fs::read_to_string(shortcuts("custom"))
             .unwrap()
