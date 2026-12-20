@@ -7,6 +7,7 @@
 pub mod deliver;
 pub mod live;
 pub mod protocol;
+mod quick;
 pub mod selector;
 pub mod server;
 
@@ -39,6 +40,11 @@ pub trait ScreenSource: Send {
     fn screens(&mut self, pointer: bool) -> Result<Vec<ScreenResult>, capture::Error>;
     /// The screen that shows the focused window, if there is one, and the one that last did.
     fn active_screens(&mut self) -> capture::ActiveScreens;
+    /// The focused window's own contents, or `None` when no window has the focus.
+    fn active_window(
+        &mut self,
+        pointer: bool,
+    ) -> Result<Option<capture::ActiveWindow>, capture::Error>;
 }
 
 /// Everything the service touches, so tests can replace each part.
@@ -86,10 +92,18 @@ enum Job {
         reply: SyncSender<Reply>,
     },
     Select(Mode),
+    /// A capture of the desktop or the focused window, which happens at once.
+    Quick {
+        what: quick::What,
+        copy: bool,
+        reply: SyncSender<Reply>,
+    },
 }
 
 struct Shared {
     phase: Mutex<Phase>,
+    /// When the last desktop or active window request arrived, even one that was turned away.
+    last_quick: Mutex<Option<Instant>>,
     selector: Option<Arc<dyn Selector>>,
 }
 
@@ -103,6 +117,7 @@ impl Service {
     pub fn new(deps: Deps) -> Service {
         let shared = Arc::new(Shared {
             phase: Mutex::new(Phase::Idle),
+            last_quick: Mutex::new(None),
             selector: deps.selector.clone(),
         });
         let (jobs, queue) = mpsc::channel();
@@ -127,6 +142,7 @@ impl Service {
 
     /// Answers one request. `screen` returns when the picture is saved; the others return at once.
     pub fn handle(&self, request: Request) -> Reply {
+        let too_soon = quick::arrived(&self.shared.last_quick, &request);
         let screen_reply = {
             let mut phase = self.shared.phase.lock().unwrap();
             match &request {
@@ -170,6 +186,23 @@ impl Service {
                     *phase = Phase::Working;
                     let (reply, wait) = mpsc::sync_channel(1);
                     if self.jobs.send(Job::Screen { name, reply }).is_err() {
+                        *phase = Phase::Idle;
+                        return Reply::Error("the service is shutting down".into());
+                    }
+                    wait
+                }
+                Request::Desktop { .. } | Request::ActiveWindow { .. } if too_soon => {
+                    return Reply::Ok("ignored, pressed again too soon".into());
+                }
+                Request::Desktop { copy } | Request::ActiveWindow { copy } => {
+                    let what = if matches!(request, Request::Desktop { .. }) {
+                        quick::What::Desktop
+                    } else {
+                        quick::What::ActiveWindow
+                    };
+                    *phase = Phase::Working;
+                    let (reply, wait) = mpsc::sync_channel(1);
+                    if self.jobs.send(Job::Quick { what, copy, reply }).is_err() {
                         *phase = Phase::Idle;
                         return Reply::Error("the service is shutting down".into());
                     }
@@ -244,27 +277,63 @@ pub fn pick_screen(
             }
         }
     } else {
-        let by = |want: &Option<&str>, rule| want.and_then(wanted).map(|i| (i, rule));
-        by(&pointer, Rule::Pointer)
-            .or_else(|| by(&active.active.as_deref(), Rule::ActiveWindow))
-            .or_else(|| by(&active.last.as_deref(), Rule::LastActiveWindow))
-            .or_else(|| {
-                results
-                    .iter()
-                    .position(|(_, r)| r.is_ok())
-                    .map(|i| (i, Rule::FirstScreen))
-            })
-            .or(if results.is_empty() {
-                None
-            } else {
-                Some((0, Rule::FirstScreen))
-            })
-            .ok_or_else(|| "no screens".to_owned())?
+        let screens: Vec<(&str, bool)> = results
+            .iter()
+            .map(|(n, r)| (n.as_str(), r.is_ok()))
+            .collect();
+        default_screen(&screens, pointer, active).ok_or_else(|| "no screens".to_owned())?
     };
     match results.into_iter().nth(index).expect("index is in range") {
         (_, Ok(screen)) => Ok((screen, rule)),
         (n, Err(e)) => Err(format!("{n}: {}", describe_capture(&e))),
     }
+}
+
+/// The screen a thumbnail goes on.
+pub(crate) struct OnScreen {
+    pub name: String,
+    pub scale: f64,
+    /// Logical size, whole pixels.
+    pub logical: (i32, i32),
+}
+
+impl From<&capture::Screen> for OnScreen {
+    fn from(screen: &capture::Screen) -> OnScreen {
+        OnScreen {
+            name: screen.name.clone(),
+            scale: screen.scale,
+            logical: (
+                screen.logical.w.round() as i32,
+                screen.logical.h.round() as i32,
+            ),
+        }
+    }
+}
+
+/// The screen chosen when none is named: the one with the pointer, else the one showing the active window, else
+/// the one that showed it last, else the first that was captured, else the first. Each screen is a name and
+/// whether its capture worked.
+pub(crate) fn default_screen(
+    screens: &[(&str, bool)],
+    pointer: Option<&str>,
+    active: &capture::ActiveScreens,
+) -> Option<(usize, Rule)> {
+    let wanted = |want: &str| screens.iter().position(|(n, _)| *n == want);
+    let by = |want: &Option<&str>, rule| want.and_then(wanted).map(|i| (i, rule));
+    by(&pointer, Rule::Pointer)
+        .or_else(|| by(&active.active.as_deref(), Rule::ActiveWindow))
+        .or_else(|| by(&active.last.as_deref(), Rule::LastActiveWindow))
+        .or_else(|| {
+            screens
+                .iter()
+                .position(|(_, ok)| *ok)
+                .map(|i| (i, Rule::FirstScreen))
+        })
+        .or(if screens.is_empty() {
+            None
+        } else {
+            Some((0, Rule::FirstScreen))
+        })
 }
 
 /// The saved picture's rectangle for a region outcome.
@@ -280,7 +349,7 @@ impl Worker {
     fn run(mut self, queue: Receiver<Job>) {
         for job in queue {
             let reply = match &job {
-                Job::Screen { reply, .. } => Some(reply.clone()),
+                Job::Screen { reply, .. } | Job::Quick { reply, .. } => Some(reply.clone()),
                 Job::Select(_) => None,
             };
             // The thumbnails of earlier pictures must not be in this one.
@@ -289,6 +358,11 @@ impl Worker {
             let caught = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| match job {
                 Job::Screen { name, reply } => {
                     let answer = self.screen(name.as_deref());
+                    *self.shared.phase.lock().unwrap() = Phase::Idle;
+                    let _ = reply.send(answer);
+                }
+                Job::Quick { what, copy, reply } => {
+                    let answer = self.quick(what, copy);
                     *self.shared.phase.lock().unwrap() = Phase::Idle;
                     let _ = reply.send(answer);
                 }
@@ -353,7 +427,13 @@ impl Worker {
             Err(e) => return self.capture_failed(&e),
         };
         let rect = PixelRect::new(0, 0, image.width, image.height);
-        let reply = self.finish((&image).into(), rect, false, &settings, Some(&screen));
+        let reply = self.finish(
+            (&image).into(),
+            rect,
+            false,
+            &settings,
+            Some((&screen).into()),
+        );
         crate::log!(
             "screen {}x{}: captured in {} ms, done in {} ms",
             image.width,
@@ -422,7 +502,7 @@ impl Worker {
                 Some(match to_rgb(&s.picture) {
                     Ok(image) => {
                         let px = region_pixels(s, &rect, (image.width, image.height));
-                        self.finish((&image).into(), px, copy_only, settings, Some(s))
+                        self.finish((&image).into(), px, copy_only, settings, Some(s.into()))
                     }
                     Err(e) => self.capture_failed(&e),
                 })
@@ -434,7 +514,7 @@ impl Worker {
                 Some(match to_rgb(&s.picture) {
                     Ok(image) => {
                         let px = PixelRect::new(0, 0, image.width, image.height);
-                        self.finish((&image).into(), px, copy_only, settings, Some(s))
+                        self.finish((&image).into(), px, copy_only, settings, Some(s.into()))
                     }
                     Err(e) => self.capture_failed(&e),
                 })
@@ -443,7 +523,12 @@ impl Worker {
                 let Some(picture) = window else {
                     return Some(self.not_delivered("the selected window has no picture"));
                 };
-                Some(self.window(&picture, copy_only, settings, screens.get(screen)))
+                Some(self.window(
+                    &picture,
+                    copy_only,
+                    settings,
+                    screens.get(screen).map(Into::into),
+                ))
             }
         }
     }
@@ -468,7 +553,7 @@ impl Worker {
         picture: &Picture,
         copy_only: bool,
         settings: &Settings,
-        on: Option<&capture::Screen>,
+        on: Option<OnScreen>,
     ) -> Reply {
         let image = if picture.format().has_alpha() {
             to_rgba(picture)
@@ -509,7 +594,7 @@ impl Worker {
         rect: PixelRect,
         copy_only: bool,
         settings: &Settings,
-        on: Option<&capture::Screen>,
+        on: Option<OnScreen>,
     ) -> Reply {
         let plan: Plan = deliver::plan(settings, &self.deps.dirs, copy_only);
         let time = (self.deps.clock)();
@@ -533,12 +618,9 @@ impl Worker {
         if let (Some(path), Some(screen), true) = (&file, on, settings.show_thumbnail) {
             self.deps.thumbs.add(NewShot {
                 file: path.clone(),
-                screen: screen.name.clone(),
+                screen: screen.name,
                 scale: screen.scale,
-                logical: (
-                    screen.logical.w.round() as i32,
-                    screen.logical.h.round() as i32,
-                ),
+                logical: screen.logical,
             });
         }
         let mut problems = Vec::new();
@@ -586,6 +668,8 @@ impl Worker {
     }
 }
 
+#[cfg(test)]
+mod quick_tests;
 #[cfg(test)]
 pub(crate) mod tests;
 #[cfg(test)]

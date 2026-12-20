@@ -23,6 +23,13 @@ The pictures use a made-up window.
   contents, so anything covering it is left out, and its shadow is not included.
 - **Screen.** Press Enter with no region drawn, use the Screen button, or run
   `cosmic-ext-astrograph screen [NAME]`. Without a name, the screen of the active window.
+- **Desktop, at once.** `cosmic-ext-astrograph desktop` takes every screen in one picture, arranged as the
+  screens are, with no selection screen. Screens with different scales are enlarged to the largest scale; where no
+  screen is, the picture is transparent.
+- **Active window, at once.** `cosmic-ext-astrograph window --active` takes the window that has the focus, its own
+  contents even where others cover it. With no focused window nothing is saved and a notification says so.
+  Both take `--copy` to copy without saving. They ignore the timer, and a key held down or pressed twice quickly
+  takes one picture.
 - **Timer.** None, 5 s or 10 s. The frozen picture goes away, a countdown shows on the live
   screen, and the picture is taken at zero.
 - **Clipboard.** Every picture is also copied to the clipboard, as a PNG. Hold Ctrl when you
@@ -76,6 +83,8 @@ Print Screen for this?". **Set up** does what `cosmic-ext-astrograph keys instal
 |---|---|
 | Super + Shift + S | `cosmic-ext-astrograph region` |
 | Print Screen | the same: COSMIC's Screenshot action is pointed at Astrograph |
+| Shift + Print Screen | `cosmic-ext-astrograph desktop` |
+| Alt + Print Screen | `cosmic-ext-astrograph window --active` |
 
 Print Screen runs Astrograph while it is installed. Without the program it runs what the
 Screenshot action ran before, or COSMIC's own `cosmic-screenshot` if you had no override. A
@@ -83,7 +92,7 @@ selection you cancel does not start that fallback. Super+Shift+S does the same o
 replaced a command of yours; a key that was free does nothing without the program.
 
 A key that is already bound is left alone. `keys install --replace` takes it anyway, and
-`keys install --mac` also binds Super+Shift+3 (screen), 4 (region) and 5 (region); COSMIC uses
+`keys install --mac` also binds Super+Shift+3 (desktop), 4 (region) and 5 (region); COSMIC uses
 those to move a window to a workspace.
 
 **To undo it:** run `cosmic-ext-astrograph keys remove`. It restores what the keys and the
@@ -131,12 +140,14 @@ cosmic-ext-astrograph serve             run the service (the autostart entry doe
 cosmic-ext-astrograph region            open the selection; again to close it
 cosmic-ext-astrograph window            open it in window mode
 cosmic-ext-astrograph screen [NAME]     take a whole screen, print the saved file
+cosmic-ext-astrograph desktop [--copy] every screen in one picture, at once
+cosmic-ext-astrograph window --active [--copy]   the focused window, at once
 cosmic-ext-astrograph cancel | status | quit
 cosmic-ext-astrograph keys install [--replace] [--mac] | remove | status
 cosmic-ext-astrograph --version | --help
 ```
 
-`region`, `window` and `screen` start the service when none is running. `quit` stops it, and it
+`region`, `window`, `screen`, `desktop` and `window --active` start the service when none is running. `quit` stops it, and it
 starts again at your next login or the next `region`. The launcher entry in the app menu has
 actions for region, window and screen. `man cosmic-ext-astrograph` has the details.
 

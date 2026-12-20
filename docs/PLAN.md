@@ -68,6 +68,12 @@ Hand-written test values (picture 20 x 10): a solid redaction from (2.5, 3.5) to
 x 2..=10, y 3..=6. A crop from (2.4, 1.6) to (7.5, 5.4) keeps x 2, y 2, width 6, height 3. Red at alpha 128 over
 gray 100 gives (178, 50, 50).
 
+## One-key captures
+
+`desktop [--copy]` and `window --active [--copy]` take a picture at once, no selection: `compose` (arranging and
+enlarging screens), `service::quick`, the keys Shift+Print Screen and Alt+Print Screen. State: done. The `tests/desktop_speed.rs`
+timing joins the speed gate.
+
 ## Known, for later
 
 - Editor: a copy to the clipboard lasts while the editor window is open. The editor is not a clipboard holder after
@@ -105,6 +111,14 @@ gray 100 gives (178, 50, 50).
 - **`service`** calls the overlay through a small trait, so each can be tested alone.
 
 ## Test values, worked out by hand
+
+Desktop layout, largest scale S, position = round((x - min x) * S), size = picture size * S / own scale:
+
+| Screens (logical x, y, w, h @ scale) | Slots in the picture (x, y, w, h) | Picture |
+|---|---|---|
+| 0,0,3440,1440 @1 and 3440,0,1920,1080 @1 | 0,0,3440,1440 and 3440,0,1920,1080 | 5360 x 1440 |
+| -1920,0,1920,1080 and 0,-300,2560,1440, both @1 | 0,300,1920,1080 and 1920,0,2560,1440 | 4480 x 1440 |
+| 0,0,3440,1440 @1 and 3440,0,4096,1728 @1.25 | 0,0,4300,1800 and 4300,0,5120,2160 | 9420 x 2160 |
 
 Logical to pixels, picture 3440 × 1440 unless noted:
 

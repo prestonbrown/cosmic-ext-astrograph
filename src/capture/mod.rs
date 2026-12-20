@@ -65,6 +65,17 @@ pub struct ActiveScreens {
     pub last: Option<String>,
 }
 
+/// The focused window's own contents and where it is.
+#[derive(Debug)]
+pub struct ActiveWindow {
+    pub info: WindowInfo,
+    pub picture: Picture,
+    /// Position and size of the screen it is on, in logical coordinates.
+    pub screen: Rect,
+    /// Picture pixels per logical pixel, from the picture's width and the window's.
+    pub scale: f64,
+}
+
 /// One screen's outcome from `screens`.
 pub type ScreenResult = (String, Result<Screen, Error>);
 
@@ -200,6 +211,29 @@ impl Capturer {
             active: windows.into_iter().find(|w| w.active).map(|w| w.screen),
             last: self.last_active.clone(),
         })
+    }
+
+    /// The window that has the focus, as it looks itself, with the size of its screen. `None` when no window has
+    /// the focus.
+    pub fn active_window(&mut self, pointer: bool) -> Result<Option<ActiveWindow>, Error> {
+        let Some(info) = self.windows()?.into_iter().find(|w| w.active) else {
+            return Ok(None);
+        };
+        let screen = self
+            .state
+            .outputs
+            .iter()
+            .find(|o| o.name.as_deref() == Some(info.screen.as_str()))
+            .and_then(|o| o.logical)
+            .ok_or(Error::ScreenNotReady)?;
+        let picture = self.window(&info.id, pointer)?;
+        let scale = scale_of(picture.upright_size().0, info.rect.w);
+        Ok(Some(ActiveWindow {
+            scale,
+            info,
+            picture,
+            screen,
+        }))
     }
 
     /// Like `windows`, without waiting for windows that are still being described.
