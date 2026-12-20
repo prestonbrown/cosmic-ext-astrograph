@@ -21,9 +21,13 @@ pub enum Request {
     /// The named screen, or the default one.
     Screen(Option<String>),
     /// Every screen in one picture, taken at once. `copy` copies without saving.
-    Desktop { copy: bool },
+    Desktop {
+        copy: bool,
+    },
     /// The window that has the focus, taken at once.
-    ActiveWindow { copy: bool },
+    ActiveWindow {
+        copy: bool,
+    },
     Cancel,
     Status,
     /// The version of the program the service runs.

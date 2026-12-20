@@ -110,55 +110,68 @@ pub fn compose(parts: &[Part]) -> Option<Image> {
         .map(|p| (p.image.width, p.image.height))
         .collect();
     let laid = layout(&logical, &scales, &sizes)?;
-    // The enlargements are independent and take most of the time.
-    let enlarged: Vec<Option<Vec<u8>>> = std::thread::scope(|scope| {
-        let jobs: Vec<_> = parts
-            .iter()
-            .zip(&laid.slots)
-            .map(|(p, slot)| {
-                scope.spawn(move || {
-                    let same = (p.image.width, p.image.height) == (slot.w, slot.h);
-                    (!same).then(|| {
-                        resize(
-                            &p.image.data,
-                            (p.image.width as usize, p.image.height as usize),
-                            3,
-                            (slot.w as usize, slot.h as usize),
-                        )
-                    })
-                })
+    let enlarged: Vec<Option<Vec<u8>>> = parts
+        .iter()
+        .zip(&laid.slots)
+        .map(|(p, slot)| {
+            let same = (p.image.width, p.image.height) == (slot.w, slot.h);
+            (!same).then(|| {
+                resize(
+                    &p.image.data,
+                    (p.image.width as usize, p.image.height as usize),
+                    3,
+                    (slot.w as usize, slot.h as usize),
+                )
             })
-            .collect();
-        jobs.into_iter()
-            .map(|j| j.join().expect("enlarging does not panic"))
-            .collect()
-    });
+        })
+        .collect();
     let channels = if laid.covered { 3 } else { 4 };
     let (w, h) = (laid.width as usize, laid.height as usize);
     let mut data = vec![0u8; w * h * channels];
-    for ((part, slot), big) in parts.iter().zip(&laid.slots).zip(&enlarged) {
-        let pixels: &[u8] = big.as_deref().unwrap_or(&part.image.data);
-        let (sw, sh) = (slot.w as usize, slot.h as usize);
-        for row in 0..sh {
-            let from = &pixels[row * sw * 3..(row + 1) * sw * 3];
-            let at = ((slot.y as usize + row) * w + slot.x as usize) * channels;
-            let to = &mut data[at..at + sw * channels];
-            if channels == 3 {
-                to.copy_from_slice(from);
-            } else {
-                for (dst, src) in to.chunks_exact_mut(4).zip(from.chunks_exact(3)) {
-                    dst[..3].copy_from_slice(src);
-                    dst[3] = 255;
+    par_rows(&mut data, w * channels, |first, band| {
+        for (i, row) in band.chunks_exact_mut(w * channels).enumerate() {
+            let y = first + i;
+            for (slot, (part, big)) in laid.slots.iter().zip(parts.iter().zip(&enlarged)) {
+                let (top, sw) = (slot.y as usize, slot.w as usize);
+                if y < top || y >= top + slot.h as usize {
+                    continue;
+                }
+                let pixels: &[u8] = big.as_deref().unwrap_or(&part.image.data);
+                let from = &pixels[(y - top) * sw * 3..(y - top + 1) * sw * 3];
+                let to = &mut row[slot.x as usize * channels..(slot.x as usize + sw) * channels];
+                if channels == 3 {
+                    to.copy_from_slice(from);
+                } else {
+                    for (dst, src) in to.chunks_exact_mut(4).zip(from.chunks_exact(3)) {
+                        dst[..3].copy_from_slice(src);
+                        dst[3] = 255;
+                    }
                 }
             }
         }
-    }
+    });
     Some(Image {
         width: laid.width,
         height: laid.height,
         channels: channels as u8,
         data,
     })
+}
+
+/// Runs `work(first_row, rows)` on bands of whole rows of `data`, side by side.
+fn par_rows(data: &mut [u8], row_bytes: usize, work: impl Fn(usize, &mut [u8]) + Sync) {
+    let rows = data.len() / row_bytes.max(1);
+    let threads = std::thread::available_parallelism()
+        .map_or(1, |n| n.get())
+        .min(8)
+        .min(rows.max(1));
+    let per = rows.div_ceil(threads).max(1);
+    std::thread::scope(|scope| {
+        for (n, band) in data.chunks_mut(per * row_bytes.max(1)).enumerate() {
+            let work = &work;
+            scope.spawn(move || work(n * per, band));
+        }
+    });
 }
 
 /// Catmull-Rom, the cubic that passes through the samples.
@@ -173,59 +186,84 @@ fn kernel(x: f32) -> f32 {
     }
 }
 
-/// For each of `dst` output positions, the first input position and the weights of the inputs from there on.
-/// Positions outside the input take the nearest edge sample; the weights add up to one.
-fn taps(src: usize, dst: usize) -> Vec<(i64, Vec<f32>)> {
-    let step = src as f32 / dst as f32;
-    let reach = step.max(1.0);
-    (0..dst)
-        .map(|i| {
-            let center = (i as f32 + 0.5) * step;
-            let first = (center - 2.0 * reach - 0.5).ceil() as i64;
-            let last = (center + 2.0 * reach - 0.5).floor() as i64;
-            let mut weights: Vec<f32> = (first..=last)
-                .map(|j| kernel((j as f32 + 0.5 - center) / reach))
-                .collect();
-            let total: f32 = weights.iter().sum();
-            weights.iter_mut().for_each(|w| *w /= total);
-            (first, weights)
-        })
-        .collect()
+/// The inputs and weights of every output position, `per` of each in a row. Inputs outside the picture are
+/// replaced by the nearest edge sample; the weights of one output add up to one.
+struct Taps {
+    per: usize,
+    inputs: Vec<u32>,
+    weights: Vec<f32>,
 }
 
-/// `src`, `size.0` x `size.1` pixels of `channels` bytes, as `to.0` x `to.1` pixels.
+fn taps(src: usize, dst: usize) -> Taps {
+    let step = src as f32 / dst as f32;
+    let reach = step.max(1.0);
+    let per = (4.0 * reach).ceil() as usize + 1;
+    let mut inputs = Vec::with_capacity(dst * per);
+    let mut weights = Vec::with_capacity(dst * per);
+    for i in 0..dst {
+        let center = (i as f32 + 0.5) * step;
+        let first = (center - 2.0 * reach - 0.5).ceil() as i64;
+        let row: Vec<f32> = (0..per as i64)
+            .map(|k| kernel(((first + k) as f32 + 0.5 - center) / reach))
+            .collect();
+        let total: f32 = row.iter().sum();
+        for (k, w) in row.iter().enumerate() {
+            inputs.push((first + k as i64).clamp(0, src as i64 - 1) as u32);
+            weights.push(w / total);
+        }
+    }
+    Taps {
+        per,
+        inputs,
+        weights,
+    }
+}
+
+/// `src`, `size.0` x `size.1` pixels of `channels` bytes, as `to.0` x `to.1` pixels. Across first, then down; the
+/// bands of rows are worked on side by side.
 pub fn resize(src: &[u8], size: (usize, usize), channels: usize, to: (usize, usize)) -> Vec<u8> {
     let ((sw, sh), (dw, dh)) = (size, to);
     let xs = taps(sw, dw);
     let ys = taps(sh, dh);
-    // Across: every input row becomes `dw` pixels wide.
-    let mut across = vec![0f32; dw * sh * channels];
-    for (y, out) in across.chunks_exact_mut(dw * channels).enumerate() {
-        let row = &src[y * sw * channels..(y + 1) * sw * channels];
-        for (x, (first, weights)) in xs.iter().enumerate() {
-            for c in 0..channels {
-                let mut acc = 0f32;
-                for (k, w) in weights.iter().enumerate() {
-                    let j = (first + k as i64).clamp(0, sw as i64 - 1) as usize;
-                    acc += f32::from(row[j * channels + c]) * w;
+    let mut across = vec![0u8; dw * sh * channels];
+    par_rows(&mut across, dw * channels, |first, band| {
+        for (i, out) in band.chunks_exact_mut(dw * channels).enumerate() {
+            let row = &src[(first + i) * sw * channels..(first + i + 1) * sw * channels];
+            for (x, px) in out.chunks_exact_mut(channels).enumerate() {
+                let at = x * xs.per;
+                let (inputs, weights) = (&xs.inputs[at..at + xs.per], &xs.weights[at..at + xs.per]);
+                for (c, byte) in px.iter_mut().enumerate() {
+                    let acc: f32 = inputs
+                        .iter()
+                        .zip(weights)
+                        .map(|(j, w)| f32::from(row[*j as usize * channels + c]) * w)
+                        .sum();
+                    *byte = acc.round().clamp(0.0, 255.0) as u8;
                 }
-                out[x * channels + c] = acc;
             }
         }
-    }
-    // Down: the rows of `across` combine into `dh` rows.
-    let mut data = vec![0u8; dw * dh * channels];
-    for (y, out) in data.chunks_exact_mut(dw * channels).enumerate() {
-        let (first, weights) = &ys[y];
-        for (x, byte) in out.iter_mut().enumerate() {
-            let mut acc = 0f32;
-            for (k, w) in weights.iter().enumerate() {
-                let j = (first + k as i64).clamp(0, sh as i64 - 1) as usize;
-                acc += across[j * dw * channels + x] * w;
+    });
+    let row_bytes = dw * channels;
+    let mut data = vec![0u8; row_bytes * dh];
+    par_rows(&mut data, row_bytes, |first, band| {
+        let mut acc = vec![0f32; row_bytes];
+        for (i, out) in band.chunks_exact_mut(row_bytes).enumerate() {
+            let at = (first + i) * ys.per;
+            acc.iter_mut().for_each(|a| *a = 0.0);
+            for (j, w) in ys.inputs[at..at + ys.per]
+                .iter()
+                .zip(&ys.weights[at..at + ys.per])
+            {
+                let row = &across[*j as usize * row_bytes..(*j as usize + 1) * row_bytes];
+                for (a, v) in acc.iter_mut().zip(row) {
+                    *a += f32::from(*v) * w;
+                }
             }
-            *byte = acc.round().clamp(0.0, 255.0) as u8;
+            for (byte, a) in out.iter_mut().zip(&acc) {
+                *byte = a.round().clamp(0.0, 255.0) as u8;
+            }
         }
-    }
+    });
     data
 }
 

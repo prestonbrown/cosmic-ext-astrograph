@@ -150,13 +150,15 @@ pub fn run(request: Request) -> i32 {
     }
     match send(&socket_path(), &request, true) {
         Outcome::Done(t) => {
-            if !t.is_empty() && matches!(
-                request,
-                Request::Status
-                    | Request::Screen(_)
-                    | Request::Desktop { .. }
-                    | Request::ActiveWindow { .. }
-            ) {
+            if !t.is_empty()
+                && matches!(
+                    request,
+                    Request::Status
+                        | Request::Screen(_)
+                        | Request::Desktop { .. }
+                        | Request::ActiveWindow { .. }
+                )
+            {
                 println!("{t}");
             }
             0

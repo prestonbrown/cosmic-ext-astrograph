@@ -6,8 +6,8 @@
 
 pub mod deliver;
 pub mod live;
-mod quick;
 pub mod protocol;
+mod quick;
 pub mod selector;
 pub mod server;
 
@@ -41,8 +41,10 @@ pub trait ScreenSource: Send {
     /// The screen that shows the focused window, if there is one, and the one that last did.
     fn active_screens(&mut self) -> capture::ActiveScreens;
     /// The focused window's own contents, or `None` when no window has the focus.
-    fn active_window(&mut self, pointer: bool)
-    -> Result<Option<capture::ActiveWindow>, capture::Error>;
+    fn active_window(
+        &mut self,
+        pointer: bool,
+    ) -> Result<Option<capture::ActiveWindow>, capture::Error>;
 }
 
 /// Everything the service touches, so tests can replace each part.
@@ -425,7 +427,13 @@ impl Worker {
             Err(e) => return self.capture_failed(&e),
         };
         let rect = PixelRect::new(0, 0, image.width, image.height);
-        let reply = self.finish((&image).into(), rect, false, &settings, Some((&screen).into()));
+        let reply = self.finish(
+            (&image).into(),
+            rect,
+            false,
+            &settings,
+            Some((&screen).into()),
+        );
         crate::log!(
             "screen {}x{}: captured in {} ms, done in {} ms",
             image.width,
@@ -515,7 +523,12 @@ impl Worker {
                 let Some(picture) = window else {
                     return Some(self.not_delivered("the selected window has no picture"));
                 };
-                Some(self.window(&picture, copy_only, settings, screens.get(screen).map(Into::into)))
+                Some(self.window(
+                    &picture,
+                    copy_only,
+                    settings,
+                    screens.get(screen).map(Into::into),
+                ))
             }
         }
     }
@@ -656,8 +669,8 @@ impl Worker {
 }
 
 #[cfg(test)]
-pub(crate) mod tests;
-#[cfg(test)]
 mod quick_tests;
+#[cfg(test)]
+pub(crate) mod tests;
 #[cfg(test)]
 mod thumb_tests;

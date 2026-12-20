@@ -21,6 +21,10 @@ OPEN = re.compile(
 SAVED = re.compile(
     r"^TIMING (\d+x\d+) (empty screen|full-screen noise pattern \(worst case for PNG\)), (\d+) runs: "
     r"p50 ([\d.]+) ms, p95 ([\d.]+) ms, max ([\d.]+) ms")
+DESKTOP_SAVED = re.compile(
+    r"^TIMING (\d+x\d+) desktop, full-screen noise pattern, (\d+) runs: p50 ([\d.]+) ms, p95 ([\d.]+) ms")
+DESKTOP_BUFFERS = re.compile(
+    r"^TIMING desktop 3440x1440@1 \+ 5120x2160@1\.25, buffers to PNG, (\d+) runs: p50 ([\d.]+) ms, p95 ([\d.]+) ms")
 
 
 def measurements(lines):
@@ -32,6 +36,14 @@ def measurements(lines):
         m = OPEN.match(line)
         if m:
             found[(m.group(1), "open")] = (float(m.group(3)), int(m.group(5)))
+            continue
+        m = DESKTOP_SAVED.match(line)
+        if m:
+            found[(m.group(1), "desktop saved")] = (float(m.group(4)), int(m.group(2)))
+            continue
+        m = DESKTOP_BUFFERS.match(line)
+        if m:
+            found[("two screens", "desktop buffers")] = (float(m.group(3)), int(m.group(1)))
             continue
         m = SAVED.match(line)
         if m:
@@ -67,15 +79,36 @@ def check(found, sizes, open_budget, saved_budget):
     return report, status
 
 
+def check_desktop(found, sizes, saved_budget):
+    """Returns (report lines, exit status) for the desktop capture: request to saved file at each nested size, and
+    the work from two big screens' buffers to the PNG."""
+    report, status = [], 0
+    wanted = [((size, "desktop saved"), f"{size} desktop saved") for size in sizes]
+    wanted.append((("two screens", "desktop buffers"), "3440x1440 + 5120x2160 desktop, buffers to PNG"))
+    for key, label in wanted:
+        got = found.get(key)
+        if got is None or got[1] < 1:
+            report.append(f"{label}: no measurement")
+            status = max(status, 2)
+            continue
+        verdict = "ok" if got[0] <= saved_budget else "OVER"
+        report.append(f"{label}: p95 {got[0]:.1f} ms, budget {saved_budget:g} ms, {got[1]} samples, {verdict}")
+        if got[0] > saved_budget:
+            status = max(status, 1)
+    return report, status
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("sizes", nargs="+")
     ap.add_argument("--open-budget", type=float, default=100)
     ap.add_argument("--saved-budget", type=float, default=400)
     args = ap.parse_args()
-    report, status = check(measurements(sys.stdin), args.sizes, args.open_budget, args.saved_budget)
-    print("\n".join(report))
-    return status
+    found = measurements(sys.stdin)
+    report, status = check(found, args.sizes, args.open_budget, args.saved_budget)
+    more, more_status = check_desktop(found, args.sizes, args.saved_budget)
+    print("\n".join(report + more))
+    return max(status, more_status)
 
 
 if __name__ == "__main__":

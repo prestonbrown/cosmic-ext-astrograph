@@ -23,10 +23,20 @@ use std::time::{Duration, Instant};
 /// Runs `screen` until the newest saved file shows the pattern exactly (the window may not be on screen yet),
 /// then returns that file's bytes.
 fn screen_until_pattern(s: &Scratch, seed: u32) -> Vec<u8> {
-    let deadline = Instant::now() + Duration::from_secs(10);
+    capture_until_pattern(s, &["screen"], seed, Duration::from_millis(100))
+}
+
+/// Runs the capture command until the newest saved file shows the pattern exactly. `pause` goes between tries;
+/// the one-key captures need more than their repeat guard (0.6 s) or a retry is turned away.
+fn capture_until_pattern(s: &Scratch, args: &[&str], seed: u32, pause: Duration) -> Vec<u8> {
+    let deadline = Instant::now() + Duration::from_secs(15);
     loop {
-        let out = s.cli(&["screen"]);
-        assert!(out.status.success(), "screen failed: {}", text(&out.stderr));
+        let out = s.cli(args);
+        assert!(
+            out.status.success(),
+            "{args:?} failed: {}",
+            text(&out.stderr)
+        );
         let newest = s.shots().pop().expect("a file was saved");
         let bytes = fs::read(s.shots_dir().join(newest)).unwrap();
         let (bad, first) = mismatches(&bytes, |x, y| pattern(seed, x, y));
@@ -37,7 +47,7 @@ fn screen_until_pattern(s: &Scratch, seed: u32) -> Vec<u8> {
             Instant::now() < deadline,
             "{bad} pixels differ, first at {first:?}"
         );
-        std::thread::sleep(Duration::from_millis(100));
+        std::thread::sleep(pause);
     }
 }
 
@@ -64,6 +74,136 @@ fn screen_saves_the_exact_pattern_and_the_clipboard_returns_the_same_bytes() {
     assert_eq!(pasted, file, "the clipboard holds the saved bytes");
     assert_eq!(s.paste().unwrap(), file, "a second reader gets them too");
     assert!(s.log().contains("delivered"), "{}", s.log());
+    terminate(&mut svc);
+}
+
+const AFTER_REPEAT_GUARD: Duration = Duration::from_millis(750);
+
+#[test]
+#[ignore = "needs a nested cosmic-comp: tools/service-check.sh"]
+fn desktop_with_one_screen_saves_the_exact_pattern_and_copy_saves_no_file() {
+    let mut s = Scratch::new();
+    let mut svc = s.serve();
+    let _window = fullscreen_window(11);
+    let file = capture_until_pattern(&s, &["desktop"], 11, AFTER_REPEAT_GUARD);
+    assert_eq!(s.paste().expect("the clipboard has the picture"), file);
+    let saved = s.shots().len();
+    std::thread::sleep(AFTER_REPEAT_GUARD);
+    let out = s.cli(&["desktop", "--copy"]);
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    assert_eq!(s.shots().len(), saved, "--copy saves no file");
+    let copied = s.paste().expect("the clipboard has the picture");
+    assert_eq!(mismatches(&copied, |x, y| pattern(11, x, y)).0, 0);
+    terminate(&mut svc);
+}
+
+#[test]
+#[ignore = "needs a nested cosmic-comp: tools/service-check.sh"]
+fn a_desktop_key_pressed_twice_quickly_saves_one_picture() {
+    let mut s = Scratch::new();
+    let mut svc = s.serve();
+    assert!(s.cli(&["desktop"]).status.success());
+    let second = s.cli(&["desktop"]);
+    assert!(second.status.success());
+    assert!(
+        text(&second.stdout).starts_with("ignored"),
+        "{}",
+        text(&second.stdout)
+    );
+    assert_eq!(s.shots().len(), 1);
+    terminate(&mut svc);
+}
+
+#[test]
+#[ignore = "needs a nested cosmic-comp: tools/service-check.sh"]
+fn window_active_saves_the_focused_windows_own_pixels() {
+    let mut s = Scratch::new();
+    let mut svc = s.serve();
+    let window = TestWindow::open(Options {
+        seed: 12,
+        fullscreen: false,
+        alpha: false,
+    });
+    let drawn = window.wait_drawn(None);
+    let deadline = Instant::now() + Duration::from_secs(15);
+    loop {
+        let out = s.cli(&["window", "--active"]);
+        assert!(out.status.success(), "{}", text(&out.stderr));
+        let newest = s.shots().pop().expect("a file was saved");
+        let bytes = fs::read(s.shots_dir().join(newest)).unwrap();
+        let (w, h, color, data) = decode(&bytes);
+        assert_eq!((w, h), drawn.pixels);
+        let channels = if color == png::ColorType::Rgba { 4 } else { 3 };
+        let bad = (0..w * h)
+            .filter(|i| {
+                let (x, y) = (i % w, i / w);
+                let at = *i as usize * channels;
+                data[at..at + 3] != client::pattern(12, x, y)
+                    || (channels == 4 && data[at + 3] != 255)
+            })
+            .count();
+        if bad == 0 {
+            break;
+        }
+        assert!(Instant::now() < deadline, "{bad} pixels differ");
+        std::thread::sleep(AFTER_REPEAT_GUARD);
+    }
+    terminate(&mut svc);
+}
+
+#[test]
+#[ignore = "needs a nested cosmic-comp: tools/service-check.sh"]
+fn window_active_keeps_the_transparent_corners() {
+    let mut s = Scratch::new();
+    let mut svc = s.serve();
+    let window = TestWindow::open(Options {
+        seed: 13,
+        fullscreen: false,
+        alpha: true,
+    });
+    window.wait_drawn(None);
+    let deadline = Instant::now() + Duration::from_secs(15);
+    let file = loop {
+        let out = s.cli(&["window", "--active"]);
+        if out.status.success() {
+            let newest = s.shots().pop().expect("a file was saved");
+            let bytes = fs::read(s.shots_dir().join(newest)).unwrap();
+            let (_, _, color, data) = decode(&bytes);
+            if color == png::ColorType::Rgba && data[3] == 0 {
+                break bytes;
+            }
+        }
+        assert!(
+            Instant::now() < deadline,
+            "no transparent corner: {}",
+            text(&out.stderr)
+        );
+        std::thread::sleep(AFTER_REPEAT_GUARD);
+    };
+    let (w, _, _, data) = decode(&file);
+    let at = |x: u32, y: u32| {
+        let i = (y * w + x) as usize * 4;
+        [data[i], data[i + 1], data[i + 2], data[i + 3]]
+    };
+    assert_eq!(at(0, 0), [0, 0, 0, 0]);
+    assert_eq!(at(20, 20), client::alpha_pixel(13, 20, 20));
+    terminate(&mut svc);
+}
+
+#[test]
+#[ignore = "needs a nested cosmic-comp: tools/service-check.sh"]
+fn window_active_without_a_focused_window_saves_nothing_and_notifies() {
+    let mut s = Scratch::new();
+    let (_daemon, notices) = notification_daemon(&s.bus);
+    let mut svc = s.serve();
+    let out = s.cli(&["window", "--active"]);
+    assert_eq!(out.status.code(), Some(1), "{}", text(&out.stderr));
+    assert!(s.shots().is_empty());
+    let n = notices
+        .recv_timeout(Duration::from_secs(5))
+        .expect("a notification");
+    assert_eq!(n.summary, "Nothing to capture");
+    assert_eq!(n.body, "No window has the focus.");
     terminate(&mut svc);
 }
 
@@ -417,6 +557,38 @@ fn timing_screen_from_client_start_to_file_saved() {
             let _ = l.wait();
         }
     }
+    terminate(&mut svc);
+}
+
+/// Times `desktop` from process start to exit, `runs` times, a little apart so the repeat guard lets each through.
+fn time_desktops(s: &Scratch, runs: usize) -> Vec<f64> {
+    let mut ms: Vec<f64> = (0..runs)
+        .map(|_| {
+            std::thread::sleep(AFTER_REPEAT_GUARD);
+            let t = Instant::now();
+            let out = s.cli(&["desktop"]);
+            let took = t.elapsed().as_secs_f64() * 1000.0;
+            assert!(out.status.success(), "{}", text(&out.stderr));
+            assert!(!text(&out.stdout).starts_with("ignored"));
+            took
+        })
+        .collect();
+    ms.sort_by(f64::total_cmp);
+    ms
+}
+
+#[test]
+#[ignore = "needs a nested cosmic-comp: tools/service-check.sh"]
+fn timing_screen_desktop_from_client_start_to_file_saved() {
+    let mut s = Scratch::new();
+    let mut svc = s.serve();
+    assert!(s.cli(&["desktop"]).status.success());
+    let _window = fullscreen_window(14);
+    capture_until_pattern(&s, &["desktop"], 14, AFTER_REPEAT_GUARD);
+    report(
+        "desktop, full-screen noise pattern, 20 runs",
+        &time_desktops(&s, 20),
+    );
     terminate(&mut svc);
 }
 
