@@ -155,7 +155,7 @@ fn a_card_hovered_when_a_selection_opens_goes_away_later() {
     rig.input.send("wait 0.3");
     rig.input.send("key esc");
     rig.input.send("wait 1");
-    rig.shot("rv-stuck-hover");
+    rig.shot("stuck-hover");
     std::thread::sleep(Duration::from_secs(9));
     let c = rig.changed();
     assert!(c.is_none(), "{}", rig.s.log());
@@ -193,7 +193,7 @@ fn pinning_leaves_the_keyboard_with_the_app() {
     rig.input.send("wait 1");
     rig.input.send("text ab");
     rig.input.send("wait 0.3");
-    let (keys, focused) = rig.probe.seen(|s| (s.keys.clone(), s.focused));
+    let keys = rig.probe.seen(|s| s.keys.clone());
     assert_eq!(keys, vec![30, 48]);
     rig.finish();
 }
@@ -211,7 +211,7 @@ fn a_click_on_copy_gives_the_keyboard_back() {
     rig.park();
     rig.input.send("text ab");
     rig.input.send("wait 0.3");
-    let (keys, focused) = rig.probe.seen(|s| (s.keys.clone(), s.focused));
+    let keys = rig.probe.seen(|s| s.keys.clone());
     assert_eq!(keys, vec![30, 48]);
     rig.finish();
 }
@@ -253,6 +253,7 @@ fn a_failed_delete_is_not_shown_as_done() {
     rig.click(button(0, DELETE));
     rig.input.send("wait 1");
     let (there, c) = (rig.file().exists(), rig.changed());
+    assert!(there, "the file is still in its folder");
     assert!(c.is_some(), "the card went although the file stayed");
     rig.finish();
 }
@@ -288,7 +289,6 @@ fn a_thin_picture_can_be_pinned_and_shrunk() {
     }
     rig.input.send("up");
     rig.wait_log(1, "card ready");
-    let (w, h, _, _) = decode(&fs::read(rig.file()).unwrap());
     rig.input.send("wait 0.5");
     rig.capture(); // a second card, to see whether it survives
     rig.click(button(0, PIN));
@@ -304,6 +304,8 @@ fn a_thin_picture_can_be_pinned_and_shrunk() {
     }
     let log = rig.s.log();
     assert!(!log.contains("connection lost"), "{log}");
+    assert!(pin.is_some(), "the pin and the other card are still up");
+    assert!(rig.changed().is_some());
     rig.finish();
 }
 
@@ -317,12 +319,16 @@ fn a_scale_change_with_a_card_and_a_pin_up() {
     rig.wait_changed("the pin alone", |c| c == Some((480, 270, 1440, 810)));
     rig.capture();
     set_scale(1.5);
-    rig.shot("rv2-scale");
+    rig.shot("scale-1-5");
     let log = rig.s.log();
     set_scale(1.0);
     rig.input.send("wait 0.3");
     let after = rig.changed();
     assert!(!log.contains("connection lost") && rig.svc.try_wait().unwrap().is_none());
+    assert!(
+        after.is_some(),
+        "the pin and the card are still up at scale 1"
+    );
     rig.finish();
 }
 
