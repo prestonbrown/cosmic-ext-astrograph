@@ -59,6 +59,8 @@ Release 1 is stills, release 2 is recording.
 |---|---|
 | Super + Shift + S | Open region selection with the toolbar |
 | Print Screen | The same |
+| Shift + Print Screen | Take every screen at once, no selection |
+| Alt + Print Screen | Take the focused window at once, no selection |
 | Super + Shift + S while recording | Stop the recording |
 
 - Super + Shift + S is free in COSMIC's default shortcuts.
@@ -66,7 +68,9 @@ Release 1 is stills, release 2 is recording.
   at itself on first run, says how to undo it, and restores the old value when turned off.
   Sextant does the same with the `Launcher` action. Any custom key bound to that action, such
   as an existing Alt + Shift + 4, follows along.
-- **Mac-style keys** are a setting, off by default: Super + Shift + 3 (screen), 4 (region),
+- Shift + Print Screen and Alt + Print Screen are bound by `keys install` when free, like Super + Shift + S:
+  never over an occupied key without `--replace`, and `keys remove` restores what was there.
+- **Mac-style keys** are a setting, off by default: Super + Shift + 3 (desktop), 4 (region),
   5 (toolbar). COSMIC uses those to move a window to workspace 3, 4 or 5, and the setting says so.
 
 While selecting:
@@ -123,6 +127,21 @@ screen's real pixels, whatever its scale.
 
 **Files**: `Screenshot 2026-12-18 at 20.42.10.png`. No window titles or user names go in the
 file or its metadata. Every still is also copied to the clipboard; a setting turns that off.
+
+**At once.** `desktop` and `window --active` take the picture the moment the key is pressed, with no overlay
+and no toolbar, as ⌘⇧3 does on a Mac. Each goes through the same file name, folder, clipboard, pointer setting and
+thumbnail as the selection; the timer is not used. `--copy` copies without saving.
+
+- `desktop` captures every screen together and arranges them as the screens are. The picture uses the largest scale
+  of any screen; screens with a smaller scale are enlarged with a Catmull-Rom filter so sizes match what the user
+  sees. Areas no screen covers are transparent (RGBA); a desktop with no gaps is saved as RGB. One screen gives the
+  same picture as `screen`. If one screen fails, nothing is saved, since a picture missing a screen would pass for
+  the whole desktop. The thumbnail goes on the screen with the focused window, else the screen that had it last.
+- `window --active` takes the window the compositor reports as focused (the `activated` state of its toplevel
+  info), its own contents with transparent corners. With no focused window nothing is saved and a notification says so.
+- A request within 0.6 s of the previous desktop or window request is turned away, and each one turned away
+  restarts that time. A key held down or pressed twice quickly makes one picture.
+- Thumbnails are hidden for the capture, so no card is in the picture; a pin is.
 
 ## The thumbnail
 

@@ -40,3 +40,10 @@ checks need a real session. Each line says what to do and what should happen.
     the thumbnail.
 18. Start a region selection while a thumbnail is showing: the selection opens as fast as without it and the saved
     picture does not contain the thumbnail.
+19. Two screens of different scales: Shift+Print Screen saves one picture with both, arranged as in Settings. The
+    smaller-scale screen is enlarged, not shrunk. Holding the key down saves one file. A thumbnail shows on the
+    screen with the pointer's window and is not in the picture.
+20. Alt+Print Screen with a window focused saves that window, with rounded corners transparent, even when another
+    window covers it. With nothing focused (click the desktop background) nothing is saved and a notification says so.
+21. Shift+Print Screen and Alt+Print Screen keep working after `keys install` on a session where they were bound
+    before: the report names them as taken, and `keys remove` gives them back unchanged.
