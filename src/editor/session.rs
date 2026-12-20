@@ -9,7 +9,7 @@ use super::chrome;
 use super::constrain;
 use super::history::History;
 use super::hit::{self, Handle};
-use super::io::{self, Picture, SaveError};
+use super::io::{self, FileStamp, Picture, SaveError};
 use super::keys::{self, Cmd, Key, Mods, Tool};
 use super::marks::{Doc, LINE_HEIGHT_FACTOR, Pt, Rect, RedactStyle, Shape, Style};
 use super::render::{self, View};
@@ -51,6 +51,8 @@ enum Drag {
     Resize {
         id: u32,
         handle: Handle,
+        /// From the pointer at the press to the handle, so a press beside a handle does not move it.
+        grab: Pt,
         before: Doc,
     },
     Crop {
@@ -71,8 +73,27 @@ struct Editing {
     edit: TextEdit,
 }
 
+/// What the last save did, for the words the window shows.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct SaveOutcome {
+    /// The picture that was opened is still on disk as it was, so what lies under a redaction is still in it.
+    pub original_kept: bool,
+    /// The file replaced has other names, which still lead to the old picture.
+    pub other_names: bool,
+    /// The opened file itself was replaced.
+    pub replaced_original: bool,
+}
+
 pub struct Session {
     pub path: PathBuf,
+    /// The file that was opened. Saving to another name leaves it as it was.
+    original: PathBuf,
+    /// How `path` looked when last read or written; `None` when there is no such file.
+    stamp: Option<FileStamp>,
+    outcome: SaveOutcome,
+    /// The button that began the drag, and the last pointer position in viewport pixels.
+    drag_button: Button,
+    pointer: (f32, f32),
     pic: Picture,
     pub doc: Doc,
     history: History,
@@ -101,6 +122,11 @@ impl Session {
     pub fn new(pic: Picture, path: PathBuf, font: Text) -> Session {
         let style = Style::starting(Tool::Arrow, pic.width, pic.height);
         Session {
+            stamp: FileStamp::of(&path),
+            original: path.clone(),
+            outcome: SaveOutcome::default(),
+            drag_button: Button::Left,
+            pointer: (0.0, 0.0),
             path,
             viewport: Viewport::new(pic.width, pic.height),
             logical: (1.0, 1.0),
@@ -186,6 +212,7 @@ impl Session {
     }
 
     pub fn set_tool(&mut self, tool: Tool) {
+        self.finish_drag();
         self.finish_text();
         self.styles.insert(self.tool, self.style);
         self.tool = tool;
@@ -202,7 +229,8 @@ impl Session {
     /// Changes the style for new marks and for the selected mark.
     pub fn restyle(&mut self, change: impl Fn(&mut Style)) {
         change(&mut self.style);
-        if let Some(id) = self.selected {
+        let target = self.selected.or(self.editing.as_ref().map(|e| e.id));
+        if let Some(id) = target {
             let before = self.doc.clone();
             if let Some(m) = self.doc.get_mut(id) {
                 change(&mut m.style);
@@ -227,11 +255,34 @@ impl Session {
         self.motion_px(x * self.dpr, y * self.dpr, mods);
     }
 
+    /// The left button went up.
     pub fn release(&mut self, x: f32, y: f32, mods: Mods) {
+        self.release_button(x, y, mods, Button::Left);
+    }
+
+    /// A button went up. Only the button that began a drag ends it.
+    pub fn release_button(&mut self, x: f32, y: f32, mods: Mods, button: Button) {
+        if self.drag.is_some() && button != self.drag_button {
+            return;
+        }
         self.release_px(x * self.dpr, y * self.dpr, mods);
     }
 
+    /// Ends the drag under way where the pointer last was, as a release there would. Anything that changes the
+    /// marks or the picture calls this first, so a half-made mark is a whole one before it.
+    pub fn finish_drag(&mut self) {
+        if self.drag.is_some() {
+            let (x, y) = self.pointer;
+            self.release_px(x, y, Mods::default());
+        }
+    }
+
     fn press_px(&mut self, x: f32, y: f32, button: Button) {
+        if self.drag.is_some() {
+            return;
+        }
+        self.drag_button = button;
+        self.pointer = (x, y);
         if button == Button::Middle {
             self.drag = Some(Drag::Pan { last: (x, y) });
             return;
@@ -322,7 +373,16 @@ impl Session {
             && let Some(m) = self.doc.get(id)
             && let Some(handle) = hit::handle_at(m, p, hit_reach, &self.font)
         {
-            self.drag = Some(Drag::Resize { id, handle, before });
+            let grab = hit::handles(m, &self.font)
+                .into_iter()
+                .find(|(h, _)| *h == handle)
+                .map_or(Pt::new(0.0, 0.0), |(_, at)| Pt::new(at.x - p.x, at.y - p.y));
+            self.drag = Some(Drag::Resize {
+                id,
+                handle,
+                grab,
+                before,
+            });
             return;
         }
         self.selected = hit::topmost(&self.doc, p, self.px(PICK_REACH), &self.font);
@@ -395,6 +455,7 @@ impl Session {
     }
 
     fn motion_px(&mut self, x: f32, y: f32, mods: Mods) {
+        self.pointer = (x, y);
         let p = self.at(x, y);
         let pen_step = self.px(PEN_STEP);
         let (w, h) = (self.pic.width as f32, self.pic.height as f32);
@@ -450,10 +511,13 @@ impl Session {
                     m.translate(dx, dy);
                 }
             }
-            Some(Drag::Resize { id, handle, .. }) => {
+            Some(Drag::Resize {
+                id, handle, grab, ..
+            }) => {
                 let (id, handle) = (*id, *handle);
+                let to = Pt::new(p.x + grab.x, p.y + grab.y);
                 if let Some(mut m) = self.doc.get(id).cloned() {
-                    hit::drag_handle(&mut m, handle, p, mods.shift, &self.font);
+                    hit::drag_handle(&mut m, handle, to, mods.shift, &self.font);
                     if let Some(slot) = self.doc.get_mut(id) {
                         *slot = m;
                     }
@@ -568,6 +632,7 @@ impl Session {
     }
 
     pub fn undo(&mut self) {
+        self.finish_drag();
         self.finish_text();
         if self.history.undo(&mut self.doc) {
             self.drop_stale_selection();
@@ -575,6 +640,7 @@ impl Session {
     }
 
     pub fn redo(&mut self) {
+        self.finish_drag();
         self.finish_text();
         if self.history.redo(&mut self.doc) {
             self.drop_stale_selection();
@@ -588,6 +654,7 @@ impl Session {
     }
 
     pub fn delete_selected(&mut self) {
+        self.finish_drag();
         if let Some(id) = self.selected.take() {
             let before = self.doc.clone();
             if self.doc.remove(id) {
@@ -597,6 +664,7 @@ impl Session {
     }
 
     pub fn set_crop(&mut self, crop: Option<Rect>) {
+        self.finish_drag();
         if self.doc.crop != crop {
             self.history.record(self.doc.clone());
             self.doc.crop = crop;
@@ -652,28 +720,77 @@ impl Session {
         io::encode(&out)
     }
 
-    /// Writes the result over the file it came from, or to `to`. On success the session holds the saved
-    /// pixels and no marks: nothing of what lay under a redaction is kept.
+    /// What the last save did.
+    pub fn outcome(&self) -> SaveOutcome {
+        self.outcome
+    }
+
+    /// Writes the result over the file it came from, or to `to`. A picture of a format that is not written back
+    /// goes to a new PNG beside it. `to` must be a new name unless it is the opened file: see
+    /// [`Session::save_replacing`]. On success the session holds the saved pixels and no marks: nothing of what
+    /// lay under a redaction is kept.
     pub fn save(&mut self, to: Option<PathBuf>) -> Result<PathBuf, SaveError> {
+        self.save_with(to, false)
+    }
+
+    /// Like [`Session::save`] to `to`, replacing a different file of that name.
+    pub fn save_replacing(&mut self, to: PathBuf) -> Result<PathBuf, SaveError> {
+        self.save_with(Some(to), true)
+    }
+
+    fn save_with(
+        &mut self,
+        to: Option<PathBuf>,
+        replace_other: bool,
+    ) -> Result<PathBuf, SaveError> {
+        self.finish_drag();
         self.finish_text();
-        let bytes = self
-            .encoded()
-            .map_err(|e| SaveError::Other(e.to_string()))?;
-        let (target, existing) = match to {
-            Some(p) => (p, false),
-            None => (
-                io::target_for(&self.path, self.pic.format),
-                self.pic.format != io::Format::Other,
+        let mut result = self.export();
+        let (target, format) = match &to {
+            Some(p) => (p.clone(), io::format_for_name(p).ok_or(SaveError::BadName)?),
+            None if self.pic.format == io::Format::Other => (
+                io::unused_png_name(&self.path, |p| p.symlink_metadata().is_ok()),
+                io::Format::Png,
             ),
+            None => (self.path.clone(), self.pic.format),
         };
-        io::save_over(&target, &bytes, existing)?;
-        self.pic = self.export();
+        // A profile is written in the file's own way; across PNG and JPEG it is dropped.
+        if (result.format == io::Format::Jpeg) != (format == io::Format::Jpeg) {
+            result.color_chunks.clear();
+        }
+        result.format = format;
+        let bytes = io::encode(&result).map_err(|e| SaveError::Other(e.to_string()))?;
+
+        let in_place = to.is_none() && self.pic.format != io::Format::Other
+            || to.as_ref().is_some_and(|p| io::same_file(p, &self.path));
+        let mut other_names = false;
+        if in_place {
+            if !target.exists() {
+                return Err(SaveError::Vanished);
+            }
+            if FileStamp::of(&target) != self.stamp {
+                return Err(SaveError::Changed);
+            }
+            other_names = io::has_other_names(&target);
+            io::save_over(&target, &bytes, true)?;
+        } else if replace_other && target.exists() {
+            io::save_over(&target, &bytes, false)?;
+        } else {
+            io::save_new(&target, &bytes)?;
+        }
+        self.outcome = SaveOutcome {
+            original_kept: !io::same_file(&target, &self.original),
+            other_names,
+            replaced_original: io::same_file(&target, &self.original),
+        };
+        self.pic = result;
         self.doc = Doc::default();
         self.saved = Doc::default();
         self.history = History::default();
         self.selected = None;
         self.display.reset();
         self.viewport.fit(self.pic.width, self.pic.height);
+        self.stamp = FileStamp::of(&target);
         self.path = target.clone();
         Ok(target)
     }

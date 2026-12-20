@@ -276,14 +276,25 @@ fn block_gray(id: u32, i: i32, j: i32) -> u8 {
     48 + (h % 160) as u8
 }
 
+/// Float noise allowed when snapping a picture pixel edge to a layer pixel edge.
+const EPS: f32 = 1e-3;
+
 /// Writes opaque pixels over every layer pixel the redaction touches. Nothing is blended, so nothing of what
-/// lies beneath it survives, and a partly covered pixel at the edge is covered whole.
+/// lies beneath it survives, and a partly covered picture pixel at the edge is covered whole.
 fn redact(layer: &mut Pixmap, mark: &Mark, r: Rect, view: View) {
     let (w, h) = (layer.width() as i32, layer.height() as i32);
-    let a = view.to_layer(Pt::new(r.x0, r.y0));
-    let b = view.to_layer(Pt::new(r.x1, r.y1));
-    let (x0, y0) = ((a.x.floor() as i32).max(0), (a.y.floor() as i32).max(0));
-    let (x1, y1) = ((b.x.ceil() as i32).min(w), (b.y.ceil() as i32).min(h));
+    // The file covers whole picture pixels. A layer pixel shows covered only when every picture pixel under it is
+    // covered, so what the window shows is never more than what is saved.
+    let a = view.to_layer(Pt::new(r.x0.floor(), r.y0.floor()));
+    let b = view.to_layer(Pt::new(r.x1.ceil(), r.y1.ceil()));
+    let (x0, y0) = (
+        ((a.x - EPS).ceil() as i32).max(0),
+        ((a.y - EPS).ceil() as i32).max(0),
+    );
+    let (x1, y1) = (
+        ((b.x + EPS).floor() as i32).min(w),
+        ((b.y + EPS).floor() as i32).min(h),
+    );
     if x0 >= x1 || y0 >= y1 {
         return;
     }

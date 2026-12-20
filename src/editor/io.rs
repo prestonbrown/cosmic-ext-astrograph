@@ -5,6 +5,8 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use crate::geometry::PixelRect;
+use image::ImageEncoder;
+
 use crate::save::{self, Pixels};
 
 /// What a file was, which decides how it is saved.
@@ -24,7 +26,8 @@ pub struct Picture {
     pub channels: u8,
     pub data: Vec<u8>,
     pub format: Format,
-    /// The PNG chunks that say how to read its colors (profile, gamma), copied back into every saved PNG.
+    /// For a PNG source: the raw PNG chunks that say how to read its colors (profile, gamma), spliced back into
+    /// every PNG written. For a JPEG: its ICC profile, written back as the JPEG's own profile. Empty otherwise.
     pub color_chunks: Vec<u8>,
 }
 
@@ -64,23 +67,24 @@ pub fn open(path: &Path) -> Result<Picture, OpenError> {
         io::ErrorKind::NotFound => OpenError::Missing,
         _ => OpenError::Unreadable(plain(&e)),
     })?;
-    let format = match image::guess_format(&bytes) {
-        Ok(image::ImageFormat::Png) => Format::Png,
-        Ok(image::ImageFormat::Jpeg) => Format::Jpeg,
-        Ok(_) => Format::Other,
-        Err(_) => return Err(OpenError::NotAPicture),
+    let guessed = image::guess_format(&bytes).map_err(|_| OpenError::NotAPicture)?;
+    let format = match guessed {
+        // A PNG that cannot be written back faithfully (animated, 16-bit) is kept like WebP and GIF.
+        image::ImageFormat::Png if png_is_plain(&bytes) => Format::Png,
+        image::ImageFormat::Jpeg => Format::Jpeg,
+        _ => Format::Other,
     };
-    let decoded = decode_upright(&bytes).ok_or(OpenError::NotAPicture)?;
+    let (decoded, profile) = decode_upright(&bytes).ok_or(OpenError::NotAPicture)?;
     let (width, height) = (decoded.width(), decoded.height());
     let (channels, data) = if decoded.color().has_alpha() {
         (4, decoded.into_rgba8().into_raw())
     } else {
         (3, decoded.into_rgb8().into_raw())
     };
-    let color_chunks = if format == Format::Png {
-        png_color_chunks(&bytes)
-    } else {
-        Vec::new()
+    let color_chunks = match guessed {
+        image::ImageFormat::Png => png_color_chunks(&bytes),
+        image::ImageFormat::Jpeg => profile.unwrap_or_default(),
+        _ => Vec::new(),
     };
     Ok(Picture {
         width,
@@ -93,18 +97,19 @@ pub fn open(path: &Path) -> Result<Picture, OpenError> {
 }
 
 /// Decodes a picture and turns it the way its orientation tag says, so what is shown and saved is upright.
-fn decode_upright(bytes: &[u8]) -> Option<image::DynamicImage> {
+fn decode_upright(bytes: &[u8]) -> Option<(image::DynamicImage, Option<Vec<u8>>)> {
     use image::ImageDecoder;
     let reader = image::ImageReader::new(io::Cursor::new(bytes))
         .with_guessed_format()
         .ok()?;
     let mut decoder = reader.into_decoder().ok()?;
     let orientation = decoder.orientation().ok();
+    let profile = decoder.icc_profile().ok().flatten();
     let mut img = image::DynamicImage::from_decoder(decoder).ok()?;
     if let Some(o) = orientation {
         img.apply_orientation(o);
     }
-    Some(img)
+    Some((img, profile))
 }
 
 fn plain(e: &io::Error) -> String {
@@ -114,26 +119,40 @@ fn plain(e: &io::Error) -> String {
     }
 }
 
+/// Whether a PNG is one still picture of 8 bits or less a channel, which the editor writes back without loss.
+fn png_is_plain(png: &[u8]) -> bool {
+    let bit_depth = png.get(PNG_HEADER_LEN + 16).copied();
+    bit_depth != Some(16) && !png_chunks(png).any(|(kind, _)| kind == b"acTL")
+}
+
+/// The chunks of a PNG as (type, whole chunk bytes), stopping at the first one that is cut off.
+fn png_chunks(png: &[u8]) -> impl Iterator<Item = (&[u8], &[u8])> {
+    let mut at = PNG_HEADER_LEN;
+    std::iter::from_fn(move || {
+        if at + 12 > png.len() {
+            return None;
+        }
+        let len = u32::from_be_bytes([png[at], png[at + 1], png[at + 2], png[at + 3]]) as usize;
+        let end = at.checked_add(12 + len).filter(|e| *e <= png.len())?;
+        let chunk = (&png[at + 4..at + 8], &png[at..end]);
+        at = end;
+        Some(chunk)
+    })
+}
+
 const COLOR_CHUNKS: [&[u8; 4]; 5] = [b"iCCP", b"sRGB", b"gAMA", b"cHRM", b"cICP"];
 const PNG_HEADER_LEN: usize = 8;
 const IHDR_CHUNK_LEN: usize = 25;
 
-/// The raw bytes (length, type, data, CRC) of the chunks that say how to read a PNG's colors.
+/// The raw bytes (length, type, data, CRC) of the chunks that say how to read a PNG's colors. A gray picture's
+/// profile describes gray, which the RGB result cannot carry, so it is left out.
 fn png_color_chunks(png: &[u8]) -> Vec<u8> {
-    let mut out = Vec::new();
-    let mut at = PNG_HEADER_LEN;
-    while at + 12 <= png.len() {
-        let len = u32::from_be_bytes([png[at], png[at + 1], png[at + 2], png[at + 3]]) as usize;
-        let end = at + 12 + len;
-        if end > png.len() {
-            break;
-        }
-        if COLOR_CHUNKS.iter().any(|t| png[at + 4..at + 8] == t[..]) {
-            out.extend_from_slice(&png[at..end]);
-        }
-        at = end;
-    }
-    out
+    let gray = matches!(png.get(PNG_HEADER_LEN + 17), Some(0 | 4));
+    png_chunks(png)
+        .filter(|(kind, _)| COLOR_CHUNKS.iter().any(|t| kind == &&t[..]))
+        .filter(|(kind, _)| !(gray && kind == b"iCCP"))
+        .flat_map(|(_, chunk)| chunk.iter().copied())
+        .collect()
 }
 
 /// Encodes `pic` in its own format: PNG with no metadata but its color chunks, or JPEG at quality 95 with none.
@@ -158,7 +177,12 @@ pub fn encode(pic: &Picture) -> io::Result<Vec<u8>> {
                     .collect()
             };
             let mut out = Vec::new();
-            image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, 95)
+            let mut encoder = image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, 95);
+            if !pic.color_chunks.is_empty() {
+                // A profile too large for a JPEG is dropped rather than failing the save.
+                let _ = encoder.set_icc_profile(pic.color_chunks.clone());
+            }
+            encoder
                 .encode(&rgb, pic.width, pic.height, image::ExtendedColorType::Rgb8)
                 .map_err(io::Error::other)?;
             Ok(out)
@@ -166,13 +190,67 @@ pub fn encode(pic: &Picture) -> io::Result<Vec<u8>> {
     }
 }
 
-/// Where a picture opened from `path` is saved: the same file, or a PNG beside it for formats that are not
-/// written back.
-pub fn target_for(path: &Path, format: Format) -> PathBuf {
-    match format {
-        Format::Other => path.with_extension("png"),
-        _ => path.to_path_buf(),
+/// The format a file name asks for: `.png`, `.jpg` or `.jpeg` in any case.
+pub fn format_for_name(path: &Path) -> Option<Format> {
+    match path.extension()?.to_str()?.to_ascii_lowercase().as_str() {
+        "png" => Some(Format::Png),
+        "jpg" | "jpeg" => Some(Format::Jpeg),
+        _ => None,
     }
+}
+
+/// Where a picture of another format goes: a PNG beside `path` under the first name nobody uses (`a.png`,
+/// `a (2).png`, ...). The caller still writes it without replacing, so a name taken meanwhile is skipped.
+pub fn unused_png_name(path: &Path, taken: impl Fn(&Path) -> bool) -> PathBuf {
+    let stem = path
+        .file_stem()
+        .map(|s| s.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "picture".into());
+    (1u32..)
+        .map(|n| match n {
+            1 => path.with_file_name(format!("{stem}.png")),
+            n => path.with_file_name(format!("{stem} ({n}).png")),
+        })
+        .find(|p| !taken(p))
+        .expect("an unbounded range has an unused name")
+}
+
+/// Whether two paths name the same file, following links. Paths that do not exist are equal only if identical.
+pub fn same_file(a: &Path, b: &Path) -> bool {
+    match (std::fs::canonicalize(a), std::fs::canonicalize(b)) {
+        (Ok(a), Ok(b)) => a == b,
+        _ => a == b,
+    }
+}
+
+/// What a file looked like when the editor last read or wrote it. A different stamp means someone else changed it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct FileStamp {
+    device: u64,
+    inode: u64,
+    size: u64,
+    modified: (i64, i64),
+}
+
+impl FileStamp {
+    /// The stamp of the file `path` leads to, or `None` when there is none.
+    pub fn of(path: &Path) -> Option<FileStamp> {
+        use std::os::unix::fs::MetadataExt;
+        let m = std::fs::metadata(path).ok()?;
+        Some(FileStamp {
+            device: m.dev(),
+            inode: m.ino(),
+            size: m.size(),
+            modified: (m.mtime(), m.mtime_nsec()),
+        })
+    }
+}
+
+/// True when more than one name leads to the file at `path`, so replacing it leaves the old bytes under another
+/// name.
+pub fn has_other_names(path: &Path) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    std::fs::metadata(path).is_ok_and(|m| m.nlink() > 1)
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -180,6 +258,14 @@ pub enum SaveError {
     /// The file was moved or deleted since it was opened.
     Vanished,
     ReadOnly,
+    /// Another program changed the file since the editor read or wrote it.
+    Changed,
+    /// The name is taken by a file other than the one being edited.
+    Exists,
+    /// The name does not end in .png, .jpg or .jpeg.
+    BadName,
+    /// The folder of the new name does not exist.
+    NoFolder,
     Other(String),
 }
 
@@ -188,8 +274,14 @@ impl fmt::Display for SaveError {
         match self {
             SaveError::Vanished => f.write_str("The file is gone. Use Save as to keep your marks."),
             SaveError::ReadOnly => {
-                f.write_str("This folder is read-only. Use Save as to pick another.")
+                f.write_str("This file or its folder is read-only. Use Save as to pick another.")
             }
+            SaveError::Changed => f.write_str(
+                "Another program changed this file. Saving would undo that. Use Save as to keep your marks.",
+            ),
+            SaveError::Exists => f.write_str("A file with this name already exists."),
+            SaveError::BadName => f.write_str("The name must end in .png, .jpg or .jpeg."),
+            SaveError::NoFolder => f.write_str("That folder does not exist. Pick another name."),
             SaveError::Other(why) => write!(f, "Saving failed: {why}. Your marks are still here."),
         }
     }
@@ -201,11 +293,24 @@ pub fn save_over(path: &Path, bytes: &[u8], must_exist: bool) -> Result<(), Save
     if must_exist && !path.exists() {
         return Err(SaveError::Vanished);
     }
-    save::replace(path, bytes).map_err(|e| match e.kind() {
-        io::ErrorKind::PermissionDenied | io::ErrorKind::ReadOnlyFilesystem => SaveError::ReadOnly,
-        io::ErrorKind::NotFound => SaveError::Vanished,
-        _ => SaveError::Other(plain(&e)),
+    save::replace(path, bytes).map_err(|e| map_write_error(&e, must_exist))
+}
+
+/// Writes `bytes` to `path`, which must not exist yet.
+pub fn save_new(path: &Path, bytes: &[u8]) -> Result<(), SaveError> {
+    save::create_new(path, bytes).map_err(|e| match e.kind() {
+        io::ErrorKind::AlreadyExists => SaveError::Exists,
+        _ => map_write_error(&e, false),
     })
+}
+
+fn map_write_error(e: &io::Error, must_exist: bool) -> SaveError {
+    match e.kind() {
+        io::ErrorKind::PermissionDenied | io::ErrorKind::ReadOnlyFilesystem => SaveError::ReadOnly,
+        io::ErrorKind::NotFound if must_exist => SaveError::Vanished,
+        io::ErrorKind::NotFound => SaveError::NoFolder,
+        _ => SaveError::Other(plain(e)),
+    }
 }
 
 #[cfg(test)]
@@ -408,14 +513,24 @@ mod tests {
     }
 
     #[test]
-    fn other_formats_are_saved_as_a_png_beside_the_original() {
+    fn other_formats_go_to_the_first_free_png_name() {
+        let taken = |p: &Path| p == Path::new("/x/a.png") || p == Path::new("/x/a (2).png");
         assert_eq!(
-            target_for(Path::new("/x/a.webp"), Format::Other),
-            Path::new("/x/a.png")
+            unused_png_name(Path::new("/x/a.webp"), taken),
+            Path::new("/x/a (3).png")
         );
         assert_eq!(
-            target_for(Path::new("/x/a.jpg"), Format::Jpeg),
-            Path::new("/x/a.jpg")
+            unused_png_name(Path::new("/x/b.gif"), taken),
+            Path::new("/x/b.png")
         );
+    }
+
+    #[test]
+    fn the_name_decides_the_format() {
+        assert_eq!(format_for_name(Path::new("a.PNG")), Some(Format::Png));
+        assert_eq!(format_for_name(Path::new("a.jpeg")), Some(Format::Jpeg));
+        assert_eq!(format_for_name(Path::new("a.jpg")), Some(Format::Jpeg));
+        assert_eq!(format_for_name(Path::new("a.webp")), None);
+        assert_eq!(format_for_name(Path::new("a")), None);
     }
 }

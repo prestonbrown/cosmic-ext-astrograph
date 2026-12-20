@@ -154,7 +154,7 @@ fn write_new(
     link: impl Fn(&Path, &Path) -> io::Result<()>,
 ) -> io::Result<PathBuf> {
     fs::create_dir_all(dir)?;
-    let tmp = write_temp(dir, png)?;
+    let tmp = write_temp(dir, png, 0o666)?;
     let result = naming::claim(dir, time, |final_path| match link(&tmp, final_path) {
         Err(e) if e.kind() != io::ErrorKind::AlreadyExists => write_direct(final_path, png),
         other => other,
@@ -164,8 +164,10 @@ fn write_new(
 }
 
 /// Writes `bytes` to a new hidden temp file in `dir` and syncs it, so a crash never leaves a final name on a
-/// partial file (about 15 ms for 5 MB on an SSD). The caller gives it a name or removes it.
-fn write_temp(dir: &Path, bytes: &[u8]) -> io::Result<PathBuf> {
+/// partial file (about 15 ms for 5 MB on an SSD). It is created with `mode` (less the umask), so a file meant to
+/// be private is never readable by others, not even briefly. The caller gives it a name or removes it.
+fn write_temp(dir: &Path, bytes: &[u8], mode: u32) -> io::Result<PathBuf> {
+    use std::os::unix::fs::OpenOptionsExt;
     static COUNTER: AtomicU32 = AtomicU32::new(0);
     let tmp = dir.join(format!(
         ".astrograph-{}-{}.tmp",
@@ -173,7 +175,11 @@ fn write_temp(dir: &Path, bytes: &[u8]) -> io::Result<PathBuf> {
         COUNTER.fetch_add(1, Ordering::Relaxed)
     ));
     let written = (|| {
-        let mut f = OpenOptions::new().write(true).create_new(true).open(&tmp)?;
+        let mut f = OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(mode)
+            .open(&tmp)?;
         f.write_all(bytes)?;
         f.sync_all()
     })();
@@ -187,20 +193,47 @@ fn write_temp(dir: &Path, bytes: &[u8]) -> io::Result<PathBuf> {
 }
 
 /// Replaces the file at `path` with `bytes` in one step: readers see the old file or the new one, never a
-/// mix, and on any error the old file is untouched. The new file keeps the old one's permissions.
+/// mix, and on any error the old file is untouched. A link is followed, so the file it points to is the one
+/// replaced. The new file keeps the old one's permissions. A file the user cannot write is not replaced, even
+/// though the folder would allow it.
 pub fn replace(path: &Path, bytes: &[u8]) -> io::Result<()> {
-    let dir = path.parent().filter(|d| !d.as_os_str().is_empty());
+    let real = fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    let old = fs::metadata(&real).ok();
+    if old.is_some() && !writable(&real) {
+        return Err(io::ErrorKind::PermissionDenied.into());
+    }
+    let dir = real.parent().filter(|d| !d.as_os_str().is_empty());
     let dir = dir.unwrap_or_else(|| Path::new("."));
-    let tmp = write_temp(dir, bytes)?;
+    let tmp = write_temp(dir, bytes, if old.is_some() { 0o600 } else { 0o666 })?;
     let result = (|| {
-        if let Ok(meta) = fs::metadata(path) {
+        if let Some(meta) = &old {
             fs::set_permissions(&tmp, meta.permissions())?;
         }
-        fs::rename(&tmp, path)
+        fs::rename(&tmp, &real)
     })();
     if result.is_err() {
         let _ = fs::remove_file(&tmp);
     }
+    result
+}
+
+fn writable(path: &Path) -> bool {
+    use std::os::unix::ffi::OsStrExt;
+    std::ffi::CString::new(path.as_os_str().as_bytes())
+        .is_ok_and(|c| unsafe { libc::access(c.as_ptr(), libc::W_OK) } == 0)
+}
+
+/// Writes `bytes` to `path`, which must not exist: the name is taken only when the bytes are complete, and an
+/// existing file is never replaced (`AlreadyExists`).
+pub fn create_new(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    let dir = path.parent().filter(|d| !d.as_os_str().is_empty());
+    let dir = dir.unwrap_or_else(|| Path::new("."));
+    let tmp = write_temp(dir, bytes, 0o666)?;
+    let result = match fs::hard_link(&tmp, path) {
+        Err(e) if e.kind() != io::ErrorKind::AlreadyExists => write_direct(path, bytes),
+        other => other,
+    };
+    let _ = fs::remove_file(&tmp);
     result
 }
 
