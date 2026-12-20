@@ -388,6 +388,7 @@ pub fn keys_answer(result: Result<keys::Report, String>) -> Vec<String> {
     match result {
         Ok(report) if !report.refused => vec![
             "Done. Super+Shift+S and Print Screen open this.".to_owned(),
+            super::bar_layout::OFFER_KEYS.to_owned(),
             "To undo, run: cosmic-ext-astrograph keys remove".to_owned(),
         ],
         Ok(report) => {

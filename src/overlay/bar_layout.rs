@@ -196,6 +196,7 @@ pub fn timer_label(t: Timer) -> &'static str {
 }
 
 pub const OFFER_QUESTION: &str = "Use Super+Shift+S and Print Screen for this?";
+pub const OFFER_KEYS: &str = "Shift+Print Screen: desktop. Alt+Print Screen: window.";
 pub const OFFER_UNDO: &str = "Undo any time with: cosmic-ext-astrograph keys remove";
 pub const FOLDER_NOTE: &str =
     "Other folder closes this screen to pick a folder. Press the key again afterward.";
@@ -271,11 +272,12 @@ pub fn layout(
 
     // The first-run line sits right above the bar.
     let offer_h = if m.item_h < 32 { 112 } else { 124 };
-    let offer_w = up4(
-        (width(OFFER_QUESTION).max(small(OFFER_UNDO)) + 2 * m.panel_pad)
-            .max(total_w)
-            .min(max_w),
-    );
+    let offer_w = up4((width(OFFER_QUESTION)
+        .max(small(OFFER_UNDO))
+        .max(small(OFFER_KEYS))
+        + 2 * m.panel_pad)
+        .max(total_w)
+        .min(max_w));
     let offer_rect = IRect::new(
         (bar.x + (bar.w - offer_w) / 2).clamp(0, (sw - offer_w).max(0)) / 4 * 4,
         (bar.y - m.stack_gap - offer_h).max(0),
@@ -288,6 +290,7 @@ pub fn layout(
         let lines: Vec<(String, TextKind)> = match input.offer {
             Offer::Ask => vec![
                 (OFFER_QUESTION.to_owned(), TextKind::Body),
+                (OFFER_KEYS.to_owned(), TextKind::Muted),
                 (OFFER_UNDO.to_owned(), TextKind::Muted),
             ],
             Offer::Done(lines) => lines
