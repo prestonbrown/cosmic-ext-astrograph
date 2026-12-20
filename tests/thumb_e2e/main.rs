@@ -127,6 +127,7 @@ impl Rig {
         // An earlier test may have left the pointer over where a card goes.
         input.send("move 300 300");
         input.send("wait 0.3");
+        cosmic_ext_astrograph::testing::require_private_compositor();
         let mut cap = Capturer::connect().expect("connect to the nested compositor");
         let base = look(&mut cap);
         assert_eq!((base.w, base.h), (W, H), "the nested output is {W}x{H}");

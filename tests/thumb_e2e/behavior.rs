@@ -333,6 +333,7 @@ fn a_scale_change_with_a_card_and_a_pin_up() {
 }
 
 fn set_scale(scale: f64) {
+    cosmic_ext_astrograph::testing::require_private_compositor();
     let name = Capturer::connect()
         .unwrap()
         .screens(false)

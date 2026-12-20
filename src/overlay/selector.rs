@@ -1012,6 +1012,8 @@ mod tests {
 
     #[test]
     fn the_service_is_told_once_when_the_compositor_does_not_come_back() {
+        // The test needs the connection to fail; a compositor in the environment would make it succeed.
+        crate::testing::require_no_compositor();
         let (told, heard) = std::sync::mpsc::channel();
         let timing = Timing {
             retry: Duration::from_millis(10),
