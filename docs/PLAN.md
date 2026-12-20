@@ -79,6 +79,12 @@ gray 100 gives (178, 50, 50).
 
 Decisions: the editor does not start the service; a pin has no copy action, so an old pin cannot copy old pixels.
 
+## One-key captures
+
+`desktop [--copy]` and `window --active [--copy]` take a picture at once, no selection: `compose` (arranging and
+enlarging screens), `service::quick`, the keys Shift+Print Screen and Alt+Print Screen. State: done. The `tests/desktop_speed.rs`
+timing joins the speed gate.
+
 ## Known, for later
 
 - Editor: without the service, a copy lasts only while the editor window is open.
@@ -115,6 +121,14 @@ Decisions: the editor does not start the service; a pin has no copy action, so a
 - **`service`** calls the overlay through a small trait, so each can be tested alone.
 
 ## Test values, worked out by hand
+
+Desktop layout, largest scale S, position = round((x - min x) * S), size = picture size * S / own scale:
+
+| Screens (logical x, y, w, h @ scale) | Slots in the picture (x, y, w, h) | Picture |
+|---|---|---|
+| 0,0,3440,1440 @1 and 3440,0,1920,1080 @1 | 0,0,3440,1440 and 3440,0,1920,1080 | 5360 x 1440 |
+| -1920,0,1920,1080 and 0,-300,2560,1440, both @1 | 0,300,1920,1080 and 1920,0,2560,1440 | 4480 x 1440 |
+| 0,0,3440,1440 @1 and 3440,0,4096,1728 @1.25 | 0,0,4300,1800 and 4300,0,5120,2160 | 9420 x 2160 |
 
 Logical to pixels, picture 3440 × 1440 unless noted:
 

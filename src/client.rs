@@ -33,7 +33,11 @@ pub enum Outcome {
 fn wants_service(request: &Request) -> bool {
     matches!(
         request,
-        Request::Region | Request::Window | Request::Screen(_)
+        Request::Region
+            | Request::Window
+            | Request::Screen(_)
+            | Request::Desktop { .. }
+            | Request::ActiveWindow { .. }
     )
 }
 
@@ -176,7 +180,15 @@ pub fn run(request: Request) -> i32 {
     }
     match send(&socket_path(), &request, true) {
         Outcome::Done(t) => {
-            if !t.is_empty() && matches!(request, Request::Status | Request::Screen(_)) {
+            if !t.is_empty()
+                && matches!(
+                    request,
+                    Request::Status
+                        | Request::Screen(_)
+                        | Request::Desktop { .. }
+                        | Request::ActiveWindow { .. }
+                )
+            {
                 println!("{t}");
             }
             0

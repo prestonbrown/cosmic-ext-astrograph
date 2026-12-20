@@ -78,5 +78,32 @@ class Check(unittest.TestCase):
         self.assertEqual([r.endswith("OVER") for r in report], [False, False, False, True, False, False])
 
 
+class Desktop(unittest.TestCase):
+    BUFFERS = ("TIMING desktop 3440x1440@1 + 5120x2160@1.25, buffers to PNG, 20 runs: "
+               "p50 200 ms, p95 {p95} ms, max 300 ms (last run: convert 50, arrange 60, encode 90)")
+    SAVED = "TIMING {size} desktop, full-screen noise pattern, 20 runs: p50 150 ms, p95 {p95} ms, max 300 ms"
+
+    def lines(self, saved_p95=200, buffers_p95=300):
+        return [self.SAVED.format(size="3440x1440", p95=saved_p95), self.BUFFERS.format(p95=buffers_p95)]
+
+    def run_check(self, lines):
+        return sp.check_desktop(sp.measurements(lines), ("3440x1440",), 400)
+
+    def test_inside_the_budget_passes(self):
+        report, status = self.run_check(self.lines())
+        self.assertEqual((status, len(report)), (0, 2))
+
+    def test_the_two_screen_work_is_gated_at_exactly_the_budget(self):
+        self.assertEqual(self.run_check(self.lines(buffers_p95=400.0))[1], 0)
+        self.assertEqual(self.run_check(self.lines(buffers_p95=400.1))[1], 1)
+
+    def test_a_slow_desktop_request_fails(self):
+        self.assertEqual(self.run_check(self.lines(saved_p95=401))[1], 1)
+
+    def test_a_missing_line_is_not_a_pass(self):
+        for keep in (0, 1):
+            self.assertEqual(self.run_check([self.lines()[keep]])[1], 2)
+
+
 if __name__ == "__main__":
     unittest.main()

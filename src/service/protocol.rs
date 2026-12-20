@@ -1,8 +1,9 @@
 //! The control protocol: one request line, one reply line, then the connection closes.
 //!
-//! Requests: `region`, `window`, `screen`, `screen NAME`, `cancel`, `status`, `version`, `quit`, `hold SIZE`. Replies
-//! start with `ok` or `error` followed by a plain sentence. `hold SIZE` is followed, after its newline, by SIZE bytes
-//! of PNG that the service puts on the clipboard and keeps there. A request line is at most [`MAX_LINE`] bytes and must arrive within
+//! Requests: `region`, `window`, `screen`, `screen NAME`, `desktop [copy]`, `window active [copy]`, `cancel`, `status`,
+//! `version`, `quit`, `hold SIZE`. Replies start with `ok` or `error` followed by a plain sentence. `hold SIZE` is
+//! followed, after its newline, by SIZE bytes of PNG that the service puts on the clipboard and keeps there. A request
+//! line is at most [`MAX_LINE`] bytes and must arrive within
 //! [`READ_TIME`] in total, however slowly it is sent.
 
 use std::io::{self, Read};
@@ -25,6 +26,14 @@ pub enum Request {
     Window,
     /// The named screen, or the default one.
     Screen(Option<String>),
+    /// Every screen in one picture, taken at once. `copy` copies without saving.
+    Desktop {
+        copy: bool,
+    },
+    /// The window that has the focus, taken at once.
+    ActiveWindow {
+        copy: bool,
+    },
     Cancel,
     Status,
     /// The version of the program the service runs.
@@ -65,31 +74,50 @@ fn valid_name(name: &str) -> bool {
 }
 
 pub fn parse(line: &str) -> Result<Request, ParseError> {
-    let mut words = line.split_whitespace();
-    let verb = words.next().ok_or(ParseError::Empty)?;
-    let arg = words.next();
-    if words.next().is_some() {
-        return Err(ParseError::ExtraWords);
-    }
-    let no_arg = |r: Request| match arg {
-        None => Ok(r),
-        Some(_) => Err(ParseError::ExtraWords),
+    let words: Vec<&str> = line.split_whitespace().collect();
+    let (verb, rest) = words.split_first().ok_or(ParseError::Empty)?;
+    let no_arg = |r: Request| {
+        if rest.is_empty() {
+            Ok(r)
+        } else {
+            Err(ParseError::ExtraWords)
+        }
     };
-    match verb {
+    // `desktop [copy]` and `window active [copy]`.
+    let copy_flag = |rest: &[&str]| match rest {
+        [] => Ok(false),
+        ["copy"] => Ok(true),
+        [_] => Err(ParseError::Unknown),
+        _ => Err(ParseError::ExtraWords),
+    };
+    match *verb {
         "region" => no_arg(Request::Region),
-        "window" => no_arg(Request::Window),
+        "window" => match rest {
+            ["active", tail @ ..] => Ok(Request::ActiveWindow {
+                copy: copy_flag(tail)?,
+            }),
+            _ => no_arg(Request::Window),
+        },
+        "desktop" => Ok(Request::Desktop {
+            copy: copy_flag(rest)?,
+        }),
         "cancel" => no_arg(Request::Cancel),
         "status" => no_arg(Request::Status),
         "version" => no_arg(Request::Version),
         "quit" => no_arg(Request::Quit),
-        "hold" => match arg.and_then(|n| n.parse::<usize>().ok()) {
-            Some(n) if (1..=MAX_HOLD).contains(&n) => Ok(Request::Hold(n)),
-            _ => Err(ParseError::BadSize),
+        "hold" => match rest {
+            [n] => match n.parse::<usize>() {
+                Ok(n) if (1..=MAX_HOLD).contains(&n) => Ok(Request::Hold(n)),
+                _ => Err(ParseError::BadSize),
+            },
+            [] => Err(ParseError::BadSize),
+            _ => Err(ParseError::ExtraWords),
         },
-        "screen" => match arg {
-            None => Ok(Request::Screen(None)),
-            Some(n) if valid_name(n) => Ok(Request::Screen(Some(n.to_owned()))),
-            Some(_) => Err(ParseError::BadName),
+        "screen" => match rest {
+            [] => Ok(Request::Screen(None)),
+            [n] if valid_name(n) => Ok(Request::Screen(Some((*n).to_owned()))),
+            [_] => Err(ParseError::BadName),
+            _ => Err(ParseError::ExtraWords),
         },
         _ => Err(ParseError::Unknown),
     }
@@ -102,6 +130,10 @@ impl Request {
             Request::Window => "window\n".into(),
             Request::Screen(None) => "screen\n".into(),
             Request::Screen(Some(n)) => format!("screen {n}\n"),
+            Request::Desktop { copy: false } => "desktop\n".into(),
+            Request::Desktop { copy: true } => "desktop copy\n".into(),
+            Request::ActiveWindow { copy: false } => "window active\n".into(),
+            Request::ActiveWindow { copy: true } => "window active copy\n".into(),
             Request::Cancel => "cancel\n".into(),
             Request::Status => "status\n".into(),
             Request::Version => "version\n".into(),
@@ -267,6 +299,24 @@ mod tests {
     }
 
     #[test]
+    fn the_one_key_captures_parse_with_and_without_copy() {
+        assert_eq!(parse("desktop"), Ok(Request::Desktop { copy: false }));
+        assert_eq!(parse("desktop copy"), Ok(Request::Desktop { copy: true }));
+        assert_eq!(
+            parse("window active"),
+            Ok(Request::ActiveWindow { copy: false })
+        );
+        assert_eq!(
+            parse("window active copy"),
+            Ok(Request::ActiveWindow { copy: true })
+        );
+        assert_eq!(parse("desktop paste"), Err(ParseError::Unknown));
+        assert_eq!(parse("desktop copy x"), Err(ParseError::ExtraWords));
+        assert_eq!(parse("window active copy x"), Err(ParseError::ExtraWords));
+        assert_eq!(parse("window now"), Err(ParseError::ExtraWords));
+    }
+
+    #[test]
     fn bad_requests_are_named() {
         assert_eq!(parse(""), Err(ParseError::Empty));
         assert_eq!(parse("   "), Err(ParseError::Empty));
@@ -293,6 +343,10 @@ mod tests {
             Request::Window,
             Request::Screen(None),
             Request::Screen(Some("eDP-1".into())),
+            Request::Desktop { copy: false },
+            Request::Desktop { copy: true },
+            Request::ActiveWindow { copy: false },
+            Request::ActiveWindow { copy: true },
             Request::Version,
             Request::Cancel,
             Request::Status,
