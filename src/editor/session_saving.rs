@@ -218,7 +218,9 @@ impl Session {
                 }
             }
             None if self.pic.format == Format::Other => (
-                io::unused_png_name(&self.path, |p| p.symlink_metadata().is_ok()),
+                io::unused_png_name(&self.path, |p| p.symlink_metadata().is_ok()).ok_or_else(
+                    || SaveError::Other("no free file name beside the original".into()),
+                )?,
                 Format::Png,
                 Write::New,
             ),

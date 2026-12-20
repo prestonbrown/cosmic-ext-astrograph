@@ -210,19 +210,18 @@ pub fn format_for_name(path: &Path) -> Option<Format> {
 }
 
 /// Where a picture of another format goes: a PNG beside `path` under the first name nobody uses (`a.png`,
-/// `a (2).png`, ...). The caller still writes it without replacing, so a name taken meanwhile is skipped.
-pub fn unused_png_name(path: &Path, taken: impl Fn(&Path) -> bool) -> PathBuf {
+/// `a (2).png`, ... up to 1000 names, then `None`). The caller still writes it without replacing, so a name taken meanwhile is skipped.
+pub fn unused_png_name(path: &Path, taken: impl Fn(&Path) -> bool) -> Option<PathBuf> {
     let stem = path
         .file_stem()
         .map(|s| s.to_string_lossy().into_owned())
         .unwrap_or_else(|| "picture".into());
-    (1u32..)
+    (1u32..=1000)
         .map(|n| match n {
             1 => path.with_file_name(format!("{stem}.png")),
             n => path.with_file_name(format!("{stem} ({n}).png")),
         })
         .find(|p| !taken(p))
-        .expect("an unbounded range has an unused name")
 }
 
 /// Whether two paths name the same file, following links. Paths that do not exist are equal only if identical.
@@ -548,13 +547,14 @@ mod tests {
     fn other_formats_go_to_the_first_free_png_name() {
         let taken = |p: &Path| p == Path::new("/x/a.png") || p == Path::new("/x/a (2).png");
         assert_eq!(
-            unused_png_name(Path::new("/x/a.webp"), taken),
+            unused_png_name(Path::new("/x/a.webp"), taken).unwrap(),
             Path::new("/x/a (3).png")
         );
         assert_eq!(
-            unused_png_name(Path::new("/x/b.gif"), taken),
+            unused_png_name(Path::new("/x/b.gif"), taken).unwrap(),
             Path::new("/x/b.png")
         );
+        assert_eq!(unused_png_name(Path::new("/x/c.gif"), |_| true), None);
     }
 
     #[test]
