@@ -25,17 +25,28 @@ pub struct Want {
     pub verb: &'static str,
 }
 
-/// Super + Shift + S, plus the Mac-style trio when asked.
+/// Super + Shift + S, Shift + Print Screen (the desktop) and Alt + Print Screen (the active window), plus the
+/// Mac-style trio when asked.
 pub fn wanted(mac: bool) -> Vec<Want> {
     let mut keys = vec![Want {
         key: "Super+Shift+S",
         verb: "region",
     }];
+    keys.extend([
+        Want {
+            key: "Shift+Print",
+            verb: "desktop",
+        },
+        Want {
+            key: "Alt+Print",
+            verb: "window --active",
+        },
+    ]);
     if mac {
         keys.extend([
             Want {
                 key: "Super+Shift+3",
-                verb: "screen",
+                verb: "desktop",
             },
             Want {
                 key: "Super+Shift+4",
@@ -138,7 +149,8 @@ pub struct Report {
 
 /// What COSMIC's Screenshot action runs when nothing overrides it.
 const COSMIC_SCREENSHOT: &str = "cosmic-screenshot";
-const VERBS: [&str; 2] = ["region", "screen"];
+/// Every command this program binds, including those of older versions.
+const VERBS: [&str; 4] = ["region", "screen", "desktop", "window --active"];
 
 /// A command this program wrote into a shortcut, taken apart.
 #[derive(Debug, PartialEq, Eq)]
@@ -625,13 +637,21 @@ mod tests {
     const OTHER_S: &str =
         "{\n    (modifiers: [Super, Shift], key: \"s\"): Spawn(\"someone-else\"),\n}\n";
 
+    /// `OTHER_S` with the two Print Screen keys an install adds beside it.
+    fn other_s_with_extra_keys() -> String {
+        format!(
+            "{}    (modifiers: [Shift], key: \"Print\", description: Some(\"Astrograph\")): Spawn(\"cosmic-ext-astrograph desktop\"),\n    (modifiers: [Alt], key: \"Print\", description: Some(\"Astrograph\")): Spawn(\"cosmic-ext-astrograph window --active\"),\n}}\n",
+            OTHER_S.trim_end_matches("}\n")
+        )
+    }
+
     #[test]
     fn install_binds_super_shift_s_and_takes_over_the_screenshot_action() {
         let e = env();
         let report = install(&e.setup, false, false).unwrap();
         assert_eq!(
             e.custom(),
-            "{\n    (modifiers: [Super, Shift], key: \"s\", description: Some(\"Astrograph\")): Spawn(\"cosmic-ext-astrograph region\"),\n}\n"
+            "{\n    (modifiers: [Super, Shift], key: \"s\", description: Some(\"Astrograph\")): Spawn(\"cosmic-ext-astrograph region\"),\n    (modifiers: [Shift], key: \"Print\", description: Some(\"Astrograph\")): Spawn(\"cosmic-ext-astrograph desktop\"),\n    (modifiers: [Alt], key: \"Print\", description: Some(\"Astrograph\")): Spawn(\"cosmic-ext-astrograph window --active\"),\n}\n"
         );
         assert_eq!(
             e.actions(),
@@ -642,6 +662,8 @@ mod tests {
             report.lines,
             vec![
                 "Super+Shift+S now runs `cosmic-ext-astrograph region`",
+                "Shift+Print now runs `cosmic-ext-astrograph desktop`",
+                "Alt+Print now runs `cosmic-ext-astrograph window --active`",
                 "The Screenshot action (Print Screen) now runs `cosmic-ext-astrograph region`"
             ]
         );
@@ -654,8 +676,61 @@ mod tests {
         install(&e.setup, false, true).unwrap();
         assert_eq!(
             e.custom(),
-            "{\n    (modifiers: [Super, Shift], key: \"s\", description: Some(\"Astrograph\")): Spawn(\"cosmic-ext-astrograph region\"),\n    (modifiers: [Super, Shift], key: \"3\", description: Some(\"Astrograph\")): Spawn(\"cosmic-ext-astrograph screen\"),\n    (modifiers: [Super, Shift], key: \"4\", description: Some(\"Astrograph\")): Spawn(\"cosmic-ext-astrograph region\"),\n    (modifiers: [Super, Shift], key: \"5\", description: Some(\"Astrograph\")): Spawn(\"cosmic-ext-astrograph region\"),\n}\n"
+            "{\n    (modifiers: [Super, Shift], key: \"s\", description: Some(\"Astrograph\")): Spawn(\"cosmic-ext-astrograph region\"),\n    (modifiers: [Shift], key: \"Print\", description: Some(\"Astrograph\")): Spawn(\"cosmic-ext-astrograph desktop\"),\n    (modifiers: [Alt], key: \"Print\", description: Some(\"Astrograph\")): Spawn(\"cosmic-ext-astrograph window --active\"),\n    (modifiers: [Super, Shift], key: \"3\", description: Some(\"Astrograph\")): Spawn(\"cosmic-ext-astrograph desktop\"),\n    (modifiers: [Super, Shift], key: \"4\", description: Some(\"Astrograph\")): Spawn(\"cosmic-ext-astrograph region\"),\n    (modifiers: [Super, Shift], key: \"5\", description: Some(\"Astrograph\")): Spawn(\"cosmic-ext-astrograph region\"),\n}\n"
         );
+    }
+
+    const THEIR_PRINT: &str = "{\n    (modifiers: [Shift], key: \"Print\"): Spawn(\"their-shot\"),\n    (modifiers: [Alt], key: \"Print\"): Spawn(\"their-window\"),\n}\n";
+
+    #[test]
+    fn the_desktop_and_window_keys_never_take_an_occupied_key_and_remove_leaves_it_theirs() {
+        let e = env();
+        e.put(&e.setup.paths.user.join("custom"), THEIR_PRINT);
+        let report = install(&e.setup, false, false).unwrap();
+        assert!(report.refused);
+        assert!(
+            report
+                .lines
+                .iter()
+                .any(|l| l.starts_with("Shift+Print is already bound to")),
+            "{:?}",
+            report.lines
+        );
+        assert!(e.custom().contains("their-shot") && e.custom().contains("their-window"));
+        assert!(!e.custom().contains("cosmic-ext-astrograph desktop"));
+        remove(&e.setup).unwrap();
+        assert_eq!(e.custom(), THEIR_PRINT);
+    }
+
+    #[test]
+    fn replace_takes_the_print_keys_and_remove_gives_them_back() {
+        let e = env();
+        e.put(&e.setup.paths.user.join("custom"), THEIR_PRINT);
+        let report = install(&e.setup, true, false).unwrap();
+        assert!(!report.refused, "{:?}", report.lines);
+        assert!(e.custom().contains("else their-shot"));
+        assert!(e.custom().contains("else their-window"));
+        remove(&e.setup).unwrap();
+        assert_eq!(e.custom(), THEIR_PRINT);
+    }
+
+    #[test]
+    fn a_mac_key_bound_by_an_older_version_to_screen_moves_to_the_desktop() {
+        let e = env();
+        e.put(
+            &e.setup.paths.user.join("custom"),
+            "{\n    (modifiers: [Super, Shift], key: \"3\", description: Some(\"Astrograph\")): Spawn(\"cosmic-ext-astrograph screen\"),\n}\n",
+        );
+        let status = status(&e.setup, true).unwrap();
+        assert!(
+            status.contains(&"Super+Shift+3: runs Astrograph".to_owned()),
+            "{status:?}"
+        );
+        let report = install(&e.setup, false, true).unwrap();
+        assert!(!report.refused, "{:?}", report.lines);
+        assert!(e.custom().contains("key: \"3\", description: Some(\"Astrograph\")): Spawn(\"cosmic-ext-astrograph desktop\")"));
+        remove(&e.setup).unwrap();
+        assert!(!e.custom().contains("Spawn"), "{}", e.custom());
     }
 
     #[test]
@@ -664,7 +739,7 @@ mod tests {
         e.put(&e.setup.paths.user.join("custom"), OTHER_S);
         let report = install(&e.setup, false, false).unwrap();
         assert!(report.refused);
-        assert_eq!(e.custom(), OTHER_S);
+        assert_eq!(e.custom(), other_s_with_extra_keys());
         assert_eq!(
             report.lines[0],
             "Super+Shift+s is already bound to Spawn(\"someone-else\") (your shortcuts); not replaced, use --replace to take it"
@@ -683,7 +758,7 @@ mod tests {
         assert!(!report.refused);
         assert_eq!(
             e.custom(),
-            "{\n    (modifiers: [Super, Shift], key: \"s\", description: Some(\"Astrograph\")): Spawn(\"if command -v cosmic-ext-astrograph >/dev/null; then exec cosmic-ext-astrograph region; else someone-else\\nfi\"),\n}\n"
+            "{\n    (modifiers: [Super, Shift], key: \"s\", description: Some(\"Astrograph\")): Spawn(\"if command -v cosmic-ext-astrograph >/dev/null; then exec cosmic-ext-astrograph region; else someone-else\\nfi\"),\n    (modifiers: [Shift], key: \"Print\", description: Some(\"Astrograph\")): Spawn(\"cosmic-ext-astrograph desktop\"),\n    (modifiers: [Alt], key: \"Print\", description: Some(\"Astrograph\")): Spawn(\"cosmic-ext-astrograph window --active\"),\n}\n"
         );
         let lines = remove(&e.setup).unwrap();
         assert_eq!(e.custom(), OTHER_S);
@@ -699,7 +774,7 @@ mod tests {
             "{\n    Screenshot: \"flameshot gui\",\n}\n",
         );
         let report = install(&e.setup, false, false).unwrap();
-        assert!(report.lines[1].ends_with("instead of `flameshot gui`"));
+        assert!(report.lines[3].ends_with("instead of `flameshot gui`"));
         remove(&e.setup).unwrap();
         assert_eq!(e.actions(), "{\n    Screenshot: \"flameshot gui\",\n}\n");
     }
@@ -716,6 +791,8 @@ mod tests {
             keys,
             vec![
                 "Super+Shift+s",
+                "Shift+Print",
+                "Alt+Print",
                 "Super+Shift+3",
                 "Super+Shift+4",
                 "Super+Shift+5"
@@ -793,6 +870,8 @@ mod tests {
             status(&e.setup, false).unwrap(),
             vec![
                 "Super+Shift+S: free",
+                "Shift+Print: free",
+                "Alt+Print: free",
                 "Screenshot action (Print Screen): not set",
                 "Undo record: none"
             ]
@@ -802,8 +881,10 @@ mod tests {
             status(&e.setup, false).unwrap(),
             vec![
                 "Super+Shift+S: runs Astrograph",
+                "Shift+Print: runs Astrograph",
+                "Alt+Print: runs Astrograph",
                 "Screenshot action (Print Screen): runs Astrograph",
-                "Undo record: 1 keys and 1 actions stored"
+                "Undo record: 3 keys and 1 actions stored"
             ]
         );
         e.put(&e.setup.paths.user.join("custom"), OTHER_S);
@@ -1047,7 +1128,7 @@ mod tests {
         e.put(&e.setup.paths.user.join("custom"), OTHER_S);
         let second = install(&e.setup, false, false).unwrap();
         assert!(second.refused);
-        assert_eq!(e.custom(), OTHER_S);
+        assert_eq!(e.custom(), other_s_with_extra_keys());
         let lines = remove(&e.setup).unwrap();
         assert_eq!(e.custom(), OTHER_S, "{lines:?}");
         assert!(!e.actions().contains("Screenshot"));
@@ -1093,7 +1174,7 @@ mod tests {
         let lines = status(&e.setup, false).unwrap();
         assert_eq!(lines[0], "Super+Shift+S: runs Astrograph");
         assert_eq!(
-            lines[1],
+            lines[3],
             "Screenshot action (Print Screen): runs Astrograph"
         );
         assert!(!is_set_up(&e.setup), "the key points at the old path");
@@ -1243,7 +1324,7 @@ mod tests {
         install(&e.setup, true, false).unwrap();
         assert_eq!(
             e.custom(),
-            "{\n    (modifiers: [Super, Shift], key: \"s\", description: Some(\"Astrograph\")): Spawn(\"if command -v cosmic-ext-astrograph >/dev/null; then exec cosmic-ext-astrograph region; else someone-else\\nfi\"),\n}\n"
+            "{\n    (modifiers: [Super, Shift], key: \"s\", description: Some(\"Astrograph\")): Spawn(\"if command -v cosmic-ext-astrograph >/dev/null; then exec cosmic-ext-astrograph region; else someone-else\\nfi\"),\n    (modifiers: [Shift], key: \"Print\", description: Some(\"Astrograph\")): Spawn(\"cosmic-ext-astrograph desktop\"),\n    (modifiers: [Alt], key: \"Print\", description: Some(\"Astrograph\")): Spawn(\"cosmic-ext-astrograph window --active\"),\n}\n"
         );
         let again = install(&e.setup, true, false).unwrap();
         assert!(again.lines[0].contains("already runs"), "{:?}", again.lines);
