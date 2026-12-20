@@ -951,4 +951,20 @@ mod tests {
         assert!(!s.views(1200)[0].hovered);
         assert!(s.next_wake(1200).is_some(), "the card runs out its time");
     }
+
+    #[test]
+    fn a_swipe_moves_the_pressed_card_and_no_other() {
+        let (mut s, a, b) = two(1);
+        let p = at(1, 100.0, 30.0);
+        assert!(s.press(2100, 2100, p));
+        s.pointer_move(2150, 2150, Point::new(p.x + 100.0, p.y));
+        let v = s.views(2150);
+        assert_eq!(v[0].card, card_rect(0), "the lower card stays");
+        assert_eq!(v[1].card.x, card_rect(1).x + 100.0);
+        s.release(2200, 2200, Point::new(p.x + 100.0, p.y));
+        s.tick(2200 + SLIDE_MS);
+        let v = s.views(2200 + SLIDE_MS);
+        assert_eq!((v.len(), v[0].id), (1, a));
+        assert_ne!(v[0].id, b);
+    }
 }
