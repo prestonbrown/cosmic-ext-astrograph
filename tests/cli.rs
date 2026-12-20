@@ -454,3 +454,17 @@ fn the_first_region_starts_the_service() {
     assert_eq!(env.logged_pids().len(), 1, "{}", env.log());
     assert_eq!(env.run(&["quit"]).status.code(), Some(0));
 }
+
+#[test]
+fn a_file_name_that_is_not_utf8_gets_the_usage_text_not_a_panic() {
+    use std::os::unix::ffi::OsStrExt;
+    let env = Env::new();
+    let name = std::ffi::OsStr::from_bytes(b"pic\xff.png");
+    let out = env.command(&["edit"]).arg(name).output().unwrap();
+    assert_eq!(out.status.code(), Some(2));
+    assert!(
+        text(&out.stderr).starts_with("usage:"),
+        "{}",
+        text(&out.stderr)
+    );
+}

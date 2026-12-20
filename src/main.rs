@@ -5,6 +5,7 @@
 //!   screen [NAME]               capture a whole screen
 //!   desktop [--copy]            every screen in one picture, at once
 //!   window --active [--copy]    the window with the focus, at once
+//!   edit FILE                   open a picture in the markup editor
 //!   cancel | status | quit
 //!   --version | --help
 //!   keys install [--replace] [--mac] | remove | status
@@ -12,12 +13,19 @@
 use std::process::ExitCode;
 
 use cosmic_ext_astrograph::service::protocol::Request;
-use cosmic_ext_astrograph::{client, keys, serve};
+use cosmic_ext_astrograph::{client, edit, keys, serve};
 
-const USAGE: &str = "usage: cosmic-ext-astrograph serve | region | window | window --active [--copy] | screen [NAME] | desktop [--copy] | cancel | status | quit | keys install [--replace] [--mac] | keys remove | keys status | --version | --help";
+const USAGE: &str = "usage: cosmic-ext-astrograph serve | region | window | window --active [--copy] | screen [NAME] | desktop [--copy] | edit FILE | cancel | status | quit | keys install [--replace] [--mac] | keys remove | keys status | --version | --help";
 
 fn main() -> ExitCode {
-    let args: Vec<String> = std::env::args().skip(1).collect();
+    let Ok(args) = std::env::args_os()
+        .skip(1)
+        .map(|a| a.into_string())
+        .collect::<Result<Vec<String>, _>>()
+    else {
+        eprintln!("{USAGE}");
+        return ExitCode::from(2);
+    };
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
     let code = match args.as_slice() {
         ["serve"] => serve::run(),
@@ -29,6 +37,7 @@ fn main() -> ExitCode {
         ["window", "--active", "--copy"] => client::run(Request::ActiveWindow { copy: true }),
         ["screen"] => client::run(Request::Screen(None)),
         ["screen", name] => client::run(Request::Screen(Some((*name).to_owned()))),
+        ["edit", file] => edit::run(file),
         ["--version" | "-V"] => {
             println!("{} {}", env!("CARGO_PKG_NAME"), env!("CARGO_PKG_VERSION"));
             0

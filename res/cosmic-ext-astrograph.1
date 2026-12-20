@@ -3,7 +3,7 @@
 cosmic-ext-astrograph \- screenshots for the COSMIC desktop
 .SH SYNOPSIS
 .B cosmic-ext-astrograph
-.RB [ serve | region | window | screen " [" \fINAME\fP "] | cancel | status | quit ]"
+.RB [ serve | region | window | screen " [" \fINAME\fP "] | edit " \fIFILE\fP " | cancel | status | quit ]"
 .br
 .B cosmic-ext-astrograph keys
 .RB ( install " [" \-\-replace "] [" \-\-mac "] | " remove " | " status )
@@ -25,6 +25,10 @@ Starts the service if none is running.
 .TP
 .B window
 Open the selection in window mode. Starts the service if none is running.
+.TP
+.BR edit " " \fIFILE\fP
+Open a picture in the markup editor (the \fBcosmic-ext-astrograph-editor\fP program, which it starts).
+Saving writes the marks into the picture and replaces the file.
 .TP
 .BR screen " [" \fINAME\fP ]
 Capture a whole screen without showing a selection, and print the saved file's path.

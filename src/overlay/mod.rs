@@ -45,7 +45,7 @@ mod plan;
 mod selector;
 pub(crate) mod state;
 mod surfaces;
-pub(crate) mod text;
+pub mod text;
 pub(crate) mod theme;
 mod toolbar;
 mod windows;

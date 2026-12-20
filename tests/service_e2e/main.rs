@@ -443,6 +443,62 @@ fn a_clipboard_taken_by_another_client_ends_our_offer_and_frees_the_picture() {
     terminate(&mut svc);
 }
 
+#[test]
+#[ignore = "needs a nested cosmic-comp: tools/service-check.sh"]
+fn clear_if_empties_a_clipboard_that_holds_the_saved_picture() {
+    use cosmic_ext_astrograph::clipboard::Clipboard;
+    let mut s = Scratch::new();
+    let mut svc = s.serve();
+    let _window = fullscreen_window(6);
+    let file = screen_until_pattern(&s, 6);
+    assert_eq!(s.paste().as_deref(), Some(&file[..]));
+    let cleared = Clipboard::default().clear_if(|png| png == file).unwrap();
+    assert!(cleared, "the picture was recognized");
+    assert!(s.paste().is_none(), "the clipboard is empty now");
+    terminate(&mut svc);
+}
+
+#[test]
+#[ignore = "needs a nested cosmic-comp: tools/service-check.sh"]
+fn clear_if_leaves_a_clipboard_that_holds_something_else() {
+    use cosmic_ext_astrograph::clipboard::Clipboard;
+    use std::io::Write;
+    let s = Scratch::new();
+    let mut other = s
+        .command("wl-copy", &["--foreground", "--type", "image/png"])
+        .stdin(Stdio::piped())
+        .spawn()
+        .unwrap();
+    other
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(b"another picture")
+        .unwrap();
+    std::thread::sleep(Duration::from_millis(500));
+    let cleared = Clipboard::default()
+        .clear_if(|png| png == b"the saved one")
+        .unwrap();
+    assert!(!cleared, "a different picture is not ours to clear");
+    assert_eq!(s.paste().as_deref(), Some(&b"another picture"[..]));
+    let _ = other.kill();
+    let _ = other.wait();
+    let mut text = s
+        .command(
+            "wl-copy",
+            &["--foreground", "--type", "text/plain", "hello"],
+        )
+        .spawn()
+        .unwrap();
+    std::thread::sleep(Duration::from_millis(500));
+    assert!(
+        !Clipboard::default().clear_if(|_| true).unwrap(),
+        "text is not a picture"
+    );
+    let _ = text.kill();
+    let _ = text.wait();
+}
+
 // ---- numbers ----
 
 fn percentile(sorted: &[f64], p: f64) -> f64 {

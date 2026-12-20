@@ -34,6 +34,8 @@ dpkg -L cosmic-ext-astrograph | sort > /tmp/files
 dpkg-query -W -f="\${Conffiles}" cosmic-ext-astrograph | awk "NF {print \$1}" > /tmp/conffiles
 echo "conffiles: $(tr "\n" " " < /tmp/conffiles)"
 for f in /usr/bin/cosmic-ext-astrograph \
+    /usr/bin/cosmic-ext-astrograph-editor \
+    /usr/share/applications/io.github.prestonbrown.cosmic-ext-astrograph.editor.desktop \
     /usr/share/applications/io.github.prestonbrown.cosmic-ext-astrograph.desktop \
     /etc/xdg/autostart/io.github.prestonbrown.cosmic-ext-astrograph.desktop \
     /usr/share/icons/hicolor/scalable/apps/io.github.prestonbrown.cosmic-ext-astrograph.svg \
@@ -50,7 +52,7 @@ done
 
 echo "--- dependencies"
 dpkg -s cosmic-ext-astrograph | grep -E "^(Depends|Recommends|Suggests):"
-missing=$(ldd /usr/bin/cosmic-ext-astrograph | grep "not found" || true)
+missing=$(ldd /usr/bin/cosmic-ext-astrograph /usr/bin/cosmic-ext-astrograph-editor | grep "not found" || true)
 test -z "$missing" || { echo "unresolved libraries:"; echo "$missing"; exit 1; }
 
 # Leftovers are files from the package that are still on disk. After remove only
