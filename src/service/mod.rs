@@ -12,6 +12,7 @@ pub mod server;
 
 use std::path::PathBuf;
 use std::sync::mpsc::{self, Receiver, Sender, SyncSender};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
@@ -91,6 +92,22 @@ enum Job {
 struct Shared {
     phase: Mutex<Phase>,
     selector: Option<Arc<dyn Selector>>,
+    /// Where `hold` puts pictures: the same owner of the clipboard as for captures.
+    clipboard: Arc<dyn ClipboardSink>,
+    /// Pictures being received for `hold`.
+    holding: AtomicUsize,
+}
+
+/// Pictures being received for `hold` at once; each can be [`protocol::MAX_HOLD`] bytes.
+const MAX_HOLDS: usize = 2;
+
+/// A place among the pictures being received; given back on drop.
+pub struct HoldSlot(Arc<Shared>);
+
+impl Drop for HoldSlot {
+    fn drop(&mut self) {
+        self.0.holding.fetch_sub(1, Ordering::SeqCst);
+    }
 }
 
 #[derive(Clone)]
@@ -104,6 +121,8 @@ impl Service {
         let shared = Arc::new(Shared {
             phase: Mutex::new(Phase::Idle),
             selector: deps.selector.clone(),
+            clipboard: deps.clipboard.clone(),
+            holding: AtomicUsize::new(0),
         });
         let (jobs, queue) = mpsc::channel();
         let worker = Worker {
@@ -133,6 +152,8 @@ impl Service {
                 Request::Status => return Reply::Ok(phase.word().into()),
                 Request::Version => return Reply::Ok(VERSION.into()),
                 Request::Quit => return Reply::Ok("stopping".into()),
+                // The picture comes after the line; `hold` answers it.
+                Request::Hold(_) => return Reply::Error("no picture was sent".into()),
                 Request::Cancel => {
                     return if *phase == Phase::Selecting {
                         self.abort_locked();
@@ -175,7 +196,11 @@ impl Service {
                     }
                     wait
                 }
-                Request::Cancel | Request::Status | Request::Version | Request::Quit => {
+                Request::Cancel
+                | Request::Status
+                | Request::Version
+                | Request::Quit
+                | Request::Hold(_) => {
                     unreachable!("answered above")
                 }
             }
@@ -183,6 +208,35 @@ impl Service {
         screen_reply
             .recv()
             .unwrap_or_else(|_| Reply::Error("the capture ended without an answer".into()))
+    }
+
+    /// A place to receive a picture in, or `None` while others are being received.
+    pub fn hold_slot(&self) -> Option<HoldSlot> {
+        self.shared
+            .holding
+            .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |n| {
+                (n < MAX_HOLDS).then_some(n + 1)
+            })
+            .ok()
+            .map(|_| HoldSlot(self.shared.clone()))
+    }
+
+    /// Makes `png` the clipboard's content and keeps it there. Refuses anything that is not a PNG.
+    pub fn hold(&self, png: Vec<u8>) -> Reply {
+        if !protocol::is_png(&png) {
+            return Reply::Error("that is not a PNG picture".into());
+        }
+        let size = png.len();
+        match self.shared.clipboard.set_png(Arc::new(png)) {
+            Ok(()) => {
+                crate::log!("service: holding a picture of {size} bytes on the clipboard");
+                Reply::Ok("holding".into())
+            }
+            Err(e) => {
+                crate::log!("service: could not hold a picture: {e}");
+                Reply::Error("the clipboard did not take the picture".into())
+            }
+        }
     }
 
     fn abort_locked(&self) {

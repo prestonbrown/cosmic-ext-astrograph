@@ -1,7 +1,8 @@
 //! The control protocol: one request line, one reply line, then the connection closes.
 //!
-//! Requests: `region`, `window`, `screen`, `screen NAME`, `cancel`, `status`, `version`, `quit`. Replies start with `ok` or `error`
-//! followed by a plain sentence. A request line is at most [`MAX_LINE`] bytes and must arrive within
+//! Requests: `region`, `window`, `screen`, `screen NAME`, `cancel`, `status`, `version`, `quit`, `hold SIZE`. Replies
+//! start with `ok` or `error` followed by a plain sentence. `hold SIZE` is followed, after its newline, by SIZE bytes
+//! of PNG that the service puts on the clipboard and keeps there. A request line is at most [`MAX_LINE`] bytes and must arrive within
 //! [`READ_TIME`] in total, however slowly it is sent.
 
 use std::io::{self, Read};
@@ -13,6 +14,10 @@ pub const READ_TIME: Duration = Duration::from_secs(2);
 pub const WRITE_TIME: Duration = Duration::from_secs(2);
 /// The longest screen name accepted.
 pub const MAX_NAME: usize = 64;
+/// The largest picture `hold` accepts, in bytes.
+pub const MAX_HOLD: usize = 64 << 20;
+/// How long the whole picture of a `hold` has to arrive.
+pub const HOLD_READ_TIME: Duration = Duration::from_secs(10);
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Request {
@@ -26,6 +31,8 @@ pub enum Request {
     Version,
     /// Stop the service after answering.
     Quit,
+    /// Keep the PNG of this many bytes, sent after the request line, on the clipboard.
+    Hold(usize),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -34,6 +41,7 @@ pub enum ParseError {
     Unknown,
     BadName,
     ExtraWords,
+    BadSize,
 }
 
 impl std::fmt::Display for ParseError {
@@ -43,6 +51,7 @@ impl std::fmt::Display for ParseError {
             ParseError::Unknown => "unknown request",
             ParseError::BadName => "not a screen name",
             ParseError::ExtraWords => "too many words",
+            ParseError::BadSize => "not a picture size",
         })
     }
 }
@@ -73,6 +82,10 @@ pub fn parse(line: &str) -> Result<Request, ParseError> {
         "status" => no_arg(Request::Status),
         "version" => no_arg(Request::Version),
         "quit" => no_arg(Request::Quit),
+        "hold" => match arg.and_then(|n| n.parse::<usize>().ok()) {
+            Some(n) if (1..=MAX_HOLD).contains(&n) => Ok(Request::Hold(n)),
+            _ => Err(ParseError::BadSize),
+        },
         "screen" => match arg {
             None => Ok(Request::Screen(None)),
             Some(n) if valid_name(n) => Ok(Request::Screen(Some(n.to_owned()))),
@@ -93,8 +106,47 @@ impl Request {
             Request::Status => "status\n".into(),
             Request::Version => "version\n".into(),
             Request::Quit => "quit\n".into(),
+            Request::Hold(n) => format!("hold {n}\n"),
         }
     }
+}
+
+/// Whether `bytes` start like a PNG file.
+pub fn is_png(bytes: &[u8]) -> bool {
+    bytes.starts_with(&[0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a])
+}
+
+/// Reads exactly `size` bytes within `limit` in total.
+pub fn read_payload(
+    stream: &mut UnixStream,
+    size: usize,
+    limit: Duration,
+) -> Result<Vec<u8>, ReadError> {
+    let deadline = Instant::now() + limit;
+    let mut out = vec![0u8; size];
+    let mut got = 0;
+    while got < size {
+        let left = deadline.saturating_duration_since(Instant::now());
+        if left.is_zero() {
+            return Err(ReadError::TooSlow);
+        }
+        stream.set_read_timeout(Some(left)).map_err(ReadError::Io)?;
+        match stream.read(&mut out[got..]) {
+            Ok(0) => return Err(ReadError::Closed),
+            Ok(n) => got += n,
+            Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
+            Err(e)
+                if matches!(
+                    e.kind(),
+                    io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut
+                ) =>
+            {
+                return Err(ReadError::TooSlow);
+            }
+            Err(e) => return Err(ReadError::Io(e)),
+        }
+    }
+    Ok(out)
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -200,6 +252,18 @@ mod tests {
         assert_eq!(parse("version"), Ok(Request::Version));
         assert_eq!(parse("quit"), Ok(Request::Quit));
         assert_eq!(parse("quit now"), Err(ParseError::ExtraWords));
+    }
+
+    #[test]
+    fn hold_takes_a_size_from_one_byte_up_to_the_limit() {
+        assert_eq!(parse("hold 1"), Ok(Request::Hold(1)));
+        assert_eq!(parse("hold 67108864"), Ok(Request::Hold(64 << 20)));
+        assert_eq!(parse("hold 67108865"), Err(ParseError::BadSize));
+        for bad in ["hold", "hold 0", "hold -5", "hold ten", "hold 1.5"] {
+            assert_eq!(parse(bad), Err(ParseError::BadSize), "{bad}");
+        }
+        assert_eq!(parse("hold 5 6"), Err(ParseError::ExtraWords));
+        assert_eq!(Request::Hold(1234).to_line(), "hold 1234\n");
     }
 
     #[test]

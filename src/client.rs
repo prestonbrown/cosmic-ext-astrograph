@@ -92,6 +92,39 @@ pub fn send(path: &Path, request: &Request, may_start: bool) -> Outcome {
     }
 }
 
+/// Asks the running service to keep `png` on the clipboard. Never starts a service. Returns when the service has
+/// answered, or says why not, within `limit` in total.
+pub fn hold(path: &Path, png: &[u8], limit: Duration) -> Result<(), String> {
+    let deadline = Instant::now() + limit;
+    let left = || deadline.saturating_duration_since(Instant::now());
+    let mut stream =
+        UnixStream::connect(path).map_err(|e| format!("the service is not running ({e})"))?;
+    let write = (|| {
+        for chunk in [
+            Request::Hold(png.len()).to_line().as_bytes(),
+            png,
+        ] {
+            stream.set_write_timeout(Some(left().max(Duration::from_millis(1))))?;
+            stream.write_all(chunk)?;
+        }
+        Ok::<(), std::io::Error>(())
+    })();
+    // A service that refuses answers and closes before the picture is sent, so a failed write still has a reply.
+    let _ = stream.shutdown(std::net::Shutdown::Write);
+    stream
+        .set_read_timeout(Some(left().max(Duration::from_millis(1))))
+        .map_err(|e| e.to_string())?;
+    let mut text = Vec::new();
+    if let Err(e) = (&stream).take(4096).read_to_end(&mut text) {
+        return Err(format!("no answer from the service ({e})"));
+    }
+    match Reply::from_line(&String::from_utf8_lossy(&text)) {
+        Reply::Ok(_) if write.is_ok() => Ok(()),
+        Reply::Ok(_) => Err("the picture was not sent whole".into()),
+        Reply::Error(t) => Err(t),
+    }
+}
+
 /// Stops the service and waits until its socket is gone. Does nothing when no service runs.
 pub fn quit(path: &Path) -> i32 {
     match send(path, &Request::Quit, false) {

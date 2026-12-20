@@ -1,6 +1,6 @@
 use super::*;
 use crate::service::protocol::Request;
-use crate::service::tests::{Setup, rig};
+use crate::service::tests::{Rig, Setup, rig};
 use std::io::Read;
 use std::os::unix::fs::PermissionsExt;
 use std::time::Instant;
@@ -254,4 +254,201 @@ fn a_client_of_another_user_is_turned_away_before_its_request_is_read() {
         r.service.handle(Request::Status),
         protocol::Reply::Ok("idle".into())
     );
+}
+
+/// Bytes that start like a PNG; the service checks the signature only.
+fn fake_png(n: usize) -> Vec<u8> {
+    let mut v = vec![0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a];
+    v.extend((0..n).map(|i| (i % 251) as u8));
+    v
+}
+
+fn hold_request(size: usize, body: &[u8]) -> Vec<u8> {
+    let mut v = format!("hold {size}\n").into_bytes();
+    v.extend_from_slice(body);
+    v
+}
+
+#[test]
+fn a_held_picture_goes_to_the_clipboard_byte_for_byte() {
+    let r = rig(Setup::default());
+    let png = fake_png(3000);
+    let line = hold_request(png.len(), &png);
+    assert_eq!(
+        one_request(&r.service, &line, READ_TIME),
+        "ok holding\n"
+    );
+    assert_eq!(r.clipboard_got(), vec![png]);
+}
+
+#[test]
+fn a_held_picture_that_is_not_a_png_is_refused() {
+    let r = rig(Setup::default());
+    let body = vec![b'x'; 100];
+    let reply = one_request(&r.service, &hold_request(100, &body), READ_TIME);
+    assert_eq!(reply, "error that is not a PNG picture\n");
+    assert!(r.clipboard_got().is_empty());
+}
+
+#[test]
+fn a_picture_cut_short_is_not_held() {
+    let r = rig(Setup::default());
+    let png = fake_png(500);
+    let line = hold_request(png.len() + 100, &png);
+    let (server, mut client) = UnixStream::pair().unwrap();
+    client.write_all(&line).unwrap();
+    client.shutdown(std::net::Shutdown::Write).unwrap();
+    let service = r.service.clone();
+    let t = std::thread::spawn(move || serve_connection(server, &service, READ_TIME));
+    let mut out = String::new();
+    client.read_to_string(&mut out).unwrap();
+    t.join().unwrap();
+    assert_eq!(out, "error the picture was cut short\n");
+    assert!(r.clipboard_got().is_empty());
+}
+
+#[test]
+fn a_hold_without_a_size_or_over_the_limit_is_refused_before_any_picture_is_read() {
+    let r = rig(Setup::default());
+    for line in [
+        &b"hold\n"[..],
+        b"hold 0\n",
+        b"hold 67108865\n",
+        b"hold -1\n",
+    ] {
+        assert_eq!(
+            one_request(&r.service, line, READ_TIME),
+            "error not a picture size\n",
+            "{line:?}"
+        );
+    }
+}
+
+#[test]
+fn a_clipboard_that_fails_makes_the_hold_fail() {
+    let r = rig(Setup {
+        clipboard_fails: true,
+        ..Setup::default()
+    });
+    let png = fake_png(10);
+    let reply = one_request(&r.service, &hold_request(png.len(), &png), READ_TIME);
+    assert_eq!(reply, "error the clipboard did not take the picture\n");
+}
+
+#[test]
+fn another_users_picture_is_not_held() {
+    let r = rig(Setup::default());
+    let png = fake_png(10);
+    let (server, mut client) = UnixStream::pair().unwrap();
+    client
+        .write_all(&hold_request(png.len(), &png))
+        .unwrap();
+    let service = r.service.clone();
+    let me = unsafe { libc::geteuid() };
+    let t = std::thread::spawn(move || {
+        serve_connection_for(server, &service, READ_TIME, me + 1);
+    });
+    let mut out = String::new();
+    client.read_to_string(&mut out).unwrap();
+    t.join().unwrap();
+    assert_eq!(out, "error not your service\n");
+    assert!(r.clipboard_got().is_empty());
+}
+
+#[test]
+fn a_picture_that_trickles_in_too_slowly_is_not_held() {
+    let r = rig(Setup::default());
+    let png = fake_png(100);
+    let (server, mut client) = UnixStream::pair().unwrap();
+    client.write_all(format!("hold {}\n", png.len()).as_bytes()).unwrap();
+    client.write_all(&png[..10]).unwrap();
+    let service = r.service.clone();
+    let t = std::thread::spawn(move || {
+        let mut server = server;
+        hold_with_limit(&mut server, &service, 100, Duration::from_millis(200))
+    });
+    let begun = Instant::now();
+    let reply = t.join().unwrap();
+    assert_eq!(reply, Reply::Error("the picture came too slowly".into()));
+    assert!(begun.elapsed() < Duration::from_secs(2));
+    assert!(r.clipboard_got().is_empty());
+    drop(client);
+}
+
+/// A service on a real socket that handles `n` connections, then stops.
+fn serve_n(r: &Rig, n: usize) -> (tempfile::TempDir, PathBuf, std::thread::JoinHandle<()>) {
+    let d = dir();
+    let sock = d.path().join("s.sock");
+    let listener = UnixListener::bind(&sock).unwrap();
+    let service = r.service.clone();
+    let t = std::thread::spawn(move || {
+        for _ in 0..n {
+            let (s, _) = listener.accept().unwrap();
+            serve_connection(s, &service, READ_TIME);
+        }
+    });
+    (d, sock, t)
+}
+
+#[test]
+fn the_client_holds_a_picture_through_the_socket() {
+    let r = rig(Setup::default());
+    let (_d, sock, t) = serve_n(&r, 1);
+    let png = fake_png(200_000);
+    crate::client::hold(&sock, &png, Duration::from_secs(5)).unwrap();
+    t.join().unwrap();
+    assert_eq!(r.clipboard_got(), vec![png]);
+}
+
+#[test]
+fn the_client_reports_a_refusal() {
+    let r = rig(Setup {
+        clipboard_fails: true,
+        ..Setup::default()
+    });
+    let (_d, sock, t) = serve_n(&r, 1);
+    let err = crate::client::hold(&sock, &fake_png(10), Duration::from_secs(5)).unwrap_err();
+    t.join().unwrap();
+    assert_eq!(err, "the clipboard did not take the picture");
+}
+
+#[test]
+fn the_client_reports_no_service() {
+    let d = dir();
+    let err =
+        crate::client::hold(&d.path().join("none.sock"), &fake_png(10), Duration::from_secs(1))
+            .unwrap_err();
+    assert!(err.starts_with("the service is not running"), "{err}");
+}
+
+#[test]
+fn a_service_that_dies_before_answering_is_an_error_not_a_success() {
+    let d = dir();
+    let sock = d.path().join("s.sock");
+    let listener = UnixListener::bind(&sock).unwrap();
+    let t = std::thread::spawn(move || {
+        let (mut s, _) = listener.accept().unwrap();
+        let mut sink = [0u8; 64];
+        let _ = s.read(&mut sink);
+        // Killed: the connection closes without a reply.
+    });
+    let err = crate::client::hold(&sock, &fake_png(10), Duration::from_secs(5)).unwrap_err();
+    t.join().unwrap();
+    assert!(err.contains("unexpected reply"), "{err}");
+}
+
+#[test]
+fn a_silent_service_is_given_up_on_within_the_limit() {
+    let d = dir();
+    let sock = d.path().join("s.sock");
+    let listener = UnixListener::bind(&sock).unwrap();
+    let t = std::thread::spawn(move || {
+        let (s, _) = listener.accept().unwrap();
+        std::thread::sleep(Duration::from_millis(1500));
+        drop(s);
+    });
+    let begun = Instant::now();
+    let err = crate::client::hold(&sock, &fake_png(10), Duration::from_millis(300)).unwrap_err();
+    assert!(begun.elapsed() < Duration::from_millis(1200), "{err}");
+    t.join().unwrap();
 }

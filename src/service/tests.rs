@@ -232,6 +232,13 @@ pub(crate) struct Setup {
     pub(crate) settings: Option<Settings>,
 }
 
+impl Rig {
+    /// Every picture the clipboard was given, in order.
+    pub(crate) fn clipboard_got(&self) -> Vec<Vec<u8>> {
+        self.clipboard.got.lock().unwrap().clone()
+    }
+}
+
 pub(crate) fn rig(setup: Setup) -> Rig {
     let dir = tempfile::tempdir().unwrap();
     let clipboard = Arc::new(FakeClipboard {
