@@ -190,6 +190,16 @@ pub fn encode(pic: &Picture) -> io::Result<Vec<u8>> {
     }
 }
 
+/// A number for `bytes`, equal for equal bytes within one run of the program. It tells whether the clipboard holds
+/// a file's contents without keeping them.
+pub fn digest(bytes: &[u8]) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    bytes.len().hash(&mut h);
+    bytes.hash(&mut h);
+    h.finish()
+}
+
 /// The format a file name asks for: `.png`, `.jpg` or `.jpeg` in any case.
 pub fn format_for_name(path: &Path) -> Option<Format> {
     match path.extension()?.to_str()?.to_ascii_lowercase().as_str() {
@@ -523,6 +533,13 @@ mod tests {
             unused_png_name(Path::new("/x/b.gif"), taken),
             Path::new("/x/b.png")
         );
+    }
+
+    #[test]
+    fn equal_bytes_have_equal_digests_and_different_bytes_do_not() {
+        assert_eq!(digest(b"abc"), digest(b"abc"));
+        assert_ne!(digest(b"abc"), digest(b"abd"));
+        assert_ne!(digest(b""), digest(b"\0"));
     }
 
     #[test]

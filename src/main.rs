@@ -16,7 +16,14 @@ use cosmic_ext_astrograph::{client, edit, keys, serve};
 const USAGE: &str = "usage: cosmic-ext-astrograph serve | region | window | screen [NAME] | edit FILE | cancel | status | quit | keys install [--replace] [--mac] | keys remove | keys status | --version | --help";
 
 fn main() -> ExitCode {
-    let args: Vec<String> = std::env::args().skip(1).collect();
+    let Ok(args) = std::env::args_os()
+        .skip(1)
+        .map(|a| a.into_string())
+        .collect::<Result<Vec<String>, _>>()
+    else {
+        eprintln!("{USAGE}");
+        return ExitCode::from(2);
+    };
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
     let code = match args.as_slice() {
         ["serve"] => serve::run(),

@@ -1,7 +1,7 @@
 //! The editor window: a thin shell over `editor::session::Session`.
 
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use cosmic::app::{Core, Task};
 use cosmic::iced::core::keyboard::{Key as IcedKey, Modifiers, key::Named};
@@ -13,10 +13,13 @@ use cosmic::{Application, Element};
 
 use cosmic_ext_astrograph::clipboard::{Clipboard, ClipboardSink};
 use cosmic_ext_astrograph::editor::io;
+use cosmic_ext_astrograph::editor::io::SaveError;
 use cosmic_ext_astrograph::editor::keys::{Cmd, Key, Mods, Tool};
 use cosmic_ext_astrograph::editor::marks::{Color, RedactStyle};
-use cosmic_ext_astrograph::editor::session::Session;
+use cosmic_ext_astrograph::editor::notes::save_note;
+use cosmic_ext_astrograph::editor::session::{SaveDone, Session};
 use cosmic_ext_astrograph::editor::textedit::Motion;
+use cosmic_ext_astrograph::editor::thumbnails;
 use cosmic_ext_astrograph::overlay::text::Text;
 
 use crate::panel;
@@ -25,9 +28,6 @@ use crate::surface::{Input, Surface, redraw_summary};
 pub const APP_ID: &str = "io.github.prestonbrown.cosmic-ext-astrograph.editor";
 /// Below this window width the style controls move into a popover.
 pub const NARROW: f32 = 700.0;
-const FIRST_SAVE_NOTE: &str = "Saved over the original. Marks are now part of the picture and no copy of what was under them is kept.";
-const CLIPBOARD_NOTE: &str =
-    " A clipboard history may still hold the original if it was copied earlier.";
 
 #[derive(Clone, Debug)]
 pub enum Message {
@@ -51,6 +51,11 @@ pub enum Message {
     SaveAsText(String),
     SaveAsConfirm,
     Copied(Result<(), String>),
+    /// A save finished on its worker thread.
+    Saved(Finished),
+    /// The clipboard no longer holds the unredacted picture (or never did): the window may close.
+    ClipboardReleased(Result<bool, String>),
+    ReplaceConfirm,
     Pasted(Option<String>),
     /// The compositor's scale for the window.
     WindowScale(f32),
@@ -62,6 +67,26 @@ pub enum Message {
     ToggleStyle,
 }
 
+/// A finished save on its way from the worker thread. The message must be `Clone`, so the result waits in a slot
+/// that the first reader empties.
+#[derive(Clone)]
+pub struct Finished(Arc<Mutex<Option<SaveDone>>>);
+
+impl std::fmt::Debug for Finished {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Finished")
+    }
+}
+
+/// What happens when a save has finished.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Then {
+    /// Copy the saved picture to the clipboard.
+    Copy,
+    /// Close the window.
+    Close,
+}
+
 pub struct Flags {
     pub file: PathBuf,
 }
@@ -69,11 +94,15 @@ pub struct Flags {
 pub enum Dialog {
     Close,
     SaveAs(String),
+    /// The Save as name is taken by another file.
+    Replace(PathBuf),
 }
 
 pub struct Banner {
     pub text: String,
     pub error: bool,
+    /// Something the user must be able to read: "Copied." does not replace it.
+    pub important: bool,
 }
 
 pub struct App {
@@ -86,6 +115,16 @@ pub struct App {
     mods: Mods,
     pub banner: Option<Banner>,
     pub dialog: Option<Dialog>,
+    /// A save is running on another thread. The picture is not edited until it is done.
+    saving: bool,
+    /// What to do when the running save is done.
+    then: Then,
+    /// The running save has a redaction in it.
+    saving_redaction: bool,
+    /// The name the running save writes to, when it is not the opened file.
+    saving_to: Option<PathBuf>,
+    /// Digest of the opened file's bytes, to recognize it on the clipboard.
+    opened: Option<u64>,
     pub narrow: bool,
     pub style_open: bool,
     /// ASTROGRAPH_EDITOR_TRACE is set: log pointer input (positions only).
@@ -145,8 +184,21 @@ fn key_of<'a>(key: &'a IcedKey, text: &'a Option<String>) -> Key<'a> {
     }
 }
 
-fn notice_marker() -> Option<PathBuf> {
-    cosmic_ext_astrograph::log::state_dir().map(|d| d.join("editor-notice-seen"))
+fn marker(name: &str) -> Option<PathBuf> {
+    cosmic_ext_astrograph::log::state_dir().map(|d| d.join(name))
+}
+
+/// True the first time it is asked: the marker file is written so the next time is false.
+fn first_time(name: &str) -> bool {
+    let Some(m) = marker(name) else { return false };
+    if m.exists() {
+        return false;
+    }
+    if let Some(dir) = m.parent() {
+        let _ = std::fs::create_dir_all(dir);
+    }
+    let _ = std::fs::write(m, b"");
+    true
 }
 
 impl App {
@@ -175,58 +227,153 @@ impl App {
     }
 
     fn banner(&mut self, text: impl Into<String>, error: bool) {
+        self.banner_with(text, error, error);
+    }
+
+    fn banner_with(&mut self, text: impl Into<String>, error: bool, important: bool) {
         self.banner = Some(Banner {
             text: text.into(),
             error,
+            important,
         });
     }
 
+    /// Draws and encodes the picture as it is now off the window's thread, then puts it on the clipboard.
     fn copy_task(&self) -> Task<Message> {
         let Some(s) = &self.session else {
             return Task::none();
         };
-        let png = match s.png() {
-            Ok(p) => Arc::new(p),
-            Err(e) => return cosmic::task::message(Message::Copied(Err(e.to_string()))),
-        };
+        let job = s.render_job();
         cosmic::task::future(async move {
-            let result = tokio::task::spawn_blocking(move || Clipboard::default().set_png(png))
-                .await
-                .map_err(|e| e.to_string())
-                .and_then(|r| r);
+            let result = tokio::task::spawn_blocking(move || {
+                let png = job.png().map_err(|e| e.to_string())?;
+                Clipboard::default().set_png(Arc::new(png))
+            })
+            .await
+            .map_err(|e| e.to_string())
+            .and_then(|r| r);
             Message::Copied(result)
         })
     }
 
-    /// Saves over the original, or to `to`. Returns whether it worked.
-    fn save(&mut self, to: Option<PathBuf>) -> bool {
+    fn copy_png(png: Vec<u8>) -> Task<Message> {
+        cosmic::task::future(async move {
+            let result =
+                tokio::task::spawn_blocking(move || Clipboard::default().set_png(Arc::new(png)))
+                    .await
+                    .map_err(|e| e.to_string())
+                    .and_then(|r| r);
+            Message::Copied(result)
+        })
+    }
+
+    /// Where the resident service's hand-over of the clipboard will plug in. Until the service can hold a copy
+    /// for the user after this window is gone, a clipboard that still holds the picture as it was opened, with
+    /// what is now redacted in it, is emptied.
+    fn release_clipboard(&self) -> Task<Message> {
+        let Some(opened) = self.opened.filter(|_| self.saving_redaction) else {
+            return cosmic::task::message(Message::ClipboardReleased(Ok(false)));
+        };
+        cosmic::task::future(async move {
+            let result = tokio::task::spawn_blocking(move || {
+                Clipboard::default().clear_if(|png| io::digest(png) == opened)
+            })
+            .await
+            .map_err(|e| e.to_string())
+            .and_then(|r| r);
+            Message::ClipboardReleased(result)
+        })
+    }
+
+    /// Starts saving over the original, or to `to`, on a worker thread.
+    fn start_save(&mut self, to: Option<PathBuf>, replace: bool, then: Then) -> Task<Message> {
+        if self.saving {
+            return Task::none();
+        }
         let Some(s) = &mut self.session else {
-            return false;
+            return Task::none();
         };
         let redacted = s.has_redaction();
-        match s.save(to) {
-            Ok(_) => {
-                let (w, h) = (s.picture().width, s.picture().height);
-                let marker = notice_marker();
-                let first = marker.as_ref().is_some_and(|m| !m.exists());
-                let mut text = if first { FIRST_SAVE_NOTE } else { "Saved." }.to_string();
-                if first && redacted {
-                    text.push_str(CLIPBOARD_NOTE);
-                }
-                if let (true, Some(m)) = (first, marker) {
-                    if let Some(dir) = m.parent() {
-                        let _ = std::fs::create_dir_all(dir);
-                    }
-                    let _ = std::fs::write(m, b"");
-                }
-                eprintln!("{} saved {w}x{h}", stamp());
-                self.banner(text, false);
-                true
+        match s.begin_save(to.clone(), replace, then == Then::Copy) {
+            Ok(job) => {
+                self.saving = true;
+                self.then = then;
+                self.saving_redaction = redacted;
+                self.saving_to = to;
+                self.banner_with("Saving...", false, true);
+                cosmic::task::future(async move {
+                    let done = tokio::task::spawn_blocking(move || job.run())
+                        .await
+                        .unwrap_or_else(|e| {
+                            SaveDone(Err(SaveError::Other(format!("the save stopped: {e}"))))
+                        });
+                    Message::Saved(Finished(Arc::new(Mutex::new(Some(done)))))
+                })
             }
-            Err(e) => {
+            Err(e) => self.save_failed(e, to),
+        }
+    }
+
+    fn save_failed(&mut self, e: SaveError, to: Option<PathBuf>) -> Task<Message> {
+        match (e, to) {
+            (SaveError::Exists, Some(path)) => self.dialog = Some(Dialog::Replace(path)),
+            (e, to) => {
                 self.banner(e.to_string(), true);
-                false
+                if let Some(p) = to {
+                    self.dialog = Some(Dialog::SaveAs(p.display().to_string()));
+                }
             }
+        }
+        Task::none()
+    }
+
+    /// Takes in a save that finished on the worker thread.
+    fn saved(&mut self, done: SaveDone) -> Task<Message> {
+        self.saving = false;
+        let to = self.saving_to.take();
+        let then = self.then;
+        let redacted = self.saving_redaction;
+        let Some(s) = &mut self.session else {
+            return Task::none();
+        };
+        let mut done = done;
+        let (png, took) = match &mut done.0 {
+            Ok(saved) => (saved.png.take(), Some(saved.took)),
+            Err(_) => (None, None),
+        };
+        match s.finish_save(done) {
+            Ok(path) => {
+                let outcome = s.outcome();
+                let (w, h) = (s.picture().width, s.picture().height);
+                if outcome.replaced_original
+                    && let Some(cache) = thumbnails::cache_home()
+                {
+                    thumbnails::forget(&path, &cache);
+                }
+                let first_save = first_time("editor-notice-seen");
+                let first_redaction = redacted && first_time("editor-redaction-notice-seen");
+                let name = path
+                    .file_name()
+                    .map(|n| n.to_string_lossy().into_owned())
+                    .unwrap_or_default();
+                let note = save_note(outcome, &name, redacted, first_save, first_redaction);
+                if let Some(t) = took {
+                    eprintln!(
+                        "{} saved {w}x{h}: draw {:?}, encode {:?}, write {:?}",
+                        stamp(),
+                        t.render,
+                        t.encode,
+                        t.write
+                    );
+                }
+                self.banner_with(note.text, false, note.important);
+                match (then, png) {
+                    (Then::Copy, Some(png)) => Self::copy_png(png),
+                    (Then::Close, _) => self.release_clipboard(),
+                    _ => Task::none(),
+                }
+            }
+            Err(e) => self.save_failed(e, to),
         }
     }
 
@@ -236,18 +383,15 @@ impl App {
             Cmd::Paste => {
                 cosmic::iced::clipboard::read().map(|t| cosmic::Action::App(Message::Pasted(t)))
             }
-            Cmd::Save => {
-                if self.save(None) {
-                    return self.copy_task();
-                }
-                Task::none()
-            }
+            Cmd::Save => self.start_save(None, false, Then::Copy),
             Cmd::SaveAs => {
-                let path = self
-                    .session
-                    .as_ref()
-                    .map(|s| s.path.display().to_string())
-                    .unwrap_or_default();
+                let path = match &mut self.session {
+                    Some(s) => {
+                        s.finish_drag();
+                        s.path.display().to_string()
+                    }
+                    None => String::new(),
+                };
                 self.dialog = Some(Dialog::SaveAs(path));
                 Task::none()
             }
@@ -364,6 +508,11 @@ impl Application for App {
             mods: Mods::default(),
             banner: None,
             dialog: None,
+            saving: false,
+            then: Then::Copy,
+            saving_redaction: false,
+            saving_to: None,
+            opened: std::fs::read(&flags.file).ok().map(|b| io::digest(&b)),
             narrow: false,
             style_open: false,
             trace: std::env::var_os("ASTROGRAPH_EDITOR_TRACE").is_some(),
@@ -403,6 +552,20 @@ impl Application for App {
 
     fn update(&mut self, message: Message) -> Task<Message> {
         let mut task = Task::none();
+        // While a save runs the picture is not edited: it is about to be replaced by the saved one.
+        let idle = matches!(
+            &message,
+            Message::Saved(_)
+                | Message::Mods(_)
+                | Message::WindowScale(_)
+                | Message::Copied(_)
+                | Message::ClipboardReleased(_)
+                | Message::DismissBanner
+                | Message::Input(Input::Resized(_))
+        );
+        if self.saving && !idle {
+            return Task::none();
+        }
         match message {
             Message::Input(i) => {
                 if self.trace {
@@ -420,7 +583,7 @@ impl Application for App {
                         }
                         Input::Press(p, b) => s.press(p.x, p.y, b),
                         Input::Move(p) => s.motion(p.x, p.y, m),
-                        Input::Release(p, _) => s.release(p.x, p.y, m),
+                        Input::Release(p, b) => s.release_button(p.x, p.y, m, b),
                         Input::Wheel(p, lines) => s.wheel(p.x, p.y, lines),
                     }
                 }
@@ -468,12 +631,29 @@ impl Application for App {
                 if let Some(Dialog::SaveAs(path)) = self.dialog.take()
                     && !path.trim().is_empty()
                 {
-                    if self.save(Some(PathBuf::from(path.trim()))) {
-                        task = self.copy_task();
-                    } else if let Some(s) = &self.session {
-                        self.dialog = Some(Dialog::SaveAs(s.path.display().to_string()));
-                    }
+                    task = self.start_save(Some(PathBuf::from(path.trim())), false, Then::Copy);
                 }
+            }
+            Message::ReplaceConfirm => {
+                if let Some(Dialog::Replace(path)) = self.dialog.take() {
+                    task = self.start_save(Some(path), true, Then::Copy);
+                }
+            }
+            Message::Saved(Finished(slot)) => {
+                let done = slot.lock().ok().and_then(|mut s| s.take());
+                if let Some(done) = done {
+                    task = self.saved(done);
+                }
+            }
+            Message::ClipboardReleased(result) => {
+                match result {
+                    Ok(true) => {
+                        eprintln!("{} clipboard emptied: it held the opened picture", stamp())
+                    }
+                    Ok(false) => {}
+                    Err(e) => eprintln!("{} clipboard not checked: {e}", stamp()),
+                }
+                task = self.quit();
             }
             Message::WindowScale(f) => {
                 if self.trace {
@@ -486,13 +666,18 @@ impl Application for App {
                     s.paste(&t);
                 }
             }
-            Message::Copied(Ok(())) => self.banner("Copied.", false),
+            Message::Copied(Ok(())) => {
+                if !self.banner.as_ref().is_some_and(|b| b.important) {
+                    self.banner("Copied.", false);
+                }
+            }
             Message::Copied(Err(e)) => {
                 eprintln!("{} copy failed: {e}", stamp());
                 self.banner("The picture could not be copied to the clipboard.", true);
             }
             Message::CloseRequested => {
                 if let Some(s) = &mut self.session {
+                    s.finish_drag();
                     s.finish_text();
                 }
                 if self.session.as_ref().is_some_and(|s| s.dirty()) {
@@ -503,9 +688,7 @@ impl Application for App {
             }
             Message::CloseSave => {
                 self.dialog = None;
-                if self.save(None) {
-                    task = self.quit();
-                }
+                task = self.start_save(None, false, Then::Close);
             }
             Message::CloseDiscard => task = self.quit(),
             Message::DialogCancel => self.dialog = None,

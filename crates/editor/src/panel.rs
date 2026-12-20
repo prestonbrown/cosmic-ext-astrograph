@@ -317,6 +317,26 @@ pub fn dialog(app: &App) -> Option<Element<'_, Message>> {
                 )
                 .into(),
         ),
+        Dialog::Replace(path) => {
+            let name = path
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_default();
+            Some(
+                widget::dialog()
+                    .title("Replace this file?")
+                    .body(format!(
+                        "{name} already exists. Replacing it cannot be undone."
+                    ))
+                    .primary_action(
+                        widget::button::destructive("Replace").on_press(Message::ReplaceConfirm),
+                    )
+                    .secondary_action(
+                        widget::button::standard("Cancel").on_press(Message::DialogCancel),
+                    )
+                    .into(),
+            )
+        }
         Dialog::SaveAs(path) => Some(
             widget::dialog()
                 .title("Save as")
