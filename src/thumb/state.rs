@@ -23,6 +23,8 @@ const FLICK_SPEED: f64 = 0.5;
 const FLICK_WINDOW: Ms = 100;
 /// A frame at 60 Hz, for as long as something moves.
 const FRAME_MS: Ms = 16;
+/// Presses are ignored this long after cards changed places, so a click aimed at one card cannot land on another.
+const SHIFT_GUARD_MS: Ms = 400;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Button {
@@ -83,11 +85,16 @@ pub enum Effect {
 
 struct Item {
     id: u32,
+    /// The place it rests in, 0 the lowest. Places keep their gaps while the pointer is over the stack or a button
+    /// is held, so a card never moves under the pointer.
+    slot: usize,
     born: Ms,
     expires: Ms,
     /// When it began to slide out, and where it was then.
     leaving: Option<(Ms, f64)>,
     swipe_dx: f64,
+    /// Being dragged into another app; it stays until the drag ends.
+    dragging: bool,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -109,6 +116,7 @@ struct Press {
 #[derive(Clone, Debug, PartialEq)]
 pub struct View {
     pub id: u32,
+    pub slot: usize,
     pub card: Rect,
     pub hovered: bool,
     /// Each button, where it is, and whether the pointer is on it. Empty unless hovered.
@@ -122,6 +130,8 @@ pub struct Stack {
     next_id: u32,
     pointer: Option<Point>,
     press: Option<Press>,
+    /// When cards last changed places.
+    shifted: Option<Ms>,
 }
 
 impl Stack {
@@ -148,16 +158,50 @@ impl Stack {
         if self.press.as_ref().is_some_and(|p| evicted.contains(&p.id)) {
             self.press = None;
         }
+        let top = self.items.iter().map(|i| i.slot + 1).max().unwrap_or(0);
+        // A newer card goes above every older one; when there is no room left above, the others close up.
+        let slot = if top < MAX_CARDS {
+            top
+        } else {
+            self.compact(now);
+            self.items.len()
+        };
         let id = self.next_id;
         self.next_id += 1;
         self.items.push(Item {
             id,
+            slot,
+            dragging: false,
             born: now,
             expires: now + SHOW_MS,
             leaving: None,
             swipe_dx: 0.0,
         });
         (id, evicted)
+    }
+
+    /// Moves every card down into the lowest free places, keeping their order.
+    fn compact(&mut self, now: Ms) {
+        let mut moved = false;
+        for (n, item) in self.items.iter_mut().enumerate() {
+            moved |= item.slot != n;
+            item.slot = n;
+        }
+        if moved {
+            self.shifted = Some(now);
+        }
+    }
+
+    /// The pointer is over the stack or a button is held: cards stay where they are.
+    fn frozen(&self) -> bool {
+        self.pointer.is_some() || self.press.is_some()
+    }
+
+    /// Marks a card as being dragged away, so it does not expire meanwhile, or clears the mark.
+    pub fn set_dragging(&mut self, id: u32, on: bool) {
+        if let Some(i) = self.index_of(id) {
+            self.items[i].dragging = on;
+        }
     }
 
     /// Gives every card that is not leaving a fresh [`SHOW_MS`], for when they come back after being hidden.
@@ -177,7 +221,7 @@ impl Stack {
     }
 
     fn card(&self, index: usize, now: Ms) -> Rect {
-        let mut r = card_rect(index);
+        let mut r = card_rect(self.items[index].slot);
         r.x += self.offset(&self.items[index], now);
         r
     }
@@ -226,7 +270,10 @@ impl Stack {
     pub fn tick(&mut self, now: Ms) -> Vec<Effect> {
         self.refresh_hover(now);
         for i in 0..self.items.len() {
-            if self.items[i].leaving.is_none() && now >= self.items[i].expires {
+            if self.items[i].leaving.is_none()
+                && !self.items[i].dragging
+                && now >= self.items[i].expires
+            {
                 self.begin_leaving(i, now);
             }
         }
@@ -243,6 +290,9 @@ impl Stack {
         {
             self.press = None;
         }
+        if !self.frozen() {
+            self.compact(now);
+        }
         gone
     }
 
@@ -257,7 +307,10 @@ impl Stack {
                 item.leaving.is_some() || now < item.born + SLIDE_MS || item.swipe_dx > 0.0;
             if animating {
                 sooner(FRAME_MS);
-            } else if hovered != Some(i) && self.press.as_ref().is_none_or(|p| p.id != item.id) {
+            } else if hovered != Some(i)
+                && !item.dragging
+                && self.press.as_ref().is_none_or(|p| p.id != item.id)
+            {
                 sooner(item.expires.saturating_sub(now));
             }
         }
@@ -281,6 +334,7 @@ impl Stack {
                 };
                 View {
                     id: self.items[i].id,
+                    slot: self.items[i].slot,
                     card,
                     hovered: hovered == Some(i),
                     buttons,
@@ -336,6 +390,9 @@ impl Stack {
     pub fn press(&mut self, now: Ms, at: Ms, p: Point) -> bool {
         self.refresh_hover(now);
         self.pointer = Some(p);
+        if self.shifted.is_some_and(|t| now < t + SHIFT_GUARD_MS) {
+            return false;
+        }
         let Some(i) = self.hit(p, now) else {
             return false;
         };
@@ -355,7 +412,8 @@ impl Stack {
         true
     }
 
-    /// The primary button went up at `p`.
+    /// The primary button went up at `p`. A button's effect leaves the card where it is; the caller dismisses it
+    /// once the action has worked.
     pub fn release(&mut self, now: Ms, p: Point) -> Vec<Effect> {
         self.refresh_hover(now);
         self.pointer = Some(p);
@@ -398,9 +456,6 @@ impl Stack {
             }
             Target::Body => None,
         };
-        if effect.is_some() {
-            self.begin_leaving(i, now);
-        }
         effect.into_iter().collect()
     }
 
@@ -543,7 +598,7 @@ mod tests {
     }
 
     #[test]
-    fn a_click_on_the_picture_opens_the_editor_and_dismisses_the_card() {
+    fn a_click_on_the_picture_asks_to_open_the_editor_and_the_card_goes_when_dismissed() {
         let (mut s, id) = one();
         s.tick(1000);
         let p = at(0, 100.0, 30.0);
@@ -553,6 +608,8 @@ mod tests {
             s.release(1100, Point::new(p.x + 2.0, p.y + 1.0)),
             vec![Effect::Open(id)]
         );
+        assert_eq!(s.views(1200)[0].card, card_rect(0), "stays until dismissed");
+        s.dismiss(id, 1100);
         assert!(s.views(1200)[0].card.x > card_rect(0).x);
     }
 
@@ -563,13 +620,15 @@ mod tests {
             (1, Effect::Pin(0)),
             (2, Effect::Delete(0)),
         ] {
-            let (mut s, _) = one();
+            let (mut s, id) = one();
             s.tick(1000);
             s.pointer_move(1000, 1000, at(0, 100.0, 30.0));
             let p = center(s.views(1000)[0].buttons[slot].1);
             s.pointer_move(1000, 1000, p);
             assert!(s.press(1000, 1000, p));
             assert_eq!(s.release(1050, p), vec![want]);
+            assert_eq!(s.views(1300)[0].card, card_rect(0), "stays until dismissed");
+            s.dismiss(id, 1050);
             assert!(
                 s.views(1300)[0].card.x > card_rect(0).x,
                 "button {slot} leaves the card"
@@ -755,6 +814,83 @@ mod tests {
         s.add(1200);
         s.add(1300);
         assert!(s.release(1400, p).is_empty());
+    }
+
+    /// Two cards, both settled; the pointer rests on the card in `slot`.
+    fn two(slot: usize) -> (Stack, u32, u32) {
+        let mut s = Stack::new();
+        let (a, _) = s.add(0);
+        let (b, _) = s.add(1000);
+        s.tick(2000);
+        s.pointer_move(2000, 2000, at(slot, 100.0, 30.0));
+        (s, a, b)
+    }
+
+    #[test]
+    fn a_card_stays_in_its_place_while_the_pointer_is_over_the_stack() {
+        let (mut s, a, b) = two(0);
+        s.dismiss(a, 2000);
+        s.tick(2000 + SLIDE_MS);
+        let v = s.views(2300);
+        assert_eq!((v.len(), v[0].id, v[0].slot), (1, b, 1));
+        assert_eq!(v[0].card, card_rect(1));
+        s.pointer_leave(2400);
+        s.tick(2400);
+        assert_eq!(s.views(2400)[0].card, card_rect(0));
+    }
+
+    #[test]
+    fn the_hovered_card_does_not_move_when_the_cards_below_expire() {
+        let (mut s, _, b) = two(1);
+        s.tick(SHOW_MS + 1);
+        s.tick(SHOW_MS + 1 + SLIDE_MS);
+        let v = s.views(SHOW_MS + 1 + SLIDE_MS);
+        assert_eq!((v.len(), v[0].id, v[0].card), (1, b, card_rect(1)));
+    }
+
+    #[test]
+    fn a_held_button_keeps_the_places_even_when_the_pointer_leaves() {
+        let (mut s, a, b) = two(1);
+        assert!(s.press(2100, 2100, at(1, 100.0, 30.0)));
+        s.pointer_leave(2200);
+        s.dismiss(a, 2200);
+        s.tick(2200 + SLIDE_MS);
+        assert_eq!(s.views(2500)[0].card, card_rect(1));
+        s.release(2600, at(1, 100.0, 30.0));
+        s.pointer_leave(2600);
+        s.tick(2600);
+        let v = s.views(2600);
+        assert_eq!((v[0].id, v[0].card), (b, card_rect(0)));
+    }
+
+    #[test]
+    fn a_press_right_after_cards_changed_places_is_ignored_for_400_ms() {
+        let mut s = Stack::new();
+        for t in [0, 100, 200] {
+            s.add(t);
+        }
+        s.tick(1000);
+        // The fourth evicts the oldest and everything closes up.
+        s.add(2000);
+        s.tick(2300);
+        let p = at(0, 100.0, 30.0);
+        assert!(!s.press(2300, 2300, p), "399 ms after the shift");
+        assert!(!s.press(2399, 2399, p));
+        assert!(s.press(2400, 2400, p));
+    }
+
+    #[test]
+    fn a_dragged_card_does_not_expire_until_the_drag_ends() {
+        let (mut s, id) = one();
+        s.set_dragging(id, true);
+        s.tick(60_000);
+        assert_eq!(s.len(), 1);
+        assert_eq!(s.next_wake(60_000), None);
+        s.set_dragging(id, false);
+        s.restart_timers(60_000);
+        s.tick(60_000 + SHOW_MS);
+        s.tick(60_000 + SHOW_MS + SLIDE_MS);
+        assert_eq!(s.len(), 0);
     }
 
     #[test]

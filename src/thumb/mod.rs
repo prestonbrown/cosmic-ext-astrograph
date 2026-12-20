@@ -70,16 +70,21 @@ impl Handle {
         if self.tx.send(cmd).is_err() {
             return false;
         }
-        let one = 1u64.to_ne_bytes();
-        unsafe {
-            libc::write(
-                std::os::fd::AsRawFd::as_raw_fd(&*self.bell),
-                one.as_ptr().cast(),
-                8,
-            )
-        };
+        ring(&self.bell);
         true
     }
+}
+
+/// Wakes the thumbnail thread out of its wait.
+pub(crate) fn ring(bell: &OwnedFd) {
+    let one = 1u64.to_ne_bytes();
+    unsafe {
+        libc::write(
+            std::os::fd::AsRawFd::as_raw_fd(bell),
+            one.as_ptr().cast(),
+            8,
+        )
+    };
 }
 
 pub(crate) struct Shared {

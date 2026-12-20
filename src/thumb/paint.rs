@@ -127,6 +127,7 @@ mod tests {
         pictures.insert(7, &picture);
         let view = View {
             id: 7,
+            slot: 0,
             card,
             hovered: false,
             buttons: vec![],
@@ -154,6 +155,7 @@ mod tests {
         let rects = button_rects(card, 3);
         let mk = |over: usize| View {
             id: 1,
+            slot: 0,
             card,
             hovered: true,
             buttons: [Button::Copy, Button::Pin, Button::Delete]

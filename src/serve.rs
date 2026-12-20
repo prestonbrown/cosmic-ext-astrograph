@@ -69,11 +69,12 @@ pub fn run() -> i32 {
             .and_then(|w| Protocol::parse(&w)),
     });
     let thumbs = Arc::new(Thumbs::new({
-        let (clipboard, dirs) = (clipboard.clone(), dirs.clone());
+        let (clipboard, dirs, notifier) = (clipboard.clone(), dirs.clone(), notifier.clone());
         move || thumb::Config {
             clipboard: clipboard.clone(),
             config_home: dirs.config_home.clone(),
             data_home: dirs.data_home(),
+            notifier: notifier.clone(),
         }
     }));
     let service = Service::new(Deps {

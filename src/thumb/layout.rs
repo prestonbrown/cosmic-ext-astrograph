@@ -92,9 +92,13 @@ pub fn slide_out_offset(from: f64, elapsed_ms: u64) -> f64 {
     from + (end - from).max(0.0) * t * t
 }
 
-/// The pointer-sensitive part of the surface when `count` cards are on show: their resting rectangles.
-pub fn input_rects(count: usize) -> Vec<Rect> {
-    (0..count.min(MAX_CARDS)).map(card_rect).collect()
+/// The pointer-sensitive part of the surface when cards rest in `slots`: their resting rectangles.
+pub fn input_rects(slots: &[usize]) -> Vec<Rect> {
+    slots
+        .iter()
+        .filter(|&&s| s < MAX_CARDS)
+        .map(|&s| card_rect(s))
+        .collect()
 }
 
 #[cfg(test)]
@@ -181,8 +185,9 @@ mod tests {
 
     #[test]
     fn input_covers_the_cards_on_show_and_no_more_than_the_stack_holds() {
-        assert_eq!(input_rects(0).len(), 0);
-        assert_eq!(input_rects(2), vec![card_rect(0), card_rect(1)]);
-        assert_eq!(input_rects(9).len(), MAX_CARDS);
+        assert_eq!(input_rects(&[]).len(), 0);
+        assert_eq!(input_rects(&[0, 1]), vec![card_rect(0), card_rect(1)]);
+        assert_eq!(input_rects(&[2]), vec![card_rect(2)]);
+        assert_eq!(input_rects(&[0, 9]), vec![card_rect(0)]);
     }
 }

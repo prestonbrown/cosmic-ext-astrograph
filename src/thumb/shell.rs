@@ -2,10 +2,11 @@
 //! that starts from a card. It lives while there is a card or a pin and ends when the last one is gone, so an idle
 //! service holds none of it.
 
+use std::collections::HashSet;
 use std::os::fd::{AsRawFd, OwnedFd};
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::sync::mpsc::Receiver;
+use std::sync::mpsc::{self, Receiver, Sender};
 use std::time::Instant;
 
 use wayland_client::backend::{ObjectId, WaylandError};
@@ -25,6 +26,7 @@ use super::state::Effect;
 use super::{Cmd, NewShot, Shared};
 use crate::clipboard::ClipboardSink;
 use crate::geometry::Point;
+use crate::notify::Notifier;
 use crate::overlay::buffers::Ring;
 use crate::overlay::cursor::{Fallback, Kind};
 use crate::overlay::state::{Input, State};
@@ -40,6 +42,8 @@ pub struct Config {
     pub config_home: PathBuf,
     /// `$XDG_DATA_HOME`, for the trash.
     pub data_home: PathBuf,
+    /// Tells the user when a button's action failed.
+    pub notifier: Arc<dyn Notifier>,
 }
 
 /// How long a performed drop may wait for the app to say it has the data.
@@ -47,6 +51,34 @@ const DROP_LIMIT: std::time::Duration = std::time::Duration::from_secs(30);
 
 fn log(message: &str) {
     crate::log!("thumbnail: {message}");
+}
+
+/// The slow part of a button's action, finished on a worker thread.
+#[derive(Clone, Copy, PartialEq)]
+enum Action {
+    Copy,
+    Delete,
+}
+
+impl Action {
+    /// What the user is told when the action failed.
+    fn failure(self) -> (&'static str, &'static str) {
+        match self {
+            Action::Copy => ("Could not copy", "The picture could not be copied."),
+            Action::Delete => (
+                "Could not delete",
+                "The picture could not be moved to the trash.",
+            ),
+        }
+    }
+}
+
+/// A worker's answer: which card, which action, and the kind of error if it failed.
+struct Done {
+    screen: String,
+    card: u32,
+    action: Action,
+    result: Result<(), String>,
 }
 
 #[derive(Clone, PartialEq)]
@@ -89,6 +121,11 @@ struct Shell {
     /// The pointer's last position on the surface it is over.
     pointer: Point,
     shared: Arc<Shared>,
+    bell: Arc<OwnedFd>,
+    done_tx: Sender<Done>,
+    done_rx: Receiver<Done>,
+    /// Cards whose action is still running; a second press on one does nothing.
+    pending: HashSet<(String, u32)>,
     /// Something could not be drawn because the compositor held the buffers.
     retry: bool,
 }
@@ -96,7 +133,7 @@ struct Shell {
 /// Runs until nothing is left to show. `shared.handle` is cleared before returning, so the next card starts a new
 /// thread.
 pub(super) fn run(config: Config, rx: Receiver<Cmd>, bell: Arc<OwnedFd>, shared: Arc<Shared>) {
-    let mut shell = match Shell::connect(config, shared.clone()) {
+    let mut shell = match Shell::connect(config, shared.clone(), bell.clone()) {
         Ok(s) => s,
         Err(e) => {
             log(&format!("cannot start: {e}"));
@@ -128,7 +165,7 @@ fn finish_without(rx: &Receiver<Cmd>, shared: &Shared) {
 }
 
 impl Shell {
-    fn connect(config: Config, shared: Arc<Shared>) -> Result<Shell, String> {
+    fn connect(config: Config, shared: Arc<Shared>, bell: Arc<OwnedFd>) -> Result<Shell, String> {
         let conn = Connection::connect_to_env().map_err(|e| e.to_string())?;
         let mut queue = conn.new_event_queue();
         let qh = queue.handle();
@@ -159,6 +196,7 @@ impl Shell {
             (Some(m), Some(seat)) => Some(m.get_data_device(seat, &qh, ())),
             _ => None,
         };
+        let (done_tx, done_rx) = mpsc::channel();
         Ok(Shell {
             config,
             _conn: conn,
@@ -181,6 +219,10 @@ impl Shell {
             press_serial: 0,
             pointer: Point::default(),
             shared,
+            bell,
+            done_tx,
+            done_rx,
+            pending: HashSet::new(),
             retry: false,
         })
     }
@@ -195,8 +237,10 @@ impl Shell {
                 self.command(cmd);
             }
             self.handle_input();
+            self.finish_actions();
             self.update();
-            if self.screens.is_empty() && self.pins.is_empty() {
+            // A drag outlives its card: the app may ask for the data long after the drop.
+            if self.screens.is_empty() && self.pins.is_empty() && self.drags.is_empty() {
                 // Leave only if nothing arrived meanwhile: the handle is cleared under the lock the senders use.
                 let mut handle = self.shared.handle.lock().unwrap();
                 match rx.try_recv() {
@@ -586,12 +630,22 @@ impl Shell {
                     .and_then(|s| s.cards.get(&id))
                     .map(|c| c.file.clone())
             };
+            let now = self.now();
             match effect {
                 Effect::Open(id) => {
                     if let Some(file) = file_of(self, id) {
                         match actions::open_in_editor(&file) {
-                            Ok(()) => log("editor started"),
-                            Err(e) => log(&format!("the editor did not start: {:?}", e.kind())),
+                            Ok(()) => {
+                                log("editor started");
+                                self.dismiss(screen, id, now);
+                            }
+                            Err(e) => {
+                                log(&format!("the editor did not start: {:?}", e.kind()));
+                                self.notify_failure(
+                                    "Could not open the editor",
+                                    "The editor did not start.",
+                                );
+                            }
                         }
                     }
                 }
@@ -599,22 +653,25 @@ impl Shell {
                     if let Some(file) = file_of(self, id) {
                         let clipboard = self.config.clipboard.clone();
                         // The clipboard answers only once the compositor has the picture; not on this thread.
-                        std::thread::spawn(move || match std::fs::read(&file) {
-                            Ok(bytes) => match clipboard.set_png(Arc::new(bytes)) {
-                                Ok(()) => log("copied"),
-                                Err(e) => log(&format!("copy failed: {e}")),
-                            },
-                            Err(e) => log(&format!("copy failed: {:?}", e.kind())),
+                        self.work(screen, id, Action::Copy, move || {
+                            let bytes =
+                                std::fs::read(&file).map_err(|e| format!("{:?}", e.kind()))?;
+                            clipboard
+                                .set_png(Arc::new(bytes))
+                                .map_err(|e| e.to_string())
                         });
                     }
                 }
                 Effect::Delete(id) => {
                     if let Some(file) = file_of(self, id) {
-                        let when = chrono::Local::now().naive_local();
-                        match actions::move_to_trash(&file, &self.config.data_home, &when) {
-                            Ok(_) => log("moved to the trash"),
-                            Err(e) => log(&format!("could not trash: {:?}", e.kind())),
-                        }
+                        let data_home = self.config.data_home.clone();
+                        // A trash on another volume copies the picture; not on this thread.
+                        self.work(screen, id, Action::Delete, move || {
+                            let when = chrono::Local::now().naive_local();
+                            actions::move_to_trash(&file, &data_home, &when)
+                                .map(|_| ())
+                                .map_err(|e| format!("{:?}", e.kind()))
+                        });
                     }
                 }
                 Effect::Pin(id) => {
@@ -625,7 +682,14 @@ impl Shell {
                             .find(|s| s.name == screen)
                             .map(|s| (s.scale, s.name.clone()))
                             .unwrap_or((1.0, screen.to_owned()));
-                        self.pin(&file, &name, scale);
+                        if self.pin(&file, &name, scale) {
+                            self.dismiss(screen, id, now);
+                        } else {
+                            self.notify_failure(
+                                "Could not pin",
+                                "The picture could not be pinned.",
+                            );
+                        }
                     }
                 }
                 Effect::Drag(id) => self.start_drag(screen, id),
@@ -639,7 +703,8 @@ impl Shell {
         }
     }
 
-    fn pin(&mut self, file: &std::path::Path, screen: &str, scale: f64) {
+    /// Opens a pin of `file`. Returns whether it worked.
+    fn pin(&mut self, file: &std::path::Path, screen: &str, scale: f64) -> bool {
         let image = match std::fs::read(file)
             .map_err(|e| format!("read: {:?}", e.kind()))
             .and_then(|b| decode_png(&b))
@@ -647,7 +712,7 @@ impl Shell {
             Ok(i) => i,
             Err(e) => {
                 log(&format!("cannot pin: {e}"));
-                return;
+                return false;
             }
         };
         let id = self.next_id;
@@ -665,8 +730,83 @@ impl Shell {
             Ok(w) => {
                 self.pins.push(w);
                 log("pinned");
+                true
             }
-            Err(e) => log(&format!("cannot pin: {e}")),
+            Err(e) => {
+                log(&format!("cannot pin: {e}"));
+                false
+            }
+        }
+    }
+
+    fn dismiss(&mut self, screen: &str, id: u32, now: u64) {
+        if let Some(s) = self.screens.iter_mut().find(|s| s.name == screen) {
+            s.stack.dismiss(id, now);
+        }
+    }
+
+    fn notify_failure(&self, summary: &str, body: &str) {
+        self.config.notifier.failure(summary, body);
+    }
+
+    /// Runs `job` on a worker thread; the card is dismissed when it succeeds and the user told when it fails. A
+    /// card whose job is running takes no second one.
+    fn work(
+        &mut self,
+        screen: &str,
+        card: u32,
+        action: Action,
+        job: impl FnOnce() -> Result<(), String> + Send + 'static,
+    ) {
+        if !self.pending.insert((screen.to_owned(), card)) {
+            return;
+        }
+        let (tx, bell, screen) = (self.done_tx.clone(), self.bell.clone(), screen.to_owned());
+        let spawned = std::thread::Builder::new()
+            .name("thumbnail-action".into())
+            .spawn(move || {
+                let result = job();
+                let _ = tx.send(Done {
+                    screen,
+                    card,
+                    action,
+                    result,
+                });
+                super::ring(&bell);
+            });
+        if let Err(e) = spawned {
+            self.pending.retain(|(_, c)| *c != card);
+            log(&format!("cannot start a worker: {:?}", e.kind()));
+            let (summary, body) = action.failure();
+            self.notify_failure(summary, body);
+        }
+    }
+
+    /// Takes the results of finished workers: the card goes on success, the user is told on failure.
+    fn finish_actions(&mut self) {
+        while let Ok(done) = self.done_rx.try_recv() {
+            self.pending.remove(&(done.screen.clone(), done.card));
+            match done.result {
+                Ok(()) => {
+                    log(match done.action {
+                        Action::Copy => "copied",
+                        Action::Delete => "moved to the trash",
+                    });
+                    let now = self.now();
+                    self.dismiss(&done.screen, done.card, now);
+                }
+                Err(kind) => {
+                    log(&format!(
+                        "{} failed: {kind}",
+                        match done.action {
+                            Action::Copy => "copy",
+                            Action::Delete => "trash",
+                        }
+                    ));
+                    let (summary, body) = done.action.failure();
+                    self.notify_failure(summary, body);
+                }
+            }
         }
     }
 
@@ -712,6 +852,9 @@ impl Shell {
             icon.commit();
         }
         log("drag started");
+        if let Some(s) = self.screens.iter_mut().find(|s| s.name == screen) {
+            s.stack.set_dragging(id, true);
+        }
         self.drags.push(ActiveDrag {
             payload,
             source,
@@ -751,11 +894,11 @@ impl Shell {
                 Outcome::Canceled => "drag canceled",
                 _ => "drag abandoned",
             });
-            if how == Outcome::Canceled
-                && d.performed.is_none()
-                && let Some(s) = self.screens.iter_mut().find(|s| s.name == d.screen)
-            {
-                s.stack.restart_timers(now);
+            if let Some(s) = self.screens.iter_mut().find(|s| s.name == d.screen) {
+                s.stack.set_dragging(d.card, false);
+                if how == Outcome::Canceled && d.performed.is_none() {
+                    s.stack.restart_timers(now);
+                }
             }
             d.source.destroy();
             d.icon.destroy();

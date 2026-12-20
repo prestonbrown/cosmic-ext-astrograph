@@ -32,8 +32,8 @@ struct Surface {
     layer: ZwlrLayerSurfaceV1,
     viewport: WpViewport,
     ring: Ring,
-    /// How many cards the input region covers.
-    region_cards: Option<usize>,
+    /// The places of the cards the input region covers.
+    region_slots: Option<Vec<usize>>,
     keyboard: bool,
 }
 
@@ -130,7 +130,7 @@ impl Screen {
             layer,
             viewport,
             ring,
-            region_cards: None,
+            region_slots: None,
             keyboard: false,
         });
         self.drawn = None;
@@ -205,16 +205,17 @@ impl Screen {
             text,
             self.scale,
         );
-        if s.region_cards != Some(views.len()) {
+        let slots: Vec<usize> = views.iter().map(|v| v.slot).collect();
+        if s.region_slots.as_ref() != Some(&slots) {
             if let Some(compositor) = &state.compositor {
                 let region = compositor.create_region(qh, ());
-                for r in input_rects(views.len()) {
+                for r in input_rects(&slots) {
                     region.add(r.x as i32, r.y as i32, r.w as i32, r.h as i32);
                 }
                 s.surface.set_input_region(Some(&region));
                 region.destroy();
             }
-            s.region_cards = Some(views.len());
+            s.region_slots = Some(slots);
         }
         s.viewport.set_destination(SURFACE_W, SURFACE_H);
         s.surface.attach(Some(s.ring.take_buffer(slot)), 0, 0);

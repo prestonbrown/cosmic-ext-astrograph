@@ -5,6 +5,7 @@ use std::ffi::OsString;
 use std::fs;
 use std::io::{self, Write};
 use std::os::unix::ffi::OsStrExt;
+use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
@@ -79,12 +80,29 @@ pub fn start(argv: &[OsString]) -> io::Result<()> {
 
 /// Moves `file` into the user's trash folder under `data_home` (`~/.local/share`) as the freedesktop trash
 /// specification says, with the `.trashinfo` that lets a file manager put it back. Returns where it went. When the
-/// trash is on another file system the file is copied there and then removed.
+/// trash is on another file system the file is copied there, the copy is synced, and only then is the original
+/// removed. The trash folders are private to the user.
 pub fn move_to_trash(file: &Path, data_home: &Path, when: &NaiveDateTime) -> io::Result<PathBuf> {
+    move_to_trash_with(file, data_home, when, &|from, to| fs::rename(from, to))
+}
+
+/// [`move_to_trash`] with the rename that moves the file within one file system given, so a move across file
+/// systems can be tried without a second one.
+fn move_to_trash_with(
+    file: &Path,
+    data_home: &Path,
+    when: &NaiveDateTime,
+    rename: &dyn Fn(&Path, &Path) -> io::Result<()>,
+) -> io::Result<PathBuf> {
     let files = data_home.join("Trash/files");
     let infos = data_home.join("Trash/info");
-    fs::create_dir_all(&files)?;
-    fs::create_dir_all(&infos)?;
+    let private = || {
+        let mut b = fs::DirBuilder::new();
+        b.recursive(true).mode(0o700);
+        b
+    };
+    private().create(&files)?;
+    private().create(&infos)?;
     let absolute = fs::canonicalize(file)?;
     let name = file
         .file_name()
@@ -107,6 +125,7 @@ pub fn move_to_trash(file: &Path, data_home: &Path, when: &NaiveDateTime) -> io:
         match fs::OpenOptions::new()
             .write(true)
             .create_new(true)
+            .mode(0o600)
             .open(&info_path)
         {
             Ok(f) if !files.join(&candidate).exists() => break (files.join(&candidate), f),
@@ -125,11 +144,8 @@ pub fn move_to_trash(file: &Path, data_home: &Path, when: &NaiveDateTime) -> io:
     );
     let moved = info
         .write_all(text.as_bytes())
-        .and_then(|()| match fs::rename(file, &target) {
-            Err(e) if e.raw_os_error() == Some(libc::EXDEV) => {
-                fs::copy(file, &target)?;
-                fs::remove_file(file)
-            }
+        .and_then(|()| match rename(file, &target) {
+            Err(e) if e.raw_os_error() == Some(libc::EXDEV) => copy_then_remove(file, &target),
             other => other,
         });
     if let Err(e) = moved {
@@ -140,6 +156,28 @@ pub fn move_to_trash(file: &Path, data_home: &Path, when: &NaiveDateTime) -> io:
         return Err(e);
     }
     Ok(target)
+}
+
+/// Copies `file` to `target` through a partial file that is synced and renamed into place, then removes `file`.
+/// `file` is never removed unless the whole copy is on disk; a failed copy leaves nothing at `target`.
+fn copy_then_remove(file: &Path, target: &Path) -> io::Result<()> {
+    let mut partial = target.as_os_str().to_owned();
+    partial.push(".partial");
+    let partial = PathBuf::from(partial);
+    let copied = fs::File::open(file).and_then(|mut from| {
+        let mut to = fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(&partial)?;
+        io::copy(&mut from, &mut to)?;
+        to.sync_all()
+    });
+    if let Err(e) = copied.and_then(|()| fs::rename(&partial, target)) {
+        let _ = fs::remove_file(&partial);
+        return Err(e);
+    }
+    fs::remove_file(file)
 }
 
 #[cfg(test)]
@@ -283,5 +321,66 @@ mod tests {
             .map(|d| d.count())
             .unwrap_or(0);
         assert_eq!(left, 0);
+    }
+
+    fn across_volumes(_: &Path, _: &Path) -> io::Result<()> {
+        Err(io::Error::from_raw_os_error(libc::EXDEV))
+    }
+
+    #[test]
+    fn a_trash_on_another_volume_gets_a_full_copy_before_the_original_goes() {
+        let dir = tempfile::tempdir().unwrap();
+        let shot = dir.path().join("a.png");
+        fs::write(&shot, b"picture").unwrap();
+        let data = dir.path().join("data");
+        let target = move_to_trash_with(&shot, &data, &when(), &across_volumes).unwrap();
+        assert_eq!(fs::read(&target).unwrap(), b"picture");
+        assert!(!shot.exists());
+        assert_eq!(fs::read_dir(data.join("Trash/files")).unwrap().count(), 1);
+    }
+
+    #[test]
+    fn a_copy_that_fails_keeps_the_original_and_leaves_nothing_in_the_trash() {
+        let dir = tempfile::tempdir().unwrap();
+        // A folder opens but cannot be read, so the copy fails after it has started.
+        let shot = dir.path().join("a.png");
+        fs::create_dir(&shot).unwrap();
+        let data = dir.path().join("data");
+        assert!(move_to_trash_with(&shot, &data, &when(), &across_volumes).is_err());
+        assert!(shot.exists());
+        assert_eq!(fs::read_dir(data.join("Trash/files")).unwrap().count(), 0);
+        assert_eq!(fs::read_dir(data.join("Trash/info")).unwrap().count(), 0);
+    }
+
+    #[test]
+    fn a_file_already_in_the_trash_without_an_info_file_is_not_overwritten() {
+        let dir = tempfile::tempdir().unwrap();
+        let data = dir.path().join("data");
+        fs::create_dir_all(data.join("Trash/files")).unwrap();
+        fs::write(data.join("Trash/files/a.png"), b"older").unwrap();
+        let shot = dir.path().join("a.png");
+        fs::write(&shot, b"newer").unwrap();
+        move_to_trash(&shot, &data, &when()).unwrap();
+        assert_eq!(fs::read(data.join("Trash/files/a.png")).unwrap(), b"older");
+        assert_eq!(
+            fs::read(data.join("Trash/files/a (2).png")).unwrap(),
+            b"newer"
+        );
+        assert!(data.join("Trash/info/a (2).png.trashinfo").exists());
+        assert!(!data.join("Trash/info/a.png.trashinfo").exists());
+    }
+
+    #[test]
+    fn a_trash_folder_made_here_is_private_to_the_user() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let shot = dir.path().join("a.png");
+        fs::write(&shot, b"x").unwrap();
+        let data = dir.path().join("data");
+        move_to_trash(&shot, &data, &when()).unwrap();
+        for sub in ["Trash", "Trash/files", "Trash/info"] {
+            let mode = fs::metadata(data.join(sub)).unwrap().permissions().mode() & 0o777;
+            assert_eq!(mode, 0o700, "{sub}");
+        }
     }
 }
