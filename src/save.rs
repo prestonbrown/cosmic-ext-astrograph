@@ -153,25 +153,86 @@ fn write_new(
     png: &[u8],
     link: impl Fn(&Path, &Path) -> io::Result<()>,
 ) -> io::Result<PathBuf> {
-    static COUNTER: AtomicU32 = AtomicU32::new(0);
     fs::create_dir_all(dir)?;
+    let tmp = write_temp(dir, png, 0o666)?;
+    let result = naming::claim(dir, time, |final_path| match link(&tmp, final_path) {
+        Err(e) if e.kind() != io::ErrorKind::AlreadyExists => write_direct(final_path, png),
+        other => other,
+    });
+    let _ = fs::remove_file(&tmp);
+    result
+}
+
+/// Writes `bytes` to a new hidden temp file in `dir` and syncs it, so a crash never leaves a final name on a
+/// partial file (about 15 ms for 5 MB on an SSD). It is created with `mode` (less the umask), so a file meant to
+/// be private is never readable by others, not even briefly. The caller gives it a name or removes it.
+fn write_temp(dir: &Path, bytes: &[u8], mode: u32) -> io::Result<PathBuf> {
+    use std::os::unix::fs::OpenOptionsExt;
+    static COUNTER: AtomicU32 = AtomicU32::new(0);
     let tmp = dir.join(format!(
         ".astrograph-{}-{}.tmp",
         std::process::id(),
         COUNTER.fetch_add(1, Ordering::Relaxed)
     ));
-    let result = (|| {
-        let mut f = OpenOptions::new().write(true).create_new(true).open(&tmp)?;
-        f.write_all(png)?;
-        // On disk before the picture has its name: a crash never leaves a final name on a partial file. About
-        // 15 ms for 5 MB on an SSD.
-        f.sync_all()?;
-        drop(f);
-        naming::claim(dir, time, |final_path| match link(&tmp, final_path) {
-            Err(e) if e.kind() != io::ErrorKind::AlreadyExists => write_direct(final_path, png),
-            other => other,
-        })
+    let written = (|| {
+        let mut f = OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(mode)
+            .open(&tmp)?;
+        f.write_all(bytes)?;
+        f.sync_all()
     })();
+    match written {
+        Ok(()) => Ok(tmp),
+        Err(e) => {
+            let _ = fs::remove_file(&tmp);
+            Err(e)
+        }
+    }
+}
+
+/// Replaces the file at `path` with `bytes` in one step: readers see the old file or the new one, never a
+/// mix, and on any error the old file is untouched. A link is followed, so the file it points to is the one
+/// replaced. The new file keeps the old one's permissions. A file the user cannot write is not replaced, even
+/// though the folder would allow it.
+pub fn replace(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    let real = fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    let old = fs::metadata(&real).ok();
+    if old.is_some() && !writable(&real) {
+        return Err(io::ErrorKind::PermissionDenied.into());
+    }
+    let dir = real.parent().filter(|d| !d.as_os_str().is_empty());
+    let dir = dir.unwrap_or_else(|| Path::new("."));
+    let tmp = write_temp(dir, bytes, if old.is_some() { 0o600 } else { 0o666 })?;
+    let result = (|| {
+        if let Some(meta) = &old {
+            fs::set_permissions(&tmp, meta.permissions())?;
+        }
+        fs::rename(&tmp, &real)
+    })();
+    if result.is_err() {
+        let _ = fs::remove_file(&tmp);
+    }
+    result
+}
+
+fn writable(path: &Path) -> bool {
+    use std::os::unix::ffi::OsStrExt;
+    std::ffi::CString::new(path.as_os_str().as_bytes())
+        .is_ok_and(|c| unsafe { libc::access(c.as_ptr(), libc::W_OK) } == 0)
+}
+
+/// Writes `bytes` to `path`, which must not exist: the name is taken only when the bytes are complete, and an
+/// existing file is never replaced (`AlreadyExists`).
+pub fn create_new(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    let dir = path.parent().filter(|d| !d.as_os_str().is_empty());
+    let dir = dir.unwrap_or_else(|| Path::new("."));
+    let tmp = write_temp(dir, bytes, 0o666)?;
+    let result = match fs::hard_link(&tmp, path) {
+        Err(e) if e.kind() != io::ErrorKind::AlreadyExists => write_direct(path, bytes),
+        other => other,
+    };
     let _ = fs::remove_file(&tmp);
     result
 }
@@ -500,5 +561,66 @@ mod tests {
         let (_, _, color, _, pixels) = decode(&fs::read(saved.path.unwrap()).unwrap());
         assert_eq!(color, png::ColorType::Rgba);
         assert_eq!(pixels, RGBA3X2.to_vec());
+    }
+
+    #[test]
+    fn replacing_swaps_the_file_instead_of_writing_into_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("a.png");
+        let other_name = dir.path().join("b.png");
+        fs::write(&path, b"old").unwrap();
+        fs::hard_link(&path, &other_name).unwrap();
+        replace(&path, b"new").unwrap();
+        assert_eq!(fs::read(&path).unwrap(), b"new");
+        assert_eq!(
+            fs::read(&other_name).unwrap(),
+            b"old",
+            "the old file was written into"
+        );
+    }
+
+    #[test]
+    fn the_new_file_keeps_the_permissions_of_the_old_one() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("a.png");
+        fs::write(&path, b"old").unwrap();
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o640)).unwrap();
+        replace(&path, b"new").unwrap();
+        assert_eq!(
+            fs::metadata(&path).unwrap().permissions().mode() & 0o777,
+            0o640
+        );
+    }
+
+    #[test]
+    fn a_private_temp_file_is_never_created_wider_than_asked() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let tmp = write_temp(dir.path(), b"x", 0o600).unwrap();
+        assert_eq!(
+            fs::metadata(&tmp).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
+    }
+
+    #[test]
+    fn a_failed_replace_leaves_no_temp_file_and_the_target_alone() {
+        let dir = tempfile::tempdir().unwrap();
+        let target = dir.path().join("a.png");
+        fs::create_dir(&target).unwrap();
+        assert!(replace(&target, b"new").is_err());
+        assert_eq!(files(dir.path()), ["a.png"]);
+    }
+
+    #[test]
+    fn create_new_never_replaces_a_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("a.png");
+        create_new(&path, b"first").unwrap();
+        let err = create_new(&path, b"second").unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::AlreadyExists);
+        assert_eq!(fs::read(&path).unwrap(), b"first");
+        assert_eq!(files(dir.path()), ["a.png"]);
     }
 }

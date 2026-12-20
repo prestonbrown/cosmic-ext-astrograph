@@ -97,7 +97,7 @@ os.write(fd, keymap_text)
 req(7, 0, struct.pack("<II", 1, len(keymap_text)), [fd])   # keymap(format, size)
 
 CODES = {"esc": 1, "enter": 28, "space": 57, "ctrl": 29, "alt": 56, "shift": 42, "tab": 15, "super": 125,
-         "down": 108, "up": 103, "left": 105, "right": 106, "v": 47}
+         "down": 108, "up": 103, "left": 105, "right": 106, "v": 47, "backspace": 14, "delete": 111, "home": 102, "end": 107, "period": 52}
 for row, start in (("1234567890", 2), ("qwertyuiop", 16), ("asdfghjkl", 30), ("zxcvbnm", 44)):
     for i, c in enumerate(row):
         CODES[c] = start + i
@@ -108,8 +108,17 @@ def ms():
     return int((time.time() - t0) * 1000)
 
 
+MODS = {"shift": 1, "ctrl": 4, "alt": 8, "super": 64}
+held = 0
+
+
 def key(name, down):
+    """Sends the key and, for a modifier, the modifier state: apps read Ctrl and Shift from that, not from keys."""
+    global held
     req(7, 1, struct.pack("<III", ms(), CODES[name], 1 if down else 0))
+    if name in MODS:
+        held = held | MODS[name] if down else held & ~MODS[name]
+        req(7, 2, struct.pack("<IIII", held, 0, 0, 0))
     time.sleep(0.012)
 
 

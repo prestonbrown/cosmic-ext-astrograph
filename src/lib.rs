@@ -3,6 +3,8 @@
 pub mod capture;
 pub mod client;
 pub mod clipboard;
+pub mod edit;
+pub mod editor;
 pub mod geometry;
 pub mod keys;
 pub mod log;
