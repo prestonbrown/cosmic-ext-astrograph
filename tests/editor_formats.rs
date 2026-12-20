@@ -140,6 +140,9 @@ fn a_profile_does_not_cross_from_jpeg_to_png() {
     s.save(Some(to.clone())).unwrap();
     let now = fs::read(&to).unwrap();
     assert!(!now.windows(4).any(|w| w == b"iCCP"));
-    assert!(!now.windows(16).any(|w| w == [1u8; 16]), "profile bytes in a PNG");
+    assert!(
+        !now.windows(16).any(|w| w == [1u8; 16]),
+        "profile bytes in a PNG"
+    );
     assert!(io::open(&to).is_ok(), "the PNG still opens");
 }
