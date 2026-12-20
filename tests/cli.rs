@@ -409,7 +409,10 @@ fn keys_install_exits_1_when_a_key_is_taken_and_does_not_replace_it() {
         "{}",
         text(&out.stdout)
     );
-    assert_eq!(fs::read_to_string(&custom).unwrap(), other);
+    // The taken key keeps its owner; the free Print Screen keys are bound beside it.
+    let after = fs::read_to_string(&custom).unwrap();
+    assert!(after.starts_with(other.trim_end_matches("}\n")), "{after}");
+    assert!(!after.contains("astrograph region"), "{after}");
 }
 
 #[test]
