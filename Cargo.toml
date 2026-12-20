@@ -14,7 +14,7 @@ ab_glyph = "0.2"
 anyhow = "1"
 cosmic-shortcuts = { path = "crates/cosmic-shortcuts" }
 chrono = { version = "0.4", default-features = false, features = ["std", "clock"] }
-cosmic-protocols = { git = "https://github.com/pop-os/cosmic-protocols", rev = "7410f60", default-features = false, features = ["client"] }
+cosmic-protocols = { git = "https://github.com/pop-os/cosmic-protocols", rev = "32283d7", default-features = false, features = ["client"] }
 libc = "0.2"
 png = "0.18"
 ron = "0.12"
