@@ -284,7 +284,8 @@ def scenario_card():
     check(ed.close_with_save(), "Close with Save closes the window")
     saved = read(original)
     check(saved != original_bytes, "the file was replaced")
-    redacted_ok(kept, original, "card")
+    # Two redactions, one saved and one closed with: the second is 20 to 60 pixels below the first.
+    redacted_ok(kept, original, "card", ((REDACT[0][0], REDACT[0][1]), (REDACT[1][0], REDACT[1][1] + 60)))
     check(paste() == saved, "after the editor is gone the clipboard holds the saved picture")
     check(paste() != original_bytes, "the clipboard never holds the unredacted picture")
     stop_service()
