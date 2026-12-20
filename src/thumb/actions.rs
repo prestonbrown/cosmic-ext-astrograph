@@ -216,7 +216,10 @@ mod tests {
         let stamp = FileStamp::of(&file);
         fs::remove_file(&file).unwrap();
         assert!(replaced(&file, stamp), "removed");
-        assert!(!replaced(&file, None), "a file that was never there stays absent");
+        assert!(
+            !replaced(&file, None),
+            "a file that was never there stays absent"
+        );
     }
 
     #[test]

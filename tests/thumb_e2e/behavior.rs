@@ -385,9 +385,8 @@ fn a_card_whose_file_was_replaced_goes_at_once_and_a_card_beside_it_stays() {
     let deadline = Instant::now() + Duration::from_millis(2500);
     loop {
         let shot = rig.snap();
-        let changed = |b: Box4| {
-            (b.1..b.3).any(|y| (b.0..b.2).any(|x| shot.px(x, y) != rig.base.px(x, y)))
-        };
+        let changed =
+            |b: Box4| (b.1..b.3).any(|y| (b.0..b.2).any(|x| shot.px(x, y) != rig.base.px(x, y)));
         if !changed(card(1)) && changed(card(0)) {
             break;
         }
@@ -398,7 +397,10 @@ fn a_card_whose_file_was_replaced_goes_at_once_and_a_card_beside_it_stays() {
         );
         std::thread::sleep(Duration::from_millis(50));
     }
-    println!("MEASURE stale card went in {} ms", began.elapsed().as_millis());
+    println!(
+        "MEASURE stale card went in {} ms",
+        began.elapsed().as_millis()
+    );
     assert!(rig.s.log().contains("a card's file changed"));
     rig.finish();
 }

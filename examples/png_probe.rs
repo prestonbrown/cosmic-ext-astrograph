@@ -52,7 +52,11 @@ fn fail(what: &str) -> ! {
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let arg = |i: usize| args.get(i).map(String::as_str).unwrap_or("");
-    let num = |i: usize| arg(i).parse::<usize>().unwrap_or_else(|_| fail("a number is missing"));
+    let num = |i: usize| {
+        arg(i)
+            .parse::<usize>()
+            .unwrap_or_else(|_| fail("a number is missing"))
+    };
     match arg(0) {
         "size" => {
             let i = load(arg(1));
@@ -71,7 +75,12 @@ fn main() {
                     let i = y * a.w + x;
                     if a.rgb[i] != b.rgb[i] {
                         n += 1;
-                        bbox = (bbox.0.min(x), bbox.1.min(y), bbox.2.max(x + 1), bbox.3.max(y + 1));
+                        bbox = (
+                            bbox.0.min(x),
+                            bbox.1.min(y),
+                            bbox.2.max(x + 1),
+                            bbox.3.max(y + 1),
+                        );
                         if colors.len() < 8 {
                             colors.insert(b.rgb[i]);
                         }
@@ -125,12 +134,13 @@ fn main() {
                     }
                 }
             }
-            if n == 0 {
-                println!("none");
-            } else {
-                println!("at {} {} count {n}", sx / n, sy / n);
+            match (sx.checked_div(n), sy.checked_div(n)) {
+                (Some(x), Some(y)) => println!("at {x} {y} count {n}"),
+                _ => println!("none"),
             }
         }
-        _ => fail("usage: png_probe size FILE | diff OLD NEW | content FILE X Y W H | find FILE R G B TOL X0 Y0 X1 Y1"),
+        _ => fail(
+            "usage: png_probe size FILE | diff OLD NEW | content FILE X Y W H | find FILE R G B TOL X0 Y0 X1 Y1",
+        ),
     }
 }

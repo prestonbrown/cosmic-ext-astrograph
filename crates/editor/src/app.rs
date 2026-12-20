@@ -353,7 +353,9 @@ impl App {
                 }
                 self.banner_with(note.text, false, note.important);
                 // The clipboard may still hold the file as it was: that is what a redaction must not leave there.
-                let replaced = (redacted && outcome.replaced_original).then_some(before).flatten();
+                let replaced = (redacted && outcome.replaced_original)
+                    .then_some(before)
+                    .flatten();
                 if outcome.replaced_original {
                     self.opened = png.as_deref().map(io::digest);
                 }

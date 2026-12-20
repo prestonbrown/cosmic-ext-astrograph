@@ -274,10 +274,7 @@ fn a_held_picture_goes_to_the_clipboard_byte_for_byte() {
     let r = rig(Setup::default());
     let png = fake_png(3000);
     let line = hold_request(png.len(), &png);
-    assert_eq!(
-        one_request(&r.service, &line, READ_TIME),
-        "ok holding\n"
-    );
+    assert_eq!(one_request(&r.service, &line, READ_TIME), "ok holding\n");
     assert_eq!(r.clipboard_got(), vec![png]);
 }
 
@@ -340,9 +337,7 @@ fn another_users_picture_is_not_held() {
     let r = rig(Setup::default());
     let png = fake_png(10);
     let (server, mut client) = UnixStream::pair().unwrap();
-    client
-        .write_all(&hold_request(png.len(), &png))
-        .unwrap();
+    client.write_all(&hold_request(png.len(), &png)).unwrap();
     let service = r.service.clone();
     let me = unsafe { libc::geteuid() };
     let t = std::thread::spawn(move || {
@@ -360,7 +355,9 @@ fn a_picture_that_trickles_in_too_slowly_is_not_held() {
     let r = rig(Setup::default());
     let png = fake_png(100);
     let (server, mut client) = UnixStream::pair().unwrap();
-    client.write_all(format!("hold {}\n", png.len()).as_bytes()).unwrap();
+    client
+        .write_all(format!("hold {}\n", png.len()).as_bytes())
+        .unwrap();
     client.write_all(&png[..10]).unwrap();
     let service = r.service.clone();
     let t = std::thread::spawn(move || {
@@ -415,9 +412,12 @@ fn the_client_reports_a_refusal() {
 #[test]
 fn the_client_reports_no_service() {
     let d = dir();
-    let err =
-        crate::client::hold(&d.path().join("none.sock"), &fake_png(10), Duration::from_secs(1))
-            .unwrap_err();
+    let err = crate::client::hold(
+        &d.path().join("none.sock"),
+        &fake_png(10),
+        Duration::from_secs(1),
+    )
+    .unwrap_err();
     assert!(err.starts_with("the service is not running"), "{err}");
 }
 

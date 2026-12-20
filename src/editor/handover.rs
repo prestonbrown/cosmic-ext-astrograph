@@ -99,7 +99,9 @@ mod tests {
 
     impl Holders for Script {
         fn service_hold(&self, png: &[u8]) -> Result<(), String> {
-            self.calls.borrow_mut().push(format!("service {}", png.len()));
+            self.calls
+                .borrow_mut()
+                .push(format!("service {}", png.len()));
             self.service.map_or(Ok(()), |e| Err(e.into()))
         }
         fn local_set(&self, png: &[u8]) -> Result<(), String> {

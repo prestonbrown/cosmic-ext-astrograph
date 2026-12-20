@@ -100,10 +100,7 @@ pub fn hold(path: &Path, png: &[u8], limit: Duration) -> Result<(), String> {
     let mut stream =
         UnixStream::connect(path).map_err(|e| format!("the service is not running ({e})"))?;
     let write = (|| {
-        for chunk in [
-            Request::Hold(png.len()).to_line().as_bytes(),
-            png,
-        ] {
+        for chunk in [Request::Hold(png.len()).to_line().as_bytes(), png] {
             stream.set_write_timeout(Some(left().max(Duration::from_millis(1))))?;
             stream.write_all(chunk)?;
         }

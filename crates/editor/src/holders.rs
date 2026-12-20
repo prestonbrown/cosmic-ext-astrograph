@@ -6,8 +6,8 @@ use std::sync::Arc;
 use std::sync::mpsc;
 use std::time::Duration;
 
-use cosmic_ext_astrograph::clipboard::{Clipboard, ClipboardSink};
 use cosmic_ext_astrograph::client;
+use cosmic_ext_astrograph::clipboard::{Clipboard, ClipboardSink};
 use cosmic_ext_astrograph::editor::handover::{Handover, Holders, Report, hand_over};
 use cosmic_ext_astrograph::editor::io;
 use cosmic_ext_astrograph::service::server::socket_path;
@@ -44,7 +44,11 @@ impl Holders for Real {
 }
 
 /// [`hand_over`] on a thread of its own, given up on after [`TOTAL_TIME`]. Call from a blocking context.
-pub fn hand_over_within_limit(png: Option<Vec<u8>>, stays: bool, replaced: Option<u64>) -> Result<Report, String> {
+pub fn hand_over_within_limit(
+    png: Option<Vec<u8>>,
+    stays: bool,
+    replaced: Option<u64>,
+) -> Result<Report, String> {
     let (tx, rx) = mpsc::channel();
     std::thread::Builder::new()
         .name("handover".into())
