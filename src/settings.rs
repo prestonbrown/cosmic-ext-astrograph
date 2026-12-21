@@ -621,22 +621,22 @@ mod tests {
     }
 
     #[test]
-    fn two_threads_updating_different_fields_lose_neither() {
+    fn a_writer_waits_for_one_holding_its_copy() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("settings.ron");
-        let (a, b) = (path.clone(), path.clone());
+        let (inside, wait) = std::sync::mpsc::channel::<()>();
+        let a = path.clone();
         let t1 = std::thread::spawn(move || {
-            for _ in 0..100 {
-                update(&a, |s| s.timer = Timer::Secs5).unwrap();
-            }
+            update(&a, |s| {
+                inside.send(()).unwrap();
+                std::thread::sleep(std::time::Duration::from_millis(300));
+                s.timer = Timer::Secs5;
+            })
+            .unwrap();
         });
-        let t2 = std::thread::spawn(move || {
-            for _ in 0..100 {
-                update(&b, |s| s.keys_offer_answered = true).unwrap();
-            }
-        });
+        wait.recv().unwrap();
+        update(&path, |s| s.keys_offer_answered = true).unwrap();
         t1.join().unwrap();
-        t2.join().unwrap();
         let got = Settings::load(&path).settings;
         assert_eq!((got.timer, got.keys_offer_answered), (Timer::Secs5, true));
     }
