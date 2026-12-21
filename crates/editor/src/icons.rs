@@ -41,7 +41,9 @@ pub fn tool(t: Tool) -> icon::Handle {
         Tool::Crop => svg(&format!(
             r#"<path {s} d="M7 2.5 V17 H21.5 M2.5 7 H17 V21.5"/>"#
         )),
-        Tool::Grab => copy_text(),
+        Tool::Grab => svg(&format!(
+            r#"<path {s} d="M3 8 V3 H8 M16 3 H21 V8 M21 16 V21 H16 M8 21 H3 V16"/><path {s} d="M10 8 H14 M12 8 V16 M10 16 H14"/>"#
+        )),
     }
 }
 

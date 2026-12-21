@@ -172,6 +172,13 @@ class Rig:
         x, y = float(m[-1][0]), float(m[-1][1])
         self.origin = (310 - x, 320 - y)
 
+    def recalibrate(self):
+        """Calibrates again after the banner appeared or went: it moves the picture area."""
+        time.sleep(0.5)
+        m = re.findall(r"Resized\(Size \{ width: ([\d.]+), height: ([\d.]+) \}\)", self.log())
+        self.surface = (float(m[-1][0]), float(m[-1][1]))
+        self.calibrate()
+
     def to_screen(self, p, pic):
         sw, sh_ = self.surface
         s = min((sw - 48) / pic[0], (sh_ - 48) / pic[1], 1.0)  # a 24 px margin around a fitted picture
@@ -627,16 +634,19 @@ def scenario_ocr():
         check(ok, f"Ctrl+Shift+C copies every line of the picture ({got!r})")
         r.shot("ocr-whole.png")
         # A dragged area: only the first line.
+        r.recalibrate()
         r.send("key g"); r.drag((20, 15), (880, 105), pic)
         r.shot("ocr-area.png")
         ok, got = wait_words("Quarterly report 2026")
         check(ok, f"a dragged area copies only its text ({got!r})")
         # A redaction: its words are never read, whole picture or area.
+        r.recalibrate()
         r.send("key b"); r.drag((222, 120), (520, 175), pic)
         r.send("chord ctrl+shift+c", settle=0.5)
         ok, got = wait_words("Quarterly report 2026 Account Totals are final")
         check(ok, f"a redacted word is not copied ({got!r})")
         r.shot("ocr-redacted.png")
+        r.recalibrate()
         r.send("key g"); r.drag((225, 118), (700, 190), pic)
         time.sleep(4)
         check(r.wait_log("text: NoText", timeout=30), "an area that is only a redaction finds no text")
