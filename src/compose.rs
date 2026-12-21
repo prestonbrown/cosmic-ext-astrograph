@@ -63,6 +63,7 @@ pub fn layout(logical: &[Rect], scales: &[f64], sizes: &[(u32, u32)]) -> Option<
             }
         })
         .collect();
+    let slots = snap_neighbors(slots);
     let width = slots.iter().map(|s| s.x + s.w).max()?;
     let height = slots.iter().map(|s| s.y + s.h).max()?;
     let covered = covers(&slots, width, height);
@@ -73,6 +74,34 @@ pub fn layout(logical: &[Rect], scales: &[f64], sizes: &[(u32, u32)]) -> Option<
         slots,
         covered,
     })
+}
+
+/// Moves a slot whose edge is one pixel from the facing edge of a slot beside it onto that edge. Positions come
+/// from rounded logical numbers and widths from real pixels, so at a fractional scale neighbors can be a pixel
+/// apart (a seam) or a pixel overlapped. A real gap is more than one pixel and stays.
+fn snap_neighbors(mut slots: Vec<Slot>) -> Vec<Slot> {
+    let mut order: Vec<usize> = (0..slots.len()).collect();
+    order.sort_by_key(|&i| (slots[i].x, slots[i].y));
+    for &i in &order {
+        for &j in &order {
+            if i == j {
+                continue;
+            }
+            let (a, b) = (slots[i], slots[j]);
+            let rows = a.y < b.y + b.h && b.y < a.y + a.h;
+            let columns = a.x < b.x + b.w && b.x < a.x + a.w;
+            // `a` starts one pixel off where `b` ends.
+            let end = b.x + b.w;
+            if rows && a.x.abs_diff(end) == 1 {
+                slots[i].x = end;
+            }
+            let end = b.y + b.h;
+            if columns && a.y.abs_diff(end) == 1 {
+                slots[i].y = end;
+            }
+        }
+    }
+    slots
 }
 
 /// Whether every pixel of a `width` x `height` picture is inside a slot. The slot edges cut the picture into
@@ -277,6 +306,41 @@ mod tests {
 
     fn slot(x: u32, y: u32, w: u32, h: u32) -> Slot {
         Slot { x, y, w, h }
+    }
+
+    #[test]
+    fn neighbors_at_a_fractional_scale_meet_exactly_whichever_way_the_compositor_rounds() {
+        // Two 2560 x 1440 screens at 150%: 1706.67 logical pixels wide, reported as 1707 or as 1706.
+        for reported in [1707.0, 1706.0] {
+            let l = layout(
+                &[
+                    r(0.0, 0.0, reported, 960.0),
+                    r(reported, 0.0, reported, 960.0),
+                ],
+                &[1.5, 1.5],
+                &[(2560, 1440), (2560, 1440)],
+            )
+            .unwrap();
+            assert_eq!(
+                l.slots,
+                [slot(0, 0, 2560, 1440), slot(2560, 0, 2560, 1440)],
+                "{reported}"
+            );
+            assert_eq!((l.width, l.height), (5120, 1440));
+            assert!(l.covered, "no seam at {reported}");
+        }
+    }
+
+    #[test]
+    fn a_real_gap_between_screens_is_kept() {
+        let l = layout(
+            &[r(0.0, 0.0, 1000.0, 500.0), r(1010.0, 0.0, 1000.0, 500.0)],
+            &[1.0, 1.0],
+            &[(1000, 500), (1000, 500)],
+        )
+        .unwrap();
+        assert_eq!(l.slots[1], slot(1010, 0, 1000, 500));
+        assert!(!l.covered);
     }
 
     #[test]
