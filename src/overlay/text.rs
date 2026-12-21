@@ -38,18 +38,22 @@ impl Text {
     pub fn load(pattern: Option<&str>) -> Result<Text, String> {
         let pattern = pattern.unwrap_or("sans");
         let from_fontconfig = Command::new("fc-match")
-            .args(["-f", "%{file}", pattern])
+            .args(["-f", "%{file}\n%{index}", pattern])
             .output()
             .ok()
             .filter(|o| o.status.success())
             .and_then(|o| String::from_utf8(o.stdout).ok());
-        let candidates = from_fontconfig
+        let matched = from_fontconfig.map(|out| {
+            let (file, index) = out.split_once('\n').unwrap_or((out.as_str(), "0"));
+            (file.to_owned(), index.trim().parse::<u32>().unwrap_or(0))
+        });
+        let candidates = matched
             .into_iter()
-            .chain(FALLBACK_FILES.iter().map(|s| s.to_string()));
+            .chain(FALLBACK_FILES.iter().map(|s| (s.to_string(), 0)));
         let mut last = "no font file found".to_string();
-        for path in candidates {
+        for (path, index) in candidates {
             match std::fs::read(&path) {
-                Ok(bytes) => match Text::from_bytes(bytes) {
+                Ok(bytes) => match Text::from_bytes_at(bytes, index) {
                     Ok(text) => return Ok(text),
                     Err(e) => last = format!("{path}: {e}"),
                 },
@@ -60,8 +64,15 @@ impl Text {
     }
 
     pub fn from_bytes(bytes: Vec<u8>) -> Result<Text, String> {
-        FontArc::try_from_vec(bytes)
-            .map(|font| Text { font })
+        Text::from_bytes_at(bytes, 0)
+    }
+
+    /// Loads face `index` of a font file, which is not 0 for the faces of a font collection.
+    pub fn from_bytes_at(bytes: Vec<u8>, index: u32) -> Result<Text, String> {
+        ab_glyph::FontVec::try_from_vec_and_index(bytes, index)
+            .map(|font| Text {
+                font: FontArc::new(font),
+            })
             .map_err(|e| e.to_string())
     }
 

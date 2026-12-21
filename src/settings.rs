@@ -240,7 +240,11 @@ impl Settings {
 }
 
 /// Reads the settings, applies `change` and writes them back, so a change to one field never loses the others.
+///
+/// Writers in this process take turns, so two threads changing different fields never overwrite each other.
 pub fn update(path: &Path, change: impl FnOnce(&mut Settings)) -> io::Result<()> {
+    static WRITERS: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _turn = WRITERS.lock().unwrap_or_else(|e| e.into_inner());
     let loaded = Settings::load(path);
     if let Some(kind) = loaded.unreadable {
         return Err(io::Error::new(
@@ -614,6 +618,27 @@ mod tests {
         let (s, problems) = Settings::parse("(show_magnifier: true)");
         assert!(problems.is_empty(), "{problems:?}");
         assert!(s.show_magnifier);
+    }
+
+    #[test]
+    fn two_threads_updating_different_fields_lose_neither() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("settings.ron");
+        let (a, b) = (path.clone(), path.clone());
+        let t1 = std::thread::spawn(move || {
+            for _ in 0..100 {
+                update(&a, |s| s.timer = Timer::Secs5).unwrap();
+            }
+        });
+        let t2 = std::thread::spawn(move || {
+            for _ in 0..100 {
+                update(&b, |s| s.keys_offer_answered = true).unwrap();
+            }
+        });
+        t1.join().unwrap();
+        t2.join().unwrap();
+        let got = Settings::load(&path).settings;
+        assert_eq!((got.timer, got.keys_offer_answered), (Timer::Secs5, true));
     }
 
     #[test]

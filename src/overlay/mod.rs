@@ -719,6 +719,7 @@ impl Overlay {
         self.sync_bar(session, &mut bar);
 
         let mut repeat: Option<Repeat> = None;
+        let mut held = select::Modifiers::default();
         let mut cursor_serial: Option<u32> = None;
         let mut cursor_kind: Option<Kind> = None;
         loop {
@@ -816,7 +817,7 @@ impl Overlay {
                             );
                             if handled.used {
                                 repeat = None;
-                            } else if keys::is_magnifier_key(sym) {
+                            } else if keys::is_magnifier_key(sym, held) {
                                 session.magnifier = !session.magnifier;
                             } else if let Some(key) = key {
                                 selection.handle(Event::KeyDown(key));
@@ -838,6 +839,7 @@ impl Overlay {
                         }
                     }
                     Input::Modifiers(m) => {
+                        held = m;
                         selection.handle(Event::Modifiers(m));
                     }
                     Input::KeyboardLeave => repeat = None,

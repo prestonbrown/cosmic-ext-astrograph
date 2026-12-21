@@ -141,6 +141,25 @@ fn the_panel_and_the_first_run_line_stack_above_the_bar_inside_the_screen() {
 }
 
 #[test]
+fn on_a_screen_too_short_for_both_the_first_run_line_steps_aside_while_the_panel_is_open() {
+    // 600 high: the bar is at 496, the line at 364..488, so a 452 high panel would start at -96.
+    let mut t = bar_on((1000, 600), true);
+    assert!(t.layout().offer.is_some());
+    t.key(Nav::Options);
+    t.relayout((1000, 600), &body, &small);
+    let l = t.layout();
+    assert_eq!(l.offer, None);
+    assert!(l.rect_of(Item::SetUp).is_none());
+    assert_eq!(l.panel.expect("panel").bottom(), l.bar.y - 8);
+    t.key(Nav::Escape);
+    t.relayout((1000, 600), &body, &small);
+    assert!(
+        t.layout().offer.is_some(),
+        "the line is back when the panel closes"
+    );
+}
+
+#[test]
 fn on_a_short_screen_the_panel_is_pushed_down_to_the_top_edge() {
     let mut t = bar_on((1000, 300), false);
     t.key(Nav::Options);

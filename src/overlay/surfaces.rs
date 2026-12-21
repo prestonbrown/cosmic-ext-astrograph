@@ -247,6 +247,8 @@ pub struct Screen {
     loupe: Option<(Sub, Ring)>,
     loupe_geometry: Geometry,
     loupe_center: Option<(i64, i64)>,
+    /// Making the magnifier failed once; it is not tried again for this selection.
+    loupe_failed: bool,
     /// The toolbar's picture: one subsurface above everything else, with a ring made on first use.
     bar: Sub,
     bar_ring: Option<(Ring, usize)>,
@@ -338,6 +340,7 @@ impl Screen {
             loupe: None,
             loupe_geometry,
             loupe_center: None,
+            loupe_failed: false,
             bar,
             bar_ring: None,
             skipped_updates: 0,
@@ -387,9 +390,13 @@ impl Screen {
             return false;
         };
         if self.loupe.is_none() {
+            if self.loupe_failed {
+                return false;
+            }
             match self.make_loupe(state, qh) {
                 Ok(made) => self.loupe = Some(made),
                 Err(_) => {
+                    self.loupe_failed = true;
                     crate::log!("magnifier unavailable");
                     return false;
                 }
