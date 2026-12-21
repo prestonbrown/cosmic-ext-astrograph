@@ -462,6 +462,45 @@ fn the_delete_button_moves_the_file_to_the_trash_and_dismisses_the_card() {
 
 #[test]
 #[ignore = "needs a nested cosmic-comp: tools/thumb-check.sh"]
+fn delete_works_while_the_text_of_the_same_card_is_being_read() {
+    let mut s = Scratch::new();
+    // A Tesseract that never finishes; the program that stands in for it records that it started.
+    let fake = s.p("fake");
+    fs::create_dir_all(&fake).unwrap();
+    let started = s.p("started");
+    let program = fake.join("tesseract");
+    fs::write(
+        &program,
+        format!(
+            "#!/bin/sh\ncat > /dev/null\necho x > '{}'\nexec sleep 120\n",
+            started.display()
+        ),
+    )
+    .unwrap();
+    fs::set_permissions(&program, fs::Permissions::from_mode(0o755)).unwrap();
+    s.service_path = Some(format!("{}:/usr/bin:/bin", fake.display()));
+    let mut rig = Rig::start_on(s, &Settings::default());
+    rig.capture();
+    rig.wait_changed("the thumbnail", |c| c.is_some());
+    let file = rig.file();
+    rig.click(button(0, COPY_TEXT));
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while !started.exists() {
+        assert!(
+            Instant::now() < deadline,
+            "the read never started:\n{}",
+            rig.s.log()
+        );
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    rig.click(button(0, DELETE));
+    rig.wait_changed("the card to go", |c| c.is_none());
+    assert!(!file.exists(), "the file was not trashed during the read");
+    rig.finish();
+}
+
+#[test]
+#[ignore = "needs a nested cosmic-comp: tools/thumb-check.sh"]
 fn a_click_on_the_picture_starts_the_editor_with_edit_and_the_file() {
     let mut rig = Rig::start();
     rig.capture();
