@@ -77,6 +77,7 @@ pub fn run() -> i32 {
             notifier: notifier.clone(),
         }
     }));
+    crate::keys_offer::offer_in_background(Deps::default_settings_path(&dirs));
     let service = Service::new(Deps {
         selector: Some(overlay.clone()),
         screens: Box::new(LiveScreens::new(overlay)),

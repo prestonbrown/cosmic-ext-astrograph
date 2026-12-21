@@ -45,6 +45,7 @@ impl Env {
             .env("XDG_DATA_HOME", self.p("home/data"))
             .env("XDG_DATA_DIRS", self.p("home/none"))
             .env("ASTROGRAPH_SOCKET", self.socket())
+            .env("ASTROGRAPH_NO_KEYS_OFFER", "1")
             .stdin(Stdio::null());
         c
     }

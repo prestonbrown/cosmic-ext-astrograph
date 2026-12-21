@@ -30,7 +30,7 @@
 //! [`Update::view`]'s `dragging` is true. Our subsurfaces have empty input regions, so only the main surface
 //! of each screen takes pointer input.
 
-mod bar_layout;
+pub(crate) mod bar_layout;
 pub(crate) mod bar_paint;
 pub(crate) mod buffers;
 pub mod canvas;
@@ -53,7 +53,7 @@ mod windows;
 pub use bar_layout::{Dest, Item};
 pub use error::Error;
 pub use layout::IRect;
-pub use selector::{OverlaySelector, Timing};
+pub use selector::{OverlaySelector, Timing, keys_answer};
 pub use state::Timings;
 pub use toolbar::Options;
 
@@ -134,6 +134,8 @@ pub struct Request {
     pub options: Options,
     /// Show the first-run line that offers to set up the keys.
     pub offer_keys: bool,
+    /// Whether the magnifier beside the pointer starts shown. The Z key flips it for this selection.
+    pub magnifier: bool,
 }
 
 impl Default for Options {
@@ -156,6 +158,7 @@ impl Default for Request {
             remembered: None,
             options: Options::default(),
             offer_keys: false,
+            magnifier: false,
         }
     }
 }
@@ -326,6 +329,8 @@ struct Session {
     fallback: Option<Fallback>,
     /// The options as they stand now.
     options: Option<Options>,
+    /// Whether the magnifier is shown now.
+    magnifier: bool,
 }
 
 /// The toolbar and what the overlay keeps about it while a selection runs.
@@ -498,7 +503,10 @@ impl Overlay {
         request: &Request,
         host: &mut dyn Host,
     ) -> Result<Finished, Error> {
-        let mut session = Session::default();
+        let mut session = Session {
+            magnifier: request.magnifier,
+            ..Session::default()
+        };
         let result = self.run(&mut session, request, host);
         let options = session.options.take();
         let screens = self.close(session);
@@ -800,6 +808,8 @@ impl Overlay {
                             );
                             if handled.used {
                                 repeat = None;
+                            } else if keys::is_magnifier_key(sym) {
+                                session.magnifier = !session.magnifier;
                             } else if let Some(key) = key {
                                 selection.handle(Event::KeyDown(key));
                                 repeat = self.state.repeat.filter(|_| keys::repeats(key)).map(
@@ -984,10 +994,13 @@ impl Overlay {
                 screen.logical,
                 scale,
                 screen.pixel_size(),
-                inside,
+                plan::Show {
+                    magnifier: session.magnifier,
+                    pointer_inside: inside,
+                },
                 |t| text.label_size(t, scale).logical,
             );
-            if screen.apply(&qh, colors, &self.text, &self.theme, &plan) {
+            if screen.apply(&self.state, &qh, colors, &self.text, &self.theme, &plan) {
                 let frame = match (self.config.timings, motion_at) {
                     (true, Some(at)) => Some(Frame::Move(at)),
                     _ => None,
@@ -1023,6 +1036,7 @@ impl Overlay {
             colors,
             fallback,
             options: _,
+            magnifier: _,
         } = session;
         for p in pending {
             p.destroy(&mut self.state);

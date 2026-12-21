@@ -436,13 +436,13 @@ impl Host for Bridge {
                 None
             }
             Action::InstallKeys => {
-                self.keep(|s| s.keys_offer_answered = true);
+                crate::keys_offer::mark_answered(&self.settings_path);
                 let result =
                     keys::Setup::from_env().and_then(|setup| keys::install(&setup, false, false));
                 Some(keys_answer(result))
             }
             Action::DismissOffer => {
-                self.keep(|s| s.keys_offer_answered = true);
+                crate::keys_offer::mark_answered(&self.settings_path);
                 None
             }
         }
@@ -622,8 +622,11 @@ impl Worker {
                     remember: settings.remember_selection,
                     show_thumbnail: settings.show_thumbnail,
                 },
-                offer_keys: !settings.keys_offer_answered
-                    && keys::Setup::from_env().is_ok_and(|s| !keys::is_set_up(&s)),
+                magnifier: settings.show_magnifier,
+                offer_keys: crate::keys_offer::due(
+                    settings,
+                    keys::Setup::from_env().is_ok_and(|s| keys::is_set_up(&s)),
+                ),
             };
             self.abort.begin(overlay.abort_handle());
             let began = Instant::now();

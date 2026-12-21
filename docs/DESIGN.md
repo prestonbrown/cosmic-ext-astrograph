@@ -94,7 +94,8 @@ While selecting:
    change or close. The capture finishes before the overlay takes the keyboard, because taking it closes
    open menus.
 2. The screen dims slightly. The region being drawn is at full brightness, with its size in pixels
-   beside the pointer and a small magnifier for exact edges.
+   beside the pointer. A small magnifier for exact edges is off by default: the Z key shows it for one selection,
+   and `show_magnifier` in `settings.ron` shows it every time. Without it, the size takes its place by the pointer.
 3. The toolbar sits at the bottom center of the screen with the pointer:
    **Screen · Window · Region | Options** (Photo and Video join it with recording). It hides during
    a drag and comes back if the drag is canceled.
@@ -111,8 +112,9 @@ arrows, Enter and Space keep their selection meaning (Tab still picks the window
 
 **Remember last selection** matches the screen by name and logical size. A screen that is gone or
 changed size shows no region. **Other folder** ends the selection and opens the folder chooser; press
-the key again afterward. **First run**: until answered, a line in the toolbar area offers to set up
-Super+Shift+S and Print Screen. "Not now" never asks again, and `keys remove` undoes it.
+the key again afterward. **First run**: until answered, a notification when the service starts and a line in the toolbar area when a
+selection opens offer to set up Super+Shift+S and Print Screen. Both share `keys_offer_answered`, so the offer is
+made once; "Not now" never asks again, and `keys remove` undoes it.
 
 With a timer the frozen picture is dropped, the countdown shows on the live screen, and the
 capture happens at zero. The shortcut again, or `cancel`, stops it. Esc does not: the countdown

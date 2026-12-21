@@ -242,8 +242,9 @@ pub struct Screen {
     label: Sub,
     label_ring: Ring,
     label_text: Option<String>,
-    loupe: Sub,
-    loupe_ring: Ring,
+    /// The magnifier's surface and buffers, made the first time it is wanted so a selection without one pays
+    /// nothing for it.
+    loupe: Option<(Sub, Ring)>,
     loupe_geometry: Geometry,
     loupe_center: Option<(i64, i64)>,
     /// The toolbar's picture: one subsurface above everything else, with a ring made on first use.
@@ -301,16 +302,13 @@ impl Screen {
             let s = text.label_size(WIDEST_LABEL, scale);
             (s.real.0 * s.real.1 * 4) as usize
         };
-        let loupe_slot = (loupe_geometry.side * loupe_geometry.side * 4) as usize;
         let parent = pending.surface.clone();
         let dim = subs::<4>(state, qh, &parent)?;
         let outline = subs::<4>(state, qh, &parent)?;
         let accent = subs::<4>(state, qh, &parent)?;
         let label = Sub::new(state, qh, &parent)?;
-        let loupe = Sub::new(state, qh, &parent)?;
         let bar = Sub::new(state, qh, &parent)?;
         let label_ring = Ring::new(&shm, qh, label_slot, 4)?;
-        let loupe_ring = Ring::new(&shm, qh, loupe_slot, 3)?;
 
         pending
             .surface
@@ -337,8 +335,7 @@ impl Screen {
             label,
             label_ring,
             label_text: None,
-            loupe,
-            loupe_ring,
+            loupe: None,
             loupe_geometry,
             loupe_center: None,
             bar,
@@ -355,6 +352,7 @@ impl Screen {
     /// sent, in which case the caller commits the main surface.
     pub fn apply(
         &mut self,
+        state: &State,
         qh: &QueueHandle<State>,
         colors: &Colors,
         text: &Text,
@@ -372,35 +370,47 @@ impl Screen {
                 sent |= sub.set_color(*rect, color);
             }
         }
-        sent |= self.apply_loupe(qh, plan);
+        sent |= self.apply_loupe(state, qh, plan);
         sent |= self.apply_label(qh, text, theme, plan);
         sent
     }
 
-    fn apply_loupe(&mut self, qh: &QueueHandle<State>, plan: &Plan) -> bool {
+    fn apply_loupe(&mut self, state: &State, qh: &QueueHandle<State>, plan: &Plan) -> bool {
         let Some((rect, center)) = plan.loupe else {
-            if self.loupe.shown.is_some() {
-                self.loupe.surface.attach(None, 0, 0);
-                self.loupe.surface.commit();
-                self.loupe.shown = None;
+            if let Some((loupe, _)) = self.loupe.as_mut().filter(|(l, _)| l.shown.is_some()) {
+                loupe.surface.attach(None, 0, 0);
+                loupe.surface.commit();
+                loupe.shown = None;
                 self.loupe_center = None;
                 return true;
             }
             return false;
         };
-        if self.loupe.shown.is_some() && self.loupe_center == Some(center) {
-            let moved = self.loupe.shown.map(|s| (s.x, s.y)) != Some((rect.x, rect.y));
-            self.loupe.move_to(rect);
+        if self.loupe.is_none() {
+            match self.make_loupe(state, qh) {
+                Ok(made) => self.loupe = Some(made),
+                Err(_) => {
+                    crate::log!("magnifier unavailable");
+                    return false;
+                }
+            }
+        }
+        let Some((loupe, ring)) = self.loupe.as_mut() else {
+            return false;
+        };
+        if loupe.shown.is_some() && self.loupe_center == Some(center) {
+            let moved = loupe.shown.map(|s| (s.x, s.y)) != Some((rect.x, rect.y));
+            loupe.move_to(rect);
             return moved;
         }
         let side = self.loupe_geometry.side;
-        let Some(slot) = self.loupe_ring.acquire(qh, side, side) else {
+        let Some(slot) = ring.acquire(qh, side, side) else {
             self.skipped_updates += 1;
             return false;
         };
         let (picture, bytes) = (&self.capture.picture, self.map.as_slice());
         loupe::render(
-            self.loupe_ring.pixels(slot, side, side),
+            ring.pixels(slot, side, side),
             &self.loupe_geometry,
             center,
             |x, y| {
@@ -408,10 +418,20 @@ impl Screen {
                 upright_pixel(picture, bytes, x, y).map(|[r, g, b, _]| [r, g, b])
             },
         );
-        let buffer = self.loupe_ring.take_buffer(slot).clone();
-        self.loupe.set_picture(rect, &buffer, (side, side));
+        let buffer = ring.take_buffer(slot).clone();
+        loupe.set_picture(rect, &buffer, (side, side));
         self.loupe_center = Some(center);
         true
+    }
+
+    /// The magnifier's subsurface, stacked above the label and below the toolbar, and its buffer ring.
+    fn make_loupe(&self, state: &State, qh: &QueueHandle<State>) -> Result<(Sub, Ring), Error> {
+        let shm = state.shm.as_ref().ok_or(Error::MissingProtocol("wl_shm"))?;
+        let side = self.loupe_geometry.side;
+        let sub = Sub::new(state, qh, &self.surface)?;
+        sub.sub.place_above(&self.label.surface);
+        let ring = Ring::new(shm, qh, (side * side * 4) as usize, 3)?;
+        Ok((sub, ring))
     }
 
     fn apply_label(
@@ -534,13 +554,15 @@ impl Screen {
             sub.destroy();
         }
         self.label.destroy();
-        self.loupe.destroy();
+        if let Some((loupe, ring)) = self.loupe {
+            loupe.destroy();
+            ring.destroy();
+        }
         self.bar.destroy();
         if let Some((ring, _)) = self.bar_ring {
             ring.destroy();
         }
         self.label_ring.destroy();
-        self.loupe_ring.destroy();
         self.viewport.destroy();
         self.layer.destroy();
         self.surface.destroy();

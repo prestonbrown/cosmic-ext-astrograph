@@ -56,7 +56,7 @@ with a redaction then empties the clipboard if it still holds the original pictu
 ## What it does
 
 - **Region.** The screen freezes and dims. Drag a rectangle; releasing takes the picture. The
-  size in pixels shows beside the pointer, with a magnifier for exact edges.
+  size in pixels shows beside the pointer. The Z key shows a magnifier for exact edges.
 - **Window.** Press Space to switch to window mode, or run `cosmic-ext-astrograph window`. The
   window under the pointer is highlighted and a click takes it. The picture is the window's own
   contents, so anything covering it is left out, and its shadow is not included.
@@ -115,9 +115,11 @@ files under `/usr`. A package built on a newer distribution needs that distribut
 
 ## Keys
 
-The first time you open the selection, a line in the toolbar area asks "Use Super+Shift+S and
-Print Screen for this?". **Set up** does what `cosmic-ext-astrograph keys install` does;
-**Not now** never asks again.
+The first time the service starts, a notification asks "Use Super+Shift+S and Print Screen for
+this?". If you have not answered by the first time you open the selection, a line in the toolbar
+area asks the same. **Set up** does what `cosmic-ext-astrograph keys install` does; **Not now**
+never asks again, and answering in one place stops the other. Nothing is asked when the keys are
+already set up.
 
 | Key | Runs |
 |---|---|
@@ -168,6 +170,7 @@ While selecting:
 | Tab | In window mode, pick the next window under the pointer |
 | F6 | Move the keyboard to the toolbar and back |
 | O | Open and close Options |
+| Z | Show or hide the magnifier for this selection |
 | Esc | Close Options, then cancel |
 
 With the focus on the toolbar, Tab, Shift+Tab and the arrows move, and Enter and Space press.
@@ -201,7 +204,8 @@ actions for region, window and screen. `man cosmic-ext-astrograph` has the detai
 | `$XDG_RUNTIME_DIR/cosmic-ext-astrograph.sock` | The service's socket |
 
 `settings.ron` also has `copy_to_clipboard`; set it to `false` to stop copying saved pictures.
-It is not in the Options panel.
+`show_magnifier` (default `false`) shows the magnifier beside the pointer from the start of every
+selection; Z flips it for one selection. Neither is in the Options panel.
 
 ## What it connects to
 

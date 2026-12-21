@@ -5,7 +5,7 @@ set -u
 unset WAYLAND_DISPLAY DISPLAY DBUS_SESSION_BUS_ADDRESS
 for bin in "$@"; do
     d=$(mktemp -d "${TMPDIR:-/var/tmp}/serve-size.XXXXXX")
-    export ASTROGRAPH_SOCKET=$d/sock XDG_RUNTIME_DIR=$d XDG_STATE_HOME=$d/state XDG_CONFIG_HOME=$d/config HOME=$d
+    export ASTROGRAPH_NO_KEYS_OFFER=1 ASTROGRAPH_SOCKET=$d/sock XDG_RUNTIME_DIR=$d XDG_STATE_HOME=$d/state XDG_CONFIG_HOME=$d/config HOME=$d
     strip -o "$d/stripped" "$bin"
     size=$(stat -c %s "$d/stripped")
     t0=$(date +%s%N)

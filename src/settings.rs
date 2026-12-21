@@ -94,6 +94,8 @@ pub struct Settings {
     pub mac_keys: bool,
     /// The first-run offer to set up the keys was answered (set up or declined).
     pub keys_offer_answered: bool,
+    /// The magnifier beside the pointer during selection. Off by default; the Z key flips it for one selection.
+    pub show_magnifier: bool,
 }
 
 impl Default for Settings {
@@ -108,6 +110,7 @@ impl Default for Settings {
             copy_to_clipboard: true,
             mac_keys: false,
             keys_offer_answered: false,
+            show_magnifier: false,
         }
     }
 }
@@ -205,6 +208,7 @@ impl Settings {
         read!(copy_to_clipboard);
         read!(mac_keys);
         read!(keys_offer_answered);
+        read!(show_magnifier);
         (s, problems)
     }
 
@@ -381,6 +385,7 @@ mod tests {
             copy_to_clipboard: false,
             mac_keys: true,
             keys_offer_answered: true,
+            show_magnifier: true,
         }
     }
 
@@ -394,6 +399,7 @@ mod tests {
         assert_eq!(s.last_region, None);
         assert!(s.show_thumbnail);
         assert!(!s.keys_offer_answered);
+        assert!(!s.show_magnifier);
         assert!(s.copy_to_clipboard);
         assert!(!s.mac_keys);
     }
@@ -593,6 +599,21 @@ mod tests {
         assert_eq!(got.timer, Timer::Secs5);
         assert_eq!(got.save_to, custom().save_to);
         assert!(got.show_pointer && got.keys_offer_answered);
+    }
+
+    #[test]
+    fn a_file_from_before_the_magnifier_setting_loads_with_it_off() {
+        let (s, problems) = Settings::parse("(timer: Secs5, show_pointer: true)");
+        assert!(problems.is_empty(), "{problems:?}");
+        assert!(!s.show_magnifier);
+        assert_eq!(s.timer, Timer::Secs5);
+    }
+
+    #[test]
+    fn the_magnifier_setting_is_read_when_the_file_has_it() {
+        let (s, problems) = Settings::parse("(show_magnifier: true)");
+        assert!(problems.is_empty(), "{problems:?}");
+        assert!(s.show_magnifier);
     }
 
     #[test]

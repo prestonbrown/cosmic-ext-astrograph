@@ -40,6 +40,11 @@ pub fn nav_from_keysym(sym: u32) -> Option<Nav> {
     })
 }
 
+/// Whether the keysym is Z, which shows or hides the magnifier for the open selection.
+pub fn is_magnifier_key(sym: u32) -> bool {
+    matches!(sym, keysyms::KEY_z | keysyms::KEY_Z)
+}
+
 /// Whether holding the key repeats it. Only the arrows do; Space and the rest act once.
 pub fn repeats(key: Key) -> bool {
     matches!(key, Key::Left | Key::Right | Key::Up | Key::Down)
