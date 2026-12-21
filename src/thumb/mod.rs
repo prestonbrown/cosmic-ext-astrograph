@@ -8,6 +8,7 @@ pub mod drag;
 pub mod image;
 pub mod layout;
 pub mod paint;
+mod pending;
 pub mod screen;
 mod shell;
 pub mod state;

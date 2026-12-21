@@ -2,10 +2,10 @@
 //! that starts from a card. It lives while there is a card or a pin and ends when the last one is gone, so an idle
 //! service holds none of it.
 
-use std::collections::HashSet;
 use std::os::fd::{AsRawFd, OwnedFd};
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::time::Instant;
 
@@ -62,7 +62,7 @@ fn log(message: &str) {
 }
 
 /// The slow part of a button's action, finished on a worker thread.
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
 enum Action {
     Copy,
     CopyText,
@@ -135,7 +135,7 @@ struct Shell {
     done_tx: Sender<Done>,
     done_rx: Receiver<Done>,
     /// Cards whose action is still running; a second press on one does nothing.
-    pending: HashSet<(String, u32)>,
+    pending: super::pending::Pending<Action>,
     /// Something could not be drawn because the compositor held the buffers.
     retry: bool,
 }
@@ -232,7 +232,7 @@ impl Shell {
             bell,
             done_tx,
             done_rx,
-            pending: HashSet::new(),
+            pending: super::pending::Pending::new(),
             retry: false,
         })
     }
@@ -714,7 +714,7 @@ impl Shell {
                     if let Some(file) = file_of(self, id) {
                         let clipboard = self.config.clipboard.clone();
                         // The clipboard answers only once the compositor has the picture; not on this thread.
-                        self.work(screen, id, Action::Copy, move || {
+                        self.work(screen, id, Action::Copy, move |_| {
                             let bytes =
                                 std::fs::read(&file).map_err(|e| format!("{:?}", e.kind()))?;
                             clipboard
@@ -727,19 +727,20 @@ impl Shell {
                     if let Some(file) = file_of(self, id) {
                         let clipboard = self.config.clipboard.clone();
                         // Tesseract takes seconds on a large picture; not on this thread.
-                        self.work(screen, id, Action::CopyText, move || {
-                            let never = std::sync::atomic::AtomicBool::new(false);
+                        self.work(screen, id, Action::CopyText, move |cancel| {
                             let path = std::env::var_os("PATH");
-                            actions::copy_text(&file, path.as_deref(), &never, &*clipboard)
+                            actions::copy_text(&file, path.as_deref(), &cancel, &*clipboard)
                                 .map_err(|e| e.to_string())
                         });
                     }
                 }
                 Effect::Delete(id) => {
+                    // A text read of the file is no use once it is in the trash.
+                    self.pending.cancel_card(screen, id);
                     if let Some(file) = file_of(self, id) {
                         let data_home = self.config.data_home.clone();
                         // A trash on another volume copies the picture; not on this thread.
-                        self.work(screen, id, Action::Delete, move || {
+                        self.work(screen, id, Action::Delete, move |_| {
                             let when = chrono::Local::now().naive_local();
                             actions::move_to_trash(&file, &data_home, &when)
                                 .map(|_| ())
@@ -829,16 +830,17 @@ impl Shell {
         screen: &str,
         card: u32,
         action: Action,
-        job: impl FnOnce() -> Result<(), String> + Send + 'static,
+        job: impl FnOnce(Arc<AtomicBool>) -> Result<(), String> + Send + 'static,
     ) {
-        if !self.pending.insert((screen.to_owned(), card)) {
+        let Some(cancel) = self.pending.start(screen, card, action) else {
             return;
-        }
+        };
+        let screen_name = screen.to_owned();
         let (tx, bell, screen) = (self.done_tx.clone(), self.bell.clone(), screen.to_owned());
         let spawned = std::thread::Builder::new()
             .name("thumbnail-action".into())
             .spawn(move || {
-                let result = job();
+                let result = job(cancel);
                 let _ = tx.send(Done {
                     screen,
                     card,
@@ -848,7 +850,7 @@ impl Shell {
                 super::ring(&bell);
             });
         if let Err(e) = spawned {
-            self.pending.retain(|(_, c)| *c != card);
+            self.pending.finish(&screen_name, card, action);
             log(&format!("cannot start a worker: {:?}", e.kind()));
             let (summary, body) = action.failure();
             self.notify_failure(summary, body);
@@ -858,7 +860,7 @@ impl Shell {
     /// Takes the results of finished workers: the card goes on success, the user is told on failure.
     fn finish_actions(&mut self) {
         while let Ok(done) = self.done_rx.try_recv() {
-            self.pending.remove(&(done.screen.clone(), done.card));
+            self.pending.finish(&done.screen, done.card, done.action);
             match done.result {
                 Ok(()) => {
                     log(match done.action {
@@ -868,6 +870,9 @@ impl Shell {
                     });
                     let now = self.now();
                     self.dismiss(&done.screen, done.card, now);
+                }
+                Err(kind) if kind == crate::ocr::Error::Canceled.to_string() => {
+                    log("copy text canceled");
                 }
                 Err(kind) => {
                     log(&format!(
