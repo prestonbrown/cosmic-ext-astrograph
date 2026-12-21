@@ -675,6 +675,36 @@ def scenario_ocr():
         check(vdesk_paste_words() == "other", "nothing is copied without Tesseract")
         r.close_editor()
 
+        # A redaction drawn while a read runs: the late text must not reach the clipboard.
+        late = os.path.join(d, "late")
+        os.makedirs(late)
+        with open(os.path.join(late, "tesseract"), "w") as f:
+            f.write("#!/bin/sh\ncat > /dev/null\nsleep 5\necho 'Account TOPSECRET'\n")
+        os.chmod(os.path.join(late, "tesseract"), 0o755)
+        sh("vdesk", "sh", "sh", "-c", "printf other | wl-copy --type text/plain > /dev/null 2>&1")
+        r.launch(path, env_extra=[f"PATH={late}:/usr/bin:/bin"])
+        r.send("chord ctrl+shift+c", settle=0.5)
+        r.recalibrate()
+        r.send("key b"); r.drag((222, 120), (520, 175), pic)
+        time.sleep(8)
+        check(vdesk_paste_words() == "other", f"a read that a redaction outran copies nothing ({vdesk_paste_words()!r})")
+        r.shot("ocr-outrun.png")
+        r.close_editor()
+
+        # Text copied before a redaction is cleared from the clipboard when the redaction is saved.
+        shutil.copy(os.path.join(HERE, "ocr-fixture.png"), path)
+        r.launch(path)
+        r.send("chord ctrl+shift+c", settle=0.5)
+        ok, got = wait_words("Quarterly report 2026 Account TOPSECRET Totals are final")
+        check(ok, "the text is on the clipboard before the redaction")
+        r.recalibrate()
+        r.send("key b"); r.drag((222, 120), (520, 175), pic)
+        r.send("chord ctrl+q", settle=0.6)
+        bx, by = CLOSE_BUTTONS["save"]
+        r.send(f"move {bx} {by}", "down", "up", settle=2.0)
+        check(not r.running(), "Save closes the window")
+        check(vdesk_paste_words() is None, f"the copied text is gone from the clipboard ({vdesk_paste_words()!r})")
+
         # Closing the window mid-read leaves no Tesseract running.
         fake = os.path.join(d, "fake")
         os.makedirs(fake)
