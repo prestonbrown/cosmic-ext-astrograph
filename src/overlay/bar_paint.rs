@@ -230,6 +230,15 @@ impl Painter<'_> {
                     icons,
                     tb,
                 ),
+                Item::ShowMagnifier => self.row(
+                    c,
+                    fr,
+                    "Show magnifier",
+                    tb.options.show_magnifier,
+                    false,
+                    icons,
+                    tb,
+                ),
             }
         }
         for l in &layout.labels {

@@ -134,8 +134,6 @@ pub struct Request {
     pub options: Options,
     /// Show the first-run line that offers to set up the keys.
     pub offer_keys: bool,
-    /// Whether the magnifier beside the pointer starts shown. The Z key flips it for this selection.
-    pub magnifier: bool,
 }
 
 impl Default for Options {
@@ -146,6 +144,7 @@ impl Default for Options {
             show_pointer: false,
             remember: false,
             show_thumbnail: true,
+            show_magnifier: false,
         }
     }
 }
@@ -158,7 +157,6 @@ impl Default for Request {
             remembered: None,
             options: Options::default(),
             offer_keys: false,
-            magnifier: false,
         }
     }
 }
@@ -352,6 +350,7 @@ fn apply_effects(
     bar: &mut Bar,
     host: &mut dyn Host,
     options: &mut Option<Options>,
+    magnifier: &mut bool,
     choose_folder: &mut bool,
 ) {
     for effect in effects {
@@ -359,6 +358,13 @@ fn apply_effects(
             Effect::Mode(mode) => selection.set_mode(mode),
             Effect::TakeScreen => selection.take_screen(),
             Effect::Changed(o) => {
+                // Switching the option changes this selection too; other options leave a toggle by Z alone.
+                if options
+                    .as_ref()
+                    .is_some_and(|p| p.show_magnifier != o.show_magnifier)
+                {
+                    *magnifier = o.show_magnifier;
+                }
                 *options = Some(o.clone());
                 host.act(Action::Options(o));
             }
@@ -504,7 +510,7 @@ impl Overlay {
         host: &mut dyn Host,
     ) -> Result<Finished, Error> {
         let mut session = Session {
-            magnifier: request.magnifier,
+            magnifier: request.options.show_magnifier,
             ..Session::default()
         };
         let result = self.run(&mut session, request, host);
@@ -776,6 +782,7 @@ impl Overlay {
                             &mut bar,
                             host,
                             &mut session.options,
+                            &mut session.magnifier,
                             &mut choose_folder,
                         );
                         if !handled.used {
@@ -804,6 +811,7 @@ impl Overlay {
                                 &mut bar,
                                 host,
                                 &mut session.options,
+                                &mut session.magnifier,
                                 &mut choose_folder,
                             );
                             if handled.used {

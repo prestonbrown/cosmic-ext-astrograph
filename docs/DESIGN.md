@@ -95,7 +95,7 @@ While selecting:
    open menus.
 2. The screen dims slightly. The region being drawn is at full brightness, with its size in pixels
    beside the pointer. A small magnifier for exact edges is off by default: the Z key shows it for one selection,
-   and `show_magnifier` in `settings.ron` shows it every time. Without it, the size takes its place by the pointer.
+   and the Options panel's "Show magnifier" switch (`show_magnifier` in `settings.ron`) shows it every time. Without it, the size takes its place by the pointer.
 3. The toolbar sits at the bottom center of the screen with the pointer:
    **Screen · Window · Region | Options** (Photo and Video join it with recording). It hides during
    a drag and comes back if the drag is canceled.

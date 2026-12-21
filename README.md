@@ -204,8 +204,9 @@ actions for region, window and screen. `man cosmic-ext-astrograph` has the detai
 | `$XDG_RUNTIME_DIR/cosmic-ext-astrograph.sock` | The service's socket |
 
 `settings.ron` also has `copy_to_clipboard`; set it to `false` to stop copying saved pictures.
-`show_magnifier` (default `false`) shows the magnifier beside the pointer from the start of every
-selection; Z flips it for one selection. Neither is in the Options panel.
+The Options panel's **Show magnifier** switch is `show_magnifier` (default off): it shows the
+magnifier beside the pointer from the start of every selection. Z flips it for one selection.
+`copy_to_clipboard` is not in the panel.
 
 ## What it connects to
 

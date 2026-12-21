@@ -149,6 +149,7 @@ fn the_setting_turns_thumbnails_off_but_the_hiding_stays() {
     let r = rig(Setup {
         settings: Some(Settings {
             show_thumbnail: false,
+            show_magnifier: false,
             ..Settings::default()
         }),
         ..Setup::default()

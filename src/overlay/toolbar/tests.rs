@@ -17,6 +17,7 @@ fn options() -> Options {
         show_pointer: false,
         remember: false,
         show_thumbnail: true,
+        show_magnifier: false,
     }
 }
 
@@ -270,6 +271,11 @@ fn every_option_row_changes_exactly_its_own_field() {
         click(&mut t, Item::ShowThumbnail),
         vec![Effect::Changed(want.clone())]
     );
+    want.show_magnifier = true;
+    assert_eq!(
+        click(&mut t, Item::ShowMagnifier),
+        vec![Effect::Changed(want.clone())]
+    );
     want.show_pointer = false;
     assert_eq!(
         click(&mut t, Item::ShowPointer),
@@ -394,12 +400,15 @@ fn o_opens_the_options_on_the_current_choice_and_the_arrows_walk_the_rows() {
     t.key(Nav::Down);
     assert_eq!(t.focus(), Some(Item::Remember));
     t.key(Nav::Down);
+    assert_eq!(t.focus(), Some(Item::ShowThumbnail));
+    t.key(Nav::Down);
     t.key(Nav::Down);
     assert_eq!(
         t.focus(),
-        Some(Item::ShowThumbnail),
+        Some(Item::ShowMagnifier),
         "the last row stays last"
     );
+    t.key(Nav::Up);
     t.key(Nav::Up);
     t.key(Nav::Up);
     t.key(Nav::Up);
@@ -412,7 +421,7 @@ fn tab_inside_the_options_visits_every_row_and_wraps() {
     t.key(Nav::Options);
     t.relayout((1000, 700), &body, &small);
     let mut seen = vec![t.focus().unwrap()];
-    for _ in 0..10 {
+    for _ in 0..11 {
         t.key(Nav::Tab);
         seen.push(t.focus().unwrap());
     }
@@ -429,11 +438,12 @@ fn tab_inside_the_options_visits_every_row_and_wraps() {
             Item::ShowPointer,
             Item::Remember,
             Item::ShowThumbnail,
+            Item::ShowMagnifier,
             Item::Save(Dest::Screenshots),
         ]
     );
     t.key(Nav::BackTab);
-    assert_eq!(t.focus(), Some(Item::ShowThumbnail));
+    assert_eq!(t.focus(), Some(Item::ShowMagnifier));
 }
 
 #[test]

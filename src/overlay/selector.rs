@@ -432,6 +432,7 @@ impl Host for Bridge {
                     s.show_pointer = o.show_pointer;
                     s.remember_selection = o.remember;
                     s.show_thumbnail = o.show_thumbnail;
+                    s.show_magnifier = o.show_magnifier;
                 });
                 None
             }
@@ -621,8 +622,8 @@ impl Worker {
                     show_pointer: settings.show_pointer,
                     remember: settings.remember_selection,
                     show_thumbnail: settings.show_thumbnail,
+                    show_magnifier: settings.show_magnifier,
                 },
-                magnifier: settings.show_magnifier,
                 offer_keys: crate::keys_offer::due(
                     settings,
                     keys::Setup::from_env().is_ok_and(|s| keys::is_set_up(&s)),
