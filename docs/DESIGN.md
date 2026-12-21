@@ -174,6 +174,7 @@ An ordinary window: picture in the middle, tools along the top, style on the rig
 | Step | N | Numbers itself 1, 2, 3; renumbers on delete |
 | Redact | B | See below |
 | Crop | C | |
+| Copy text | G | Drag an area to copy its text. The toolbar's Copy text button and Ctrl + Shift + C read the whole picture |
 
 Ctrl + Z / Ctrl + Shift + Z undo and redo, Ctrl + C copies the result, Ctrl + S saves,
 Ctrl + Shift + S saves as. Closing with unsaved marks asks once: Save, Discard, Cancel.

@@ -320,6 +320,9 @@ fn a_scale_change_with_a_card_and_a_pin_up() {
     rig.capture();
     set_scale(1.5);
     rig.shot("scale-1-5");
+    // The card's center at scale 1.5: the logical screen is 1280 x 720, the card 220 x 140 in 16 px from the corner.
+    rig.hover((1.5 * (1280.0 - 16.0 - 110.0), 1.5 * (720.0 - 16.0 - 70.0)));
+    rig.shot("scale-1-5-hover");
     let log = rig.s.log();
     set_scale(1.0);
     rig.input.send("wait 0.3");
