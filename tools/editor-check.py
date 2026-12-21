@@ -22,6 +22,7 @@ SCENARIOS = sys.argv[4:] or ["marks", "close", "narrow", "perf", "scale", "text"
 HERE = os.path.dirname(os.path.abspath(__file__))
 NAME = os.environ.get("VDESK_NAME", "astroedit")
 RUN = f"/run/user/{os.getuid()}/vdesk-{NAME}"
+NO_SERVICE = os.path.join(WORK, "no-service.sock")
 for var in ("WAYLAND_DISPLAY", "DISPLAY", "DBUS_SESSION_BUS_ADDRESS"):
     os.environ.pop(var, None)
 os.environ["VDESK_NAME"] = NAME
@@ -108,6 +109,9 @@ class Rig:
 
     def stop(self):
         self.vinput.terminate()
+        # vdesk stop deletes its folder; the editor's log stays in the work folder for a failure to be read.
+        if os.path.exists(f"{RUN}/run.log"):
+            shutil.copy(f"{RUN}/run.log", os.path.join(WORK, "run.log"))
         sh("vdesk", "stop", check=False)
 
     def launch(self, path, dark=True, perf=False, binary=None, opens=True):
@@ -117,7 +121,10 @@ class Rig:
         open(os.path.join(mode, "is_dark"), "w").write("true" if dark else "false")
         state = os.path.join(WORK, "state")
         os.makedirs(state, exist_ok=True)
-        env = ["env", f"XDG_CONFIG_HOME={cfg}", f"XDG_STATE_HOME={state}", "ASTROGRAPH_EDITOR_TRACE=1"]
+        # vdesk shares the live XDG_RUNTIME_DIR: without its own socket path the editor would hand pictures to a
+        # service running on the user's desktop. No service listens here, so copies stay in the virtual desktop.
+        env = ["env", f"XDG_CONFIG_HOME={cfg}", f"XDG_STATE_HOME={state}", f"ASTROGRAPH_SOCKET={NO_SERVICE}",
+               "ASTROGRAPH_EDITOR_TRACE=1"]
         if perf:
             env.append("ASTROGRAPH_EDITOR_PERF=1")
         self.mark = os.path.getsize(f"{RUN}/run.log") if os.path.exists(f"{RUN}/run.log") else 0
@@ -575,6 +582,7 @@ def scenario_safety():
         bx, by = CLOSE_BUTTONS["save"]
         r.send(f"move {bx} {by}", "down", "up", settle=2.0)
         check(not r.running(), "Save closes the window")
+        check(re.search(r"clipboard: Cleared", r.log()), "with no service, the editor empties the clipboard")
         check(vdesk_paste() is None, "the unredacted picture is gone from the clipboard")
 
         # Something else on the clipboard stays.
