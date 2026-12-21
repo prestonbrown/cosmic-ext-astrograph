@@ -38,8 +38,8 @@ impl Holders for Real {
         Clipboard::default().set_png(Arc::new(png.to_vec()))
     }
 
-    fn clear_matching(&self, digest: u64) -> Result<bool, String> {
-        Clipboard::default().clear_if(|png| io::digest(png) == digest)
+    fn clear_matching(&self, digests: &[u64]) -> Result<bool, String> {
+        Clipboard::default().clear_if(|png| digests.contains(&io::digest(png)))
     }
 }
 
@@ -47,7 +47,7 @@ impl Holders for Real {
 pub fn hand_over_within_limit(
     png: Option<Vec<u8>>,
     stays: bool,
-    replaced: Option<u64>,
+    replaced: Vec<u64>,
 ) -> Result<Report, String> {
     let (tx, rx) = mpsc::channel();
     std::thread::Builder::new()
@@ -58,7 +58,7 @@ pub fn hand_over_within_limit(
                 &Handover {
                     png: png.as_deref(),
                     window_stays: stays,
-                    replaced_unredacted: replaced,
+                    replaced_unredacted: &replaced,
                 },
             );
             let _ = tx.send(report);

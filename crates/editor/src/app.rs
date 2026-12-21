@@ -11,7 +11,9 @@ use cosmic::iced::{Limits, Size, Subscription, keyboard, window};
 use cosmic::widget;
 use cosmic::{Application, Element};
 
-use cosmic_ext_astrograph::editor::handover::{Placed, Report};
+use cosmic_ext_astrograph::editor::handover::{
+    Closing, Placed, Report, closing, digests_to_clear, remember_copy,
+};
 use cosmic_ext_astrograph::editor::io;
 use cosmic_ext_astrograph::editor::io::SaveError;
 use cosmic_ext_astrograph::editor::keys::{Cmd, Key, Mods, Tool};
@@ -52,7 +54,7 @@ pub enum Message {
     SaveAsText(String),
     SaveAsConfirm,
     /// A picture was handed to the clipboard. `true` when the window stays open.
-    Handed(Result<Report, String>, bool),
+    Handed(Result<Report, String>, Kind),
     /// A save finished on its worker thread.
     Saved(Finished),
     ReplaceConfirm,
@@ -65,6 +67,17 @@ pub enum Message {
     DialogCancel,
     DismissBanner,
     ToggleStyle,
+}
+
+/// What a hand-over was for.
+#[derive(Clone, Copy, Debug)]
+pub struct Kind {
+    /// The window stays open afterwards.
+    stays: bool,
+    /// The picture is a copy made before any redaction: remember it, so a later redaction can clear it.
+    record: bool,
+    /// A redacting save replaced the file, so the clipboard may hold what is now hidden.
+    risky: bool,
 }
 
 /// A finished save on its way from the worker thread. The message must be `Clone`, so the result waits in a slot
@@ -125,6 +138,8 @@ pub struct App {
     saving_to: Option<PathBuf>,
     /// Digest of the opened file's bytes, to recognize it on the clipboard.
     opened: Option<u64>,
+    /// Digests of copies this editor made while the picture had no redaction.
+    copies: Vec<u64>,
     pub narrow: bool,
     pub style_open: bool,
     /// ASTROGRAPH_EDITOR_TRACE is set: log pointer input (positions only).
@@ -244,28 +259,38 @@ impl App {
             return Task::none();
         };
         let job = s.render_job();
+        let kind = Kind {
+            stays: true,
+            record: !s.has_redaction(),
+            risky: false,
+        };
         cosmic::task::future(async move {
             let result = tokio::task::spawn_blocking(move || {
                 let png = job.png().map_err(|e| e.to_string())?;
-                hand_over_within_limit(Some(png), true, None)
+                hand_over_within_limit(Some(png), true, Vec::new())
             })
             .await
             .map_err(|e| e.to_string())
             .and_then(|r| r);
-            Message::Handed(result, true)
+            Message::Handed(result, kind)
         })
     }
 
-    /// Hands `png` to the clipboard. `replaced` is the digest of the file a redaction just replaced; the clipboard
-    /// is emptied of it when the picture cannot be placed. `stays` is false when the window closes afterwards.
-    fn hand_task(png: Option<Vec<u8>>, stays: bool, replaced: Option<u64>) -> Task<Message> {
+    /// Hands `png` to the clipboard. `replaced` are the digests of the pictures a redaction just hid; the clipboard
+    /// is emptied of them when the picture cannot be placed. `stays` is false when the window closes afterwards.
+    fn hand_task(png: Option<Vec<u8>>, stays: bool, replaced: Vec<u64>) -> Task<Message> {
+        let kind = Kind {
+            stays,
+            record: false,
+            risky: !replaced.is_empty(),
+        };
         cosmic::task::future(async move {
             let result =
                 tokio::task::spawn_blocking(move || hand_over_within_limit(png, stays, replaced))
                     .await
                     .map_err(|e| e.to_string())
                     .and_then(|r| r);
-            Message::Handed(result, stays)
+            Message::Handed(result, kind)
         })
     }
 
@@ -353,9 +378,8 @@ impl App {
                 }
                 self.banner_with(note.text, false, note.important);
                 // The clipboard may still hold the file as it was: that is what a redaction must not leave there.
-                let replaced = (redacted && outcome.replaced_original)
-                    .then_some(before)
-                    .flatten();
+                let replaced =
+                    digests_to_clear(before, &self.copies, redacted, outcome.replaced_original);
                 if outcome.replaced_original {
                     self.opened = png.as_deref().map(io::digest);
                 }
@@ -366,7 +390,8 @@ impl App {
     }
 
     /// A picture was handed to the clipboard, or that failed. A closing window goes either way.
-    fn handed(&mut self, result: Result<Report, String>, stays: bool) -> Task<Message> {
+    fn handed(&mut self, result: Result<Report, String>, kind: Kind) -> Task<Message> {
+        let stays = kind.stays;
         let placed = match &result {
             Ok(report) => {
                 for f in &report.failures {
@@ -380,8 +405,19 @@ impl App {
                 false
             }
         };
+        if placed && let Ok(report) = &result {
+            remember_copy(&mut self.copies, report.digest, !kind.record);
+        }
         if !stays {
-            return self.quit();
+            if closing(&result, kind.risky) == Closing::Quit {
+                return self.quit();
+            }
+            self.banner_with(
+                "The unredacted picture may still be on the clipboard. Copy something else, then close.",
+                true,
+                true,
+            );
+            return Task::none();
         }
         if placed {
             if !self.banner.as_ref().is_some_and(|b| b.important) {
@@ -528,6 +564,7 @@ impl Application for App {
             then: Then::Copy,
             saving_redaction: false,
             saving_to: None,
+            copies: Vec::new(),
             opened: std::fs::read(&flags.file).ok().map(|b| io::digest(&b)),
             narrow: false,
             style_open: false,
@@ -671,7 +708,7 @@ impl Application for App {
                     s.paste(&t);
                 }
             }
-            Message::Handed(result, stays) => task = self.handed(result, stays),
+            Message::Handed(result, kind) => task = self.handed(result, kind),
             Message::CloseRequested => {
                 if let Some(s) = &mut self.session {
                     s.finish_drag();
