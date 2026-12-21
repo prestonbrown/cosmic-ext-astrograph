@@ -315,6 +315,7 @@ fn a_saved_still_gets_a_thumbnail_that_slides_away_after_five_seconds() {
 fn with_the_setting_off_no_thumbnail_appears_but_the_file_is_saved() {
     let mut rig = Rig::start_with(&Settings {
         show_thumbnail: false,
+        show_magnifier: false,
         ..Settings::default()
     });
     rig.run("screen");
@@ -710,6 +711,7 @@ fn a_selection_opens_without_the_thumbnail_in_the_frozen_picture() {
 fn typing_in_another_window_is_not_disturbed_by_a_thumbnail() {
     let mut rig = Rig::start_with(&Settings {
         show_thumbnail: std::env::var_os("NOTHUMB").is_none(),
+        show_magnifier: false,
         ..Settings::default()
     });
     // Give the window the keyboard with a click, as a user working in it would have.

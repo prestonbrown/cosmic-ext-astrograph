@@ -48,6 +48,15 @@ impl DBusNotifier {
         }
     }
 
+    /// A bus at `address`, for tests.
+    #[cfg(test)]
+    pub fn on_bus(address: &str) -> Self {
+        Self {
+            address: Some((address.to_owned(), false)),
+            in_flight: Arc::default(),
+        }
+    }
+
     /// A direct connection to one peer at `address` (no bus in between).
     pub fn peer(address: &str) -> Self {
         Self {
@@ -130,16 +139,35 @@ impl Notifier for Recorder {
     }
 }
 
+/// A notification daemon on a private bus (`dbus-daemon`), for tests of the code that notifies. It owns
+/// `org.freedesktop.Notifications`, records what it is sent and sends the signals a real daemon sends when the
+/// user acts on a card.
 #[cfg(test)]
-mod tests {
+pub(crate) mod fake {
     use super::*;
-    use std::os::unix::net::UnixListener;
-    use std::sync::mpsc;
-    use std::time::Duration;
+    use std::sync::atomic::AtomicU32;
+    use std::sync::mpsc::{self, Receiver, Sender};
 
-    type Call = (String, String, String);
+    /// One `Notify` call.
+    #[derive(Debug, Clone, PartialEq)]
+    pub struct Posted {
+        pub app: String,
+        pub replaces: u32,
+        pub summary: String,
+        pub body: String,
+        pub actions: Vec<String>,
+        pub expire: i32,
+        /// The id the daemon answered with.
+        pub id: u32,
+    }
 
-    struct Daemon(mpsc::Sender<Call>);
+    struct Shared {
+        posted: Mutex<Sender<Posted>>,
+        closed: Mutex<Sender<u32>>,
+        next_id: AtomicU32,
+    }
+
+    struct Daemon(Arc<Shared>);
 
     #[zbus::interface(name = "org.freedesktop.Notifications")]
     impl Daemon {
@@ -147,52 +175,192 @@ mod tests {
         fn notify(
             &self,
             app: String,
-            _replaces: u32,
+            replaces: u32,
             _icon: String,
             summary: String,
             body: String,
-            _actions: Vec<String>,
+            actions: Vec<String>,
             _hints: HashMap<String, Value<'_>>,
-            _expire: i32,
+            expire: i32,
         ) -> u32 {
-            self.0.send((app, summary, body)).unwrap();
-            7
+            let id = if replaces != 0 {
+                replaces
+            } else {
+                self.0.next_id.fetch_add(1, Ordering::SeqCst)
+            };
+            let _ = self.0.posted.lock().unwrap().send(Posted {
+                app,
+                replaces,
+                summary,
+                body,
+                actions,
+                expire,
+                id,
+            });
+            id
+        }
+
+        fn close_notification(&self, id: u32) {
+            let _ = self.0.closed.lock().unwrap().send(id);
         }
     }
 
-    /// A notification daemon on a private peer-to-peer socket.
-    fn daemon(dir: &std::path::Path) -> (String, mpsc::Receiver<Call>) {
-        let path = dir.join("bus");
-        let listener = UnixListener::bind(&path).unwrap();
-        let (tx, rx) = mpsc::channel();
-        std::thread::spawn(move || {
-            let (stream, _) = listener.accept().unwrap();
-            let _conn = Builder::async_io_unix_stream(stream)
-                .server(zbus::Guid::generate())
-                .unwrap()
-                .p2p()
-                .serve_at(PATH, Daemon(tx))
+    /// The daemon process that owns the service name, and the connection that answers for it.
+    pub struct Fake {
+        pub address: String,
+        pub posted: Receiver<Posted>,
+        /// Ids the client asked to close.
+        pub closed: Receiver<u32>,
+        conn: zbus::blocking::Connection,
+        bus: std::process::Child,
+        dir: tempfile::TempDir,
+    }
+
+    /// A daemon that no longer owns the service name but can still send signals.
+    pub struct Stale(zbus::blocking::Connection);
+
+    impl Stale {
+        pub fn action(&self, id: u32, key: &str) {
+            emit(&self.0, "ActionInvoked", &(id, key.to_owned()));
+            emit(&self.0, "NotificationClosed", &(id, 2u32));
+        }
+    }
+
+    fn emit(
+        conn: &zbus::blocking::Connection,
+        member: &str,
+        body: &(u32, impl serde::Serialize + zbus::zvariant::Type),
+    ) {
+        conn.emit_signal(None::<&str>, PATH, SERVICE, member, body)
+            .unwrap();
+    }
+
+    fn own_name(address: &str) -> (zbus::blocking::Connection, Receiver<Posted>, Receiver<u32>) {
+        let (posted_tx, posted) = mpsc::channel();
+        let (closed_tx, closed) = mpsc::channel();
+        let shared = Arc::new(Shared {
+            posted: Mutex::new(posted_tx),
+            closed: Mutex::new(closed_tx),
+            next_id: AtomicU32::new(7),
+        });
+        let conn = Builder::address(address)
+            .unwrap()
+            .name(SERVICE)
+            .unwrap()
+            .serve_at(PATH, Daemon(shared))
+            .unwrap()
+            .build()
+            .unwrap();
+        (conn, posted, closed)
+    }
+
+    impl Fake {
+        pub fn start() -> Fake {
+            use std::io::BufRead;
+            let dir = tempfile::tempdir().unwrap();
+            let conf = dir.path().join("bus.conf");
+            std::fs::write(
+                &conf,
+                format!(
+                    r#"<busconfig><type>session</type>
+<listen>unix:dir={}</listen><auth>EXTERNAL</auth>
+<policy context="default"><allow send_destination="*" eavesdrop="true"/>
+<allow eavesdrop="true"/><allow own="*"/></policy></busconfig>"#,
+                    dir.path().display()
+                ),
+            )
+            .unwrap();
+            let mut bus = std::process::Command::new("dbus-daemon");
+            bus.arg(format!("--config-file={}", conf.display()))
+                .args(["--nofork", "--print-address=1"])
+                .env_remove("DBUS_SESSION_BUS_ADDRESS")
+                .stdout(std::process::Stdio::piped());
+            // SAFETY: the hook only calls prctl, which is async-signal-safe. The daemon dies with the test run.
+            unsafe {
+                use std::os::unix::process::CommandExt;
+                bus.pre_exec(|| {
+                    libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL);
+                    Ok(())
+                });
+            }
+            let mut bus = bus.spawn().expect("dbus-daemon is installed");
+            let mut address = String::new();
+            std::io::BufReader::new(bus.stdout.take().unwrap())
+                .read_line(&mut address)
+                .unwrap();
+            let address = address.trim().to_owned();
+            assert!(!address.is_empty(), "dbus-daemon printed no address");
+            let (conn, posted, closed) = own_name(&address);
+            Fake {
+                address,
+                posted,
+                closed,
+                conn,
+                bus,
+                dir,
+            }
+        }
+
+        pub fn next_posted(&self) -> Posted {
+            self.posted
+                .recv_timeout(std::time::Duration::from_secs(5))
+                .expect("a notification")
+        }
+
+        /// The user clicked a card or one of its buttons. Like COSMIC's daemon, it then closes the card as
+        /// dismissed (reason 2), after the action.
+        pub fn action(&self, id: u32, key: &str) {
+            emit(&self.conn, "ActionInvoked", &(id, key.to_owned()));
+            emit(&self.conn, "NotificationClosed", &(id, 2u32));
+        }
+
+        /// The card went away for `reason` (1 expired, 2 dismissed by the user, 3 closed by a call, 4 undefined).
+        pub fn closed_signal(&self, id: u32, reason: u32) {
+            emit(&self.conn, "NotificationClosed", &(id, reason));
+        }
+
+        /// A program that does not own the service name sends an action for a card.
+        pub fn stranger_action(&self, id: u32, key: &str) {
+            let conn = Builder::address(self.address.as_str())
                 .unwrap()
                 .build()
                 .unwrap();
-            std::thread::sleep(Duration::from_secs(5));
-        });
-        (format!("unix:path={}", path.display()), rx)
+            emit(&conn, "ActionInvoked", &(id, key.to_owned()));
+        }
+
+        /// The daemon restarts: a new one takes over the service name, with ids counting from the start.
+        pub fn replace_owner(&mut self) -> Stale {
+            self.conn.release_name(SERVICE).unwrap();
+            let (conn, posted, closed) = own_name(&self.address);
+            self.posted = posted;
+            self.closed = closed;
+            Stale(std::mem::replace(&mut self.conn, conn))
+        }
     }
+
+    impl Drop for Fake {
+        fn drop(&mut self) {
+            let _ = self.bus.kill();
+            let _ = self.bus.wait();
+            let _ = &self.dir;
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::os::unix::net::UnixListener;
+    use std::time::{Duration, Instant};
 
     #[test]
     fn the_daemon_receives_the_summary_and_body() {
-        let dir = tempfile::tempdir().unwrap();
-        let (address, rx) = daemon(dir.path());
-        DBusNotifier::peer(&address).failure("Could not save", "The folder is full.");
-        let got = rx.recv_timeout(Duration::from_secs(5)).unwrap();
+        let fake = fake::Fake::start();
+        DBusNotifier::on_bus(&fake.address).failure("Could not save", "The folder is full.");
+        let got = fake.next_posted();
         assert_eq!(
-            got,
-            (
-                "Astrograph".to_owned(),
-                "Could not save".to_owned(),
-                "The folder is full.".to_owned()
-            )
+            (got.app.as_str(), got.summary.as_str(), got.body.as_str()),
+            ("Astrograph", "Could not save", "The folder is full.")
         );
     }
 
@@ -200,8 +368,11 @@ mod tests {
     fn a_missing_daemon_is_not_an_error_for_the_caller() {
         let n = DBusNotifier::peer("unix:path=/nonexistent/astrograph-bus");
         n.failure("a", "b");
-        std::thread::sleep(Duration::from_millis(200));
-        assert_eq!(n.in_flight.load(Ordering::SeqCst), 0, "the slot is freed");
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while n.in_flight.load(Ordering::SeqCst) != 0 {
+            assert!(Instant::now() < deadline, "the slot was never freed");
+            std::thread::sleep(Duration::from_millis(10));
+        }
     }
 
     #[test]

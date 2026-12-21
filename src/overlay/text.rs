@@ -7,7 +7,8 @@ use super::theme::{PANEL_ALPHA, Rgb};
 use ab_glyph::{Font, FontArc, PxScale, ScaleFont, point};
 use std::process::Command;
 
-/// Text height, and the space between the text and the label's edge, in logical pixels.
+/// The label's text size (em, like libcosmic's body text) and the space between the text and the label's edge, in
+/// logical pixels.
 const FONT_SIZE: f32 = 14.0;
 const PAD_X: f32 = 8.0;
 const PAD_Y: f32 = 4.0;
@@ -33,22 +34,26 @@ pub struct LabelSize {
 }
 
 impl Text {
-    /// Finds the font for `family` (fontconfig's default sans when `None`) and loads it.
-    pub fn load(family: Option<&str>) -> Result<Text, String> {
-        let pattern = family.unwrap_or("sans");
+    /// Finds the font for a fontconfig pattern, such as `Open Sans` or `Inter:weight=bold` (the default sans when `None`), and loads it.
+    pub fn load(pattern: Option<&str>) -> Result<Text, String> {
+        let pattern = pattern.unwrap_or("sans");
         let from_fontconfig = Command::new("fc-match")
-            .args(["-f", "%{file}", pattern])
+            .args(["-f", "%{file}\n%{index}", pattern])
             .output()
             .ok()
             .filter(|o| o.status.success())
             .and_then(|o| String::from_utf8(o.stdout).ok());
-        let candidates = from_fontconfig
+        let matched = from_fontconfig.map(|out| {
+            let (file, index) = out.split_once('\n').unwrap_or((out.as_str(), "0"));
+            (file.to_owned(), index.trim().parse::<u32>().unwrap_or(0))
+        });
+        let candidates = matched
             .into_iter()
-            .chain(FALLBACK_FILES.iter().map(|s| s.to_string()));
+            .chain(FALLBACK_FILES.iter().map(|s| (s.to_string(), 0)));
         let mut last = "no font file found".to_string();
-        for path in candidates {
+        for (path, index) in candidates {
             match std::fs::read(&path) {
-                Ok(bytes) => match Text::from_bytes(bytes) {
+                Ok(bytes) => match Text::from_bytes_at(bytes, index) {
                     Ok(text) => return Ok(text),
                     Err(e) => last = format!("{path}: {e}"),
                 },
@@ -59,24 +64,32 @@ impl Text {
     }
 
     pub fn from_bytes(bytes: Vec<u8>) -> Result<Text, String> {
-        FontArc::try_from_vec(bytes)
-            .map(|font| Text { font })
+        Text::from_bytes_at(bytes, 0)
+    }
+
+    /// Loads face `index` of a font file, which is not 0 for the faces of a font collection.
+    pub fn from_bytes_at(bytes: Vec<u8>, index: u32) -> Result<Text, String> {
+        ab_glyph::FontVec::try_from_vec_and_index(bytes, index)
+            .map(|font| Text {
+                font: FontArc::new(font),
+            })
             .map_err(|e| e.to_string())
     }
 
     fn scaled(&self, scale: f64) -> ab_glyph::PxScaleFont<&FontArc> {
-        self.font.as_scaled(PxScale::from(FONT_SIZE * scale as f32))
+        self.font
+            .as_scaled(em_scale(&self.font, FONT_SIZE * scale as f32))
     }
 
     /// Width of `text` in real pixels at `scale`.
     /// Width of `text` in real pixels at `size_px` pixels per em.
     pub fn advance(&self, text: &str, size_px: f32) -> f32 {
-        self.width_at(text, self.font.as_scaled(PxScale::from(size_px)))
+        self.width_at(text, self.font.as_scaled(em_scale(&self.font, size_px)))
     }
 
     /// Ascent and descent (descent is negative) in real pixels at `size_px`.
     pub fn vertical(&self, size_px: f32) -> (f32, f32) {
-        let f = self.font.as_scaled(PxScale::from(size_px));
+        let f = self.font.as_scaled(em_scale(&self.font, size_px));
         (f.ascent(), f.descent())
     }
 
@@ -90,7 +103,7 @@ impl Text {
         size_px: f32,
         color: Rgba,
     ) {
-        let font = self.font.as_scaled(PxScale::from(size_px));
+        let font = self.font.as_scaled(em_scale(&self.font, size_px));
         let mut x = x;
         let mut previous = None;
         for c in text.chars() {
@@ -221,6 +234,15 @@ impl Text {
             });
         }
     }
+}
+
+/// The scale that draws `font` with an em of `em_px` pixels. ab_glyph's `PxScale` is the pixel height of the font's
+/// ascent plus descent, not of its em, so the em size is converted through the font's own units. A font that does
+/// not say its units per em is taken as if its ascent plus descent were its em.
+pub fn em_scale(font: &impl Font, em_px: f32) -> PxScale {
+    let height = font.height_unscaled();
+    let units_per_em = font.units_per_em().filter(|u| *u > 0.0).unwrap_or(height);
+    PxScale::from(em_px * height / units_per_em)
 }
 
 /// How opaque the outline is where it is fully covered.
@@ -354,6 +376,20 @@ mod tests {
             assert!(buf[(y * w + 1) * 4 + 1] < 0x40);
             assert!(buf[(y * w + w - 2) * 4 + 1] < 0x40);
         }
+    }
+
+    #[test]
+    fn an_em_of_14_pixels_is_a_pixel_scale_of_the_font_height_over_its_em() {
+        // Fira Sans: 1000 units per em, ascent 935 and descent -265, so 1200 units from ascent to descent.
+        let fira = FontArc::try_from_slice(include_bytes!(
+            "../../vendor/iced_graphics/fonts/FiraSans-Regular.ttf"
+        ))
+        .unwrap();
+        assert_eq!(em_scale(&fira, 14.0).y, 16.8);
+        assert_eq!(em_scale(&fira, 10.0).y, 12.0);
+        let scaled = fira.as_scaled(em_scale(&fira, 14.0));
+        assert_eq!(scaled.ascent() - scaled.descent(), 16.8);
+        assert!((scaled.ascent() - 13.09).abs() < 1e-4);
     }
 
     #[test]

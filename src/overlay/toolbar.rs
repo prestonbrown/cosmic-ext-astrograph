@@ -14,6 +14,8 @@ pub struct Options {
     pub show_pointer: bool,
     pub remember: bool,
     pub show_thumbnail: bool,
+    /// Whether selection starts with the magnifier beside the pointer.
+    pub show_magnifier: bool,
 }
 
 /// What the overlay must do because of something the toolbar saw.
@@ -319,6 +321,10 @@ impl Toolbar {
                 self.options.show_thumbnail = !self.options.show_thumbnail;
                 vec![Effect::Changed(self.options.clone())]
             }
+            Item::ShowMagnifier => {
+                self.options.show_magnifier = !self.options.show_magnifier;
+                vec![Effect::Changed(self.options.clone())]
+            }
             Item::SetUp => vec![Effect::InstallKeys],
             Item::NotNow => {
                 self.offer = Offer::None;
@@ -350,6 +356,7 @@ impl Toolbar {
                     | Item::ShowPointer
                     | Item::Remember
                     | Item::ShowThumbnail
+                    | Item::ShowMagnifier
             )
         };
         self.layout
@@ -466,7 +473,7 @@ impl Toolbar {
 
     /// Up and Down inside the options: rows in order, the timer's three buttons count as one row.
     fn move_vertically(&mut self, down: bool) {
-        let rows: [Vec<Item>; 8] = [
+        let rows: [Vec<Item>; 9] = [
             vec![Item::Save(Dest::Screenshots)],
             vec![Item::Save(Dest::Desktop)],
             vec![Item::Save(Dest::Clipboard)],
@@ -479,6 +486,7 @@ impl Toolbar {
             vec![Item::ShowPointer],
             vec![Item::Remember],
             vec![Item::ShowThumbnail],
+            vec![Item::ShowMagnifier],
         ];
         let at = self
             .focus

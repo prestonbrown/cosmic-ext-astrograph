@@ -77,6 +77,7 @@ pub fn run() -> i32 {
             notifier: notifier.clone(),
         }
     }));
+    crate::keys_offer::offer_in_background(Deps::default_settings_path(&dirs));
     let service = Service::new(Deps {
         selector: Some(overlay.clone()),
         screens: Box::new(LiveScreens::new(overlay)),
@@ -89,6 +90,10 @@ pub fn run() -> i32 {
     });
     server::run(&listener, &service, &stop);
     service.abort();
+    // A card of the keys offer must not outlive the service: its buttons would have nobody to answer.
+    let _ = crate::keys_offer::Offer::service()
+        .close_card()
+        .recv_timeout(Duration::from_secs(1));
     crate::log!("service stopping");
     drop(claim);
     0

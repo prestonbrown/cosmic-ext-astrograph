@@ -40,6 +40,12 @@ pub fn nav_from_keysym(sym: u32) -> Option<Nav> {
     })
 }
 
+/// Whether the key is Z on its own (Shift allowed), which shows or hides the magnifier for the open selection.
+/// Ctrl+Z and Alt+Z are not ours.
+pub fn is_magnifier_key(sym: u32, held: Modifiers) -> bool {
+    matches!(sym, keysyms::KEY_z | keysyms::KEY_Z) && !held.ctrl && !held.alt
+}
+
 /// Whether holding the key repeats it. Only the arrows do; Space and the rest act once.
 pub fn repeats(key: Key) -> bool {
     matches!(key, Key::Left | Key::Right | Key::Up | Key::Down)
@@ -161,6 +167,17 @@ impl Keyboard {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn z_toggles_the_magnifier_alone_or_with_shift_but_not_with_ctrl_or_alt() {
+        let none = Modifiers::default();
+        let with = |shift, alt, ctrl| Modifiers { shift, alt, ctrl };
+        assert!(is_magnifier_key(keysyms::KEY_z, none));
+        assert!(is_magnifier_key(keysyms::KEY_Z, with(true, false, false)));
+        assert!(!is_magnifier_key(keysyms::KEY_z, with(false, false, true)));
+        assert!(!is_magnifier_key(keysyms::KEY_z, with(false, true, false)));
+        assert!(!is_magnifier_key(keysyms::KEY_x, none));
+    }
 
     // Linux input codes
     const ESC: u32 = 1;

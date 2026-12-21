@@ -432,17 +432,18 @@ impl Host for Bridge {
                     s.show_pointer = o.show_pointer;
                     s.remember_selection = o.remember;
                     s.show_thumbnail = o.show_thumbnail;
+                    s.show_magnifier = o.show_magnifier;
                 });
                 None
             }
             Action::InstallKeys => {
-                self.keep(|s| s.keys_offer_answered = true);
+                crate::keys_offer::Offer::service().answered_in_selection(&self.settings_path);
                 let result =
                     keys::Setup::from_env().and_then(|setup| keys::install(&setup, false, false));
                 Some(keys_answer(result))
             }
             Action::DismissOffer => {
-                self.keep(|s| s.keys_offer_answered = true);
+                crate::keys_offer::Offer::service().answered_in_selection(&self.settings_path);
                 None
             }
         }
@@ -621,9 +622,12 @@ impl Worker {
                     show_pointer: settings.show_pointer,
                     remember: settings.remember_selection,
                     show_thumbnail: settings.show_thumbnail,
+                    show_magnifier: settings.show_magnifier,
                 },
-                offer_keys: !settings.keys_offer_answered
-                    && keys::Setup::from_env().is_ok_and(|s| !keys::is_set_up(&s)),
+                offer_keys: crate::keys_offer::due(
+                    settings,
+                    keys::Setup::from_env().is_ok_and(|s| keys::is_set_up(&s)),
+                ),
             };
             self.abort.begin(overlay.abort_handle());
             let began = Instant::now();
@@ -634,7 +638,9 @@ impl Worker {
                 began,
                 shown: false,
             };
+            crate::keys_offer::Offer::service().line_shown(request.offer_keys);
             let result = overlay.select_with(&request, &mut host);
+            crate::keys_offer::Offer::service().line_shown(false);
             match result {
                 Ok(done) if reopens(&done.ended, attempt) => {
                     attempt += 1;

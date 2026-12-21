@@ -21,8 +21,17 @@ pub fn label_text(w: u32, h: u32) -> String {
     format!("{w} \u{d7} {h}")
 }
 
+/// What is wanted beside the pointer.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Show {
+    /// Whether the magnifier is wanted at all; without it the size label takes its place beside the pointer.
+    pub magnifier: bool,
+    /// False while the pointer is over another surface (a toolbar, say).
+    pub pointer_inside: bool,
+}
+
 /// The plan for screen `screen`. `logical` is the screen's size in logical pixels, `pixels` the size of its
-/// picture in real pixels. `pointer_inside` is false while the pointer is over another surface (a toolbar, say).
+/// picture in real pixels.
 /// `label_size` gives the logical size of a label with that text.
 pub fn plan(
     view: &View,
@@ -30,7 +39,7 @@ pub fn plan(
     logical: (i32, i32),
     scale: f64,
     pixels: (u32, u32),
-    pointer_inside: bool,
+    show: Show,
     label_size: impl Fn(&str) -> (i32, i32),
 ) -> Plan {
     let shown: Option<Rect> = match (&view.region, &view.window) {
@@ -41,16 +50,18 @@ pub fn plan(
     let lit = shown.and_then(|r| layout::lit_rect(&r, logical));
     let frame = layout::frame(logical, lit);
 
-    let here = view.pointer_screen == screen && pointer_inside;
+    let here = view.pointer_screen == screen && show.pointer_inside;
     let loupe_center =
-        (here && view.mode == Mode::Region && pixels.0 > 0 && pixels.1 > 0).then(|| {
-            let cell =
-                |v: f64, size: u32| ((v * scale).floor() as i64).clamp(0, i64::from(size) - 1);
-            (
-                cell(view.pointer.x, pixels.0),
-                cell(view.pointer.y, pixels.1),
-            )
-        });
+        (show.magnifier && here && view.mode == Mode::Region && pixels.0 > 0 && pixels.1 > 0).then(
+            || {
+                let cell =
+                    |v: f64, size: u32| ((v * scale).floor() as i64).clamp(0, i64::from(size) - 1);
+                (
+                    cell(view.pointer.x, pixels.0),
+                    cell(view.pointer.y, pixels.1),
+                )
+            },
+        );
     let text = (here && shown.is_some())
         .then(|| view.size_px.map(|(w, h)| label_text(w, h)))
         .flatten();
@@ -96,10 +107,84 @@ mod tests {
     #[test]
     fn idle_region_mode_dims_everything_and_shows_only_the_magnifier() {
         let v = view(Mode::Region, Point::new(300.0, 200.0), None, None);
-        let p = plan(&v, 0, (1000, 600), 1.0, (1000, 600), true, FIXED);
+        let p = plan(
+            &v,
+            0,
+            (1000, 600),
+            1.0,
+            (1000, 600),
+            Show {
+                magnifier: true,
+                pointer_inside: true,
+            },
+            FIXED,
+        );
         assert_eq!(p.frame.dim[0], Some(IRect::new(0, 0, 1000, 600)));
         assert_eq!(p.loupe, Some((IRect::new(318, 218, 120, 120), (300, 200))));
         assert_eq!(p.label, None);
+    }
+
+    fn dragging_view() -> View {
+        view(
+            Mode::Region,
+            Point::new(300.0, 200.0),
+            Some((0, Rect::new(100.0, 100.0, 200.0, 100.0))),
+            Some((200, 100)),
+        )
+    }
+
+    #[test]
+    fn without_the_magnifier_the_label_sits_where_the_magnifier_would() {
+        let p = plan(
+            &dragging_view(),
+            0,
+            (1000, 600),
+            1.0,
+            (1000, 600),
+            Show {
+                magnifier: false,
+                pointer_inside: true,
+            },
+            FIXED,
+        );
+        assert_eq!(p.loupe, None);
+        assert_eq!(p.label.map(|l| l.0), Some(IRect::new(318, 218, 90, 24)));
+    }
+
+    #[test]
+    fn with_the_magnifier_the_label_goes_under_it() {
+        let p = plan(
+            &dragging_view(),
+            0,
+            (1000, 600),
+            1.0,
+            (1000, 600),
+            Show {
+                magnifier: true,
+                pointer_inside: true,
+            },
+            FIXED,
+        );
+        assert_eq!(p.loupe.map(|l| l.0), Some(IRect::new(318, 218, 120, 120)));
+        assert_eq!(p.label.map(|l| l.0), Some(IRect::new(318, 342, 90, 24)));
+    }
+
+    #[test]
+    fn idle_without_the_magnifier_shows_nothing_beside_the_pointer() {
+        let v = view(Mode::Region, Point::new(300.0, 200.0), None, None);
+        let p = plan(
+            &v,
+            0,
+            (1000, 600),
+            1.0,
+            (1000, 600),
+            Show {
+                magnifier: false,
+                pointer_inside: true,
+            },
+            FIXED,
+        );
+        assert_eq!((p.loupe, p.label), (None, None));
     }
 
     #[test]
@@ -111,7 +196,18 @@ mod tests {
             Some((0, region)),
             Some((250, 125)),
         );
-        let p = plan(&v, 0, (1000, 600), 1.25, (1250, 750), true, FIXED);
+        let p = plan(
+            &v,
+            0,
+            (1000, 600),
+            1.25,
+            (1250, 750),
+            Show {
+                magnifier: true,
+                pointer_inside: true,
+            },
+            FIXED,
+        );
         assert_eq!(
             p.label.as_ref().map(|l| l.1.as_str()),
             Some("250 \u{d7} 125")
@@ -124,10 +220,32 @@ mod tests {
     #[test]
     fn magnifier_center_is_clamped_to_the_picture() {
         let v = view(Mode::Region, Point::new(999.9, 599.9), None, None);
-        let p = plan(&v, 0, (1000, 600), 2.0, (2000, 1200), true, FIXED);
+        let p = plan(
+            &v,
+            0,
+            (1000, 600),
+            2.0,
+            (2000, 1200),
+            Show {
+                magnifier: true,
+                pointer_inside: true,
+            },
+            FIXED,
+        );
         assert_eq!(p.loupe.map(|l| l.1), Some((1999, 1199)));
         let v = view(Mode::Region, Point::new(-3.0, 0.0), None, None);
-        let p = plan(&v, 0, (1000, 600), 1.0, (1000, 600), true, FIXED);
+        let p = plan(
+            &v,
+            0,
+            (1000, 600),
+            1.0,
+            (1000, 600),
+            Show {
+                magnifier: true,
+                pointer_inside: true,
+            },
+            FIXED,
+        );
         assert_eq!(p.loupe.map(|l| l.1), Some((0, 0)));
     }
 
@@ -144,7 +262,18 @@ mod tests {
             screen: 0,
             rect: Rect::new(-20.0, 50.0, 400.0, 300.0),
         });
-        let p = plan(&v, 0, (1000, 600), 1.0, (1000, 600), true, FIXED);
+        let p = plan(
+            &v,
+            0,
+            (1000, 600),
+            1.0,
+            (1000, 600),
+            Show {
+                magnifier: true,
+                pointer_inside: true,
+            },
+            FIXED,
+        );
         assert_eq!(p.loupe, None);
         // clipped at the left edge: lit (0, 50, 380, 300), so the left dim strip is empty
         assert_eq!(p.frame.dim[2], None);
@@ -162,10 +291,32 @@ mod tests {
             Some((100, 100)),
         );
         v.pointer_screen = 1;
-        let p = plan(&v, 0, (1000, 600), 1.0, (1000, 600), true, FIXED);
+        let p = plan(
+            &v,
+            0,
+            (1000, 600),
+            1.0,
+            (1000, 600),
+            Show {
+                magnifier: true,
+                pointer_inside: true,
+            },
+            FIXED,
+        );
         assert_eq!(p.frame.dim[0], Some(IRect::new(0, 0, 1000, 600)));
         assert_eq!((p.loupe, p.label), (None, None));
-        let p = plan(&v, 1, (1000, 600), 1.0, (1000, 600), true, FIXED);
+        let p = plan(
+            &v,
+            1,
+            (1000, 600),
+            1.0,
+            (1000, 600),
+            Show {
+                magnifier: true,
+                pointer_inside: true,
+            },
+            FIXED,
+        );
         assert!(p.loupe.is_some() && p.label.is_some());
     }
 
@@ -178,7 +329,18 @@ mod tests {
             Some((0, region)),
             Some((100, 100)),
         );
-        let p = plan(&v, 0, (1000, 600), 1.0, (1000, 600), false, FIXED);
+        let p = plan(
+            &v,
+            0,
+            (1000, 600),
+            1.0,
+            (1000, 600),
+            Show {
+                magnifier: true,
+                pointer_inside: false,
+            },
+            FIXED,
+        );
         assert_eq!((p.loupe, p.label), (None, None));
         assert_eq!(p.frame.dim[2], Some(IRect::new(0, 10, 10, 100)));
     }

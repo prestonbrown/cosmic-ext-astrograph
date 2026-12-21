@@ -30,7 +30,7 @@
 //! [`Update::view`]'s `dragging` is true. Our subsurfaces have empty input regions, so only the main surface
 //! of each screen takes pointer input.
 
-mod bar_layout;
+pub(crate) mod bar_layout;
 pub(crate) mod bar_paint;
 pub(crate) mod buffers;
 pub mod canvas;
@@ -53,7 +53,7 @@ mod windows;
 pub use bar_layout::{Dest, Item};
 pub use error::Error;
 pub use layout::IRect;
-pub use selector::{OverlaySelector, Timing};
+pub use selector::{OverlaySelector, Timing, keys_answer};
 pub use state::Timings;
 pub use toolbar::Options;
 
@@ -144,6 +144,7 @@ impl Default for Options {
             show_pointer: false,
             remember: false,
             show_thumbnail: true,
+            show_magnifier: false,
         }
     }
 }
@@ -326,6 +327,8 @@ struct Session {
     fallback: Option<Fallback>,
     /// The options as they stand now.
     options: Option<Options>,
+    /// Whether the magnifier is shown now.
+    magnifier: bool,
 }
 
 /// The toolbar and what the overlay keeps about it while a selection runs.
@@ -347,6 +350,7 @@ fn apply_effects(
     bar: &mut Bar,
     host: &mut dyn Host,
     options: &mut Option<Options>,
+    magnifier: &mut bool,
     choose_folder: &mut bool,
 ) {
     for effect in effects {
@@ -354,6 +358,13 @@ fn apply_effects(
             Effect::Mode(mode) => selection.set_mode(mode),
             Effect::TakeScreen => selection.take_screen(),
             Effect::Changed(o) => {
+                // Switching the option changes this selection too; other options leave a toggle by Z alone.
+                if options
+                    .as_ref()
+                    .is_some_and(|p| p.show_magnifier != o.show_magnifier)
+                {
+                    *magnifier = o.show_magnifier;
+                }
                 *options = Some(o.clone());
                 host.act(Action::Options(o));
             }
@@ -411,7 +422,7 @@ impl Overlay {
         }
         let capturer = Capturer::from_connection(conn.clone())?;
         let theme = Theme::load(&config_home(&config));
-        let text = Text::load(theme.font_family.as_deref()).map_err(Error::Font)?;
+        let text = Text::load(theme.font_pattern().as_deref()).map_err(Error::Font)?;
         let abort = AbortHandle::new().map_err(|e| Error::Memory(format!("eventfd: {e}")))?;
         Ok(Overlay {
             conn,
@@ -498,7 +509,10 @@ impl Overlay {
         request: &Request,
         host: &mut dyn Host,
     ) -> Result<Finished, Error> {
-        let mut session = Session::default();
+        let mut session = Session {
+            magnifier: request.options.show_magnifier,
+            ..Session::default()
+        };
         let result = self.run(&mut session, request, host);
         let options = session.options.take();
         let screens = self.close(session);
@@ -530,7 +544,7 @@ impl Overlay {
         self.state.outputs_changed = false;
 
         self.theme = Theme::load(&config_home(&self.config));
-        self.text = Text::load(self.theme.font_family.as_deref()).map_err(Error::Font)?;
+        self.text = Text::load(self.theme.font_pattern().as_deref()).map_err(Error::Font)?;
         let qh = self.queue.handle();
 
         // Surfaces first, without the keyboard, so the compositor maps them while the screens are captured.
@@ -705,6 +719,7 @@ impl Overlay {
         self.sync_bar(session, &mut bar);
 
         let mut repeat: Option<Repeat> = None;
+        let mut held = select::Modifiers::default();
         let mut cursor_serial: Option<u32> = None;
         let mut cursor_kind: Option<Kind> = None;
         loop {
@@ -768,6 +783,7 @@ impl Overlay {
                             &mut bar,
                             host,
                             &mut session.options,
+                            &mut session.magnifier,
                             &mut choose_folder,
                         );
                         if !handled.used {
@@ -796,10 +812,13 @@ impl Overlay {
                                 &mut bar,
                                 host,
                                 &mut session.options,
+                                &mut session.magnifier,
                                 &mut choose_folder,
                             );
                             if handled.used {
                                 repeat = None;
+                            } else if keys::is_magnifier_key(sym, held) {
+                                session.magnifier = !session.magnifier;
                             } else if let Some(key) = key {
                                 selection.handle(Event::KeyDown(key));
                                 repeat = self.state.repeat.filter(|_| keys::repeats(key)).map(
@@ -820,6 +839,7 @@ impl Overlay {
                         }
                     }
                     Input::Modifiers(m) => {
+                        held = m;
                         selection.handle(Event::Modifiers(m));
                     }
                     Input::KeyboardLeave => repeat = None,
@@ -984,10 +1004,13 @@ impl Overlay {
                 screen.logical,
                 scale,
                 screen.pixel_size(),
-                inside,
+                plan::Show {
+                    magnifier: session.magnifier,
+                    pointer_inside: inside,
+                },
                 |t| text.label_size(t, scale).logical,
             );
-            if screen.apply(&qh, colors, &self.text, &self.theme, &plan) {
+            if screen.apply(&self.state, &qh, colors, &self.text, &self.theme, &plan) {
                 let frame = match (self.config.timings, motion_at) {
                     (true, Some(at)) => Some(Frame::Move(at)),
                     _ => None,
@@ -1023,6 +1046,7 @@ impl Overlay {
             colors,
             fallback,
             options: _,
+            magnifier: _,
         } = session;
         for p in pending {
             p.destroy(&mut self.state);

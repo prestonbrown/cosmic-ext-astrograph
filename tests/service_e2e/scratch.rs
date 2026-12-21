@@ -80,6 +80,7 @@ impl Scratch {
             .env("XDG_CONFIG_HOME", self.p("config"))
             .env("XDG_DATA_HOME", self.p("home/data"))
             .env("ASTROGRAPH_SOCKET", self.socket())
+            .env("ASTROGRAPH_NO_KEYS_OFFER", "1")
             .env("WAYLAND_DISPLAY", &self.wayland)
             .env("DBUS_SESSION_BUS_ADDRESS", &self.bus)
             .envs(self.extra.iter().map(|(k, v)| (*k, v.as_str())))

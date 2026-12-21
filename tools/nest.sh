@@ -6,8 +6,8 @@ HERE=$(cd "$(dirname "$0")"; pwd)
 export VDESK_NAME=${NEST:-astrograph-test}
 V=${TMPDIR:-/tmp}/$VDESK_NAME
 LIVE=${XDG_RUNTIME_DIR}/${WAYLAND_DISPLAY:-wayland-1}
-inner() { env -i HOME=$V/home USER=$USER PATH=$HERE/target/release:/usr/bin:/bin LANG=en_US.UTF-8 XDG_RUNTIME_DIR=$V/run WAYLAND_DISPLAY=$(cat $V/wl) DBUS_SESSION_BUS_ADDRESS="$(cat $V/bus)" DBUS_SYSTEM_BUS_ADDRESS=unix:path=$V/none XDG_CONFIG_HOME=$V/cfg XDG_STATE_HOME=$V/state XDG_CACHE_HOME=$V/cache XDG_DATA_HOME=$V/data XDG_DATA_DIRS=/usr/share XDG_CURRENT_DESKTOP=COSMIC ${EXTRA:-} "$@"; }
-inner_exec() { exec env -i HOME=$V/home USER=$USER PATH=$HERE/target/release:/usr/bin:/bin LANG=en_US.UTF-8 XDG_RUNTIME_DIR=$V/run WAYLAND_DISPLAY=$(cat $V/wl) DBUS_SESSION_BUS_ADDRESS="$(cat $V/bus)" DBUS_SYSTEM_BUS_ADDRESS=unix:path=$V/none XDG_CONFIG_HOME=$V/cfg XDG_STATE_HOME=$V/state XDG_CACHE_HOME=$V/cache XDG_DATA_HOME=$V/data XDG_DATA_DIRS=/usr/share XDG_CURRENT_DESKTOP=COSMIC ${EXTRA:-} "$@"; }
+inner() { env -i HOME=$V/home USER=$USER PATH=$HERE/target/release:/usr/bin:/bin LANG=en_US.UTF-8 XDG_RUNTIME_DIR=$V/run WAYLAND_DISPLAY=$(cat $V/wl) DBUS_SESSION_BUS_ADDRESS="$(cat $V/bus)" DBUS_SYSTEM_BUS_ADDRESS=unix:path=$V/none XDG_CONFIG_HOME=$V/cfg XDG_STATE_HOME=$V/state XDG_CACHE_HOME=$V/cache XDG_DATA_HOME=$V/data XDG_DATA_DIRS=/usr/share XDG_CURRENT_DESKTOP=COSMIC ASTROGRAPH_NO_KEYS_OFFER=1 ${EXTRA:-} "$@"; }
+inner_exec() { exec env -i HOME=$V/home USER=$USER PATH=$HERE/target/release:/usr/bin:/bin LANG=en_US.UTF-8 XDG_RUNTIME_DIR=$V/run WAYLAND_DISPLAY=$(cat $V/wl) DBUS_SESSION_BUS_ADDRESS="$(cat $V/bus)" DBUS_SYSTEM_BUS_ADDRESS=unix:path=$V/none XDG_CONFIG_HOME=$V/cfg XDG_STATE_HOME=$V/state XDG_CACHE_HOME=$V/cache XDG_DATA_HOME=$V/data XDG_DATA_DIRS=/usr/share XDG_CURRENT_DESKTOP=COSMIC ASTROGRAPH_NO_KEYS_OFFER=1 ${EXTRA:-} "$@"; }
 c=$1; shift
 case $c in
 start)

@@ -37,6 +37,7 @@ pub enum Item {
     ShowPointer,
     Remember,
     ShowThumbnail,
+    ShowMagnifier,
     SetUp,
     NotNow,
     Close,
@@ -285,6 +286,8 @@ pub fn layout(
         offer_h,
     );
     let show_offer = !matches!(input.offer, Offer::None);
+    let mut offer_items = Vec::new();
+    let mut offer_labels = Vec::new();
     if show_offer {
         let inner_w = offer_rect.w - 2 * m.panel_pad;
         let lines: Vec<(String, TextKind)> = match input.offer {
@@ -304,7 +307,7 @@ pub fn layout(
         };
         let mut y = offer_rect.y + m.panel_pad;
         for (text, kind) in lines {
-            labels.push(Label {
+            offer_labels.push(Label {
                 text,
                 rect: IRect::new(offer_rect.x + m.panel_pad, y, inner_w, 20),
                 kind,
@@ -319,15 +322,15 @@ pub fn layout(
                     up4(width("Set up") + 2 * m.x_pad),
                 );
                 let right = offer_rect.right() - m.panel_pad;
-                items.push((
+                offer_items.push((
                     Item::NotNow,
                     IRect::new(right - b - m.gap - a, by, a, m.item_h),
                 ));
-                items.push((Item::SetUp, IRect::new(right - b, by, b, m.item_h)));
+                offer_items.push((Item::SetUp, IRect::new(right - b, by, b, m.item_h)));
             }
             Offer::Done(_) => {
                 let w = up4(width("OK") + 2 * m.x_pad).max(64);
-                items.push((
+                offer_items.push((
                     Item::Close,
                     IRect::new(offer_rect.right() - m.panel_pad - w, by, w, m.item_h),
                 ));
@@ -349,7 +352,12 @@ pub fn layout(
         .map(|d| width(&save_label(*d, input.folder_name)))
         .max()
         .unwrap_or(0);
-    let toggles = ["Show pointer", "Remember last selection", "Show thumbnail"];
+    let toggles = [
+        "Show pointer",
+        "Remember last selection",
+        "Show thumbnail",
+        "Show magnifier",
+    ];
     let toggle_w = toggles.iter().map(|t| width(t)).max().unwrap_or(0);
     let panel_w = up4((2 * m.panel_pad + radio + m.gap + row_text_w.max(toggle_w))
         .max(280)
@@ -365,11 +373,17 @@ pub fn layout(
         + heading_h
         + m.row_h
         + m.stack_gap
-        + 3 * m.row_h
+        + 4 * m.row_h
         + m.stack_gap
         + note_h
         + m.panel_pad;
-    let stack_top = if input.reserve_offer || show_offer {
+    // On a screen too short for the panel above the line, the line steps aside while the panel is open.
+    let offer_shown = show_offer && !(input.panel_open && offer_rect.y - m.stack_gap - panel_h < 0);
+    if offer_shown {
+        items.extend(offer_items);
+        labels.extend(offer_labels);
+    }
+    let stack_top = if offer_shown || (input.reserve_offer && !show_offer) {
         offer_rect.y
     } else {
         bar.y
@@ -421,7 +435,12 @@ pub fn layout(
             ));
         }
         y += m.row_h + m.stack_gap;
-        for item in [Item::ShowPointer, Item::Remember, Item::ShowThumbnail] {
+        for item in [
+            Item::ShowPointer,
+            Item::Remember,
+            Item::ShowThumbnail,
+            Item::ShowMagnifier,
+        ] {
             panel_items.push((item, IRect::new(px, y, inner_w, m.row_h)));
             y += m.row_h;
         }
@@ -450,7 +469,7 @@ pub fn layout(
         bounds = IRect::new(x0, y0, x1 - x0, y1 - y0);
     };
     extend(&panel_rect);
-    if input.reserve_offer || show_offer {
+    if input.reserve_offer || offer_shown {
         extend(&offer_rect);
     }
     // Room for the hint under a button.
@@ -465,7 +484,7 @@ pub fn layout(
         bounds,
         bar,
         segments,
-        offer: show_offer.then_some(offer_rect),
+        offer: offer_shown.then_some(offer_rect),
         panel,
         items,
         labels,

@@ -200,7 +200,7 @@ impl Shell {
             }
         }
         let theme = Theme::load(&config.config_home);
-        let text = Text::load(theme.font_family.as_deref())?;
+        let text = Text::load(theme.font_pattern().as_deref())?;
         let fallback = Fallback::load(&conn, &state, &qh);
         let data_device = match (&state.data_manager, &state.seat) {
             (Some(m), Some(seat)) => Some(m.get_data_device(seat, &qh, ())),

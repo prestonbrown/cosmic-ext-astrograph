@@ -8,6 +8,7 @@ pub mod edit;
 pub mod editor;
 pub mod geometry;
 pub mod keys;
+pub mod keys_offer;
 pub mod log;
 pub mod naming;
 pub mod notify;

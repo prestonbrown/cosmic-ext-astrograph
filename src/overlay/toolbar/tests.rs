@@ -17,6 +17,7 @@ fn options() -> Options {
         show_pointer: false,
         remember: false,
         show_thumbnail: true,
+        show_magnifier: false,
     }
 }
 
@@ -137,6 +138,25 @@ fn the_panel_and_the_first_run_line_stack_above_the_bar_inside_the_screen() {
     assert_eq!(panel.bottom(), offer.y - 8);
     assert!(panel.inside(&IRect::new(0, 0, 1000, 700)));
     assert!(l.bounds.y <= panel.y && offer.inside(&l.bounds));
+}
+
+#[test]
+fn on_a_screen_too_short_for_both_the_first_run_line_steps_aside_while_the_panel_is_open() {
+    // 600 high: the bar is at 496, the line at 364..488, so a 452 high panel would start at -96.
+    let mut t = bar_on((1000, 600), true);
+    assert!(t.layout().offer.is_some());
+    t.key(Nav::Options);
+    t.relayout((1000, 600), &body, &small);
+    let l = t.layout();
+    assert_eq!(l.offer, None);
+    assert!(l.rect_of(Item::SetUp).is_none());
+    assert_eq!(l.panel.expect("panel").bottom(), l.bar.y - 8);
+    t.key(Nav::Escape);
+    t.relayout((1000, 600), &body, &small);
+    assert!(
+        t.layout().offer.is_some(),
+        "the line is back when the panel closes"
+    );
 }
 
 #[test]
@@ -270,6 +290,11 @@ fn every_option_row_changes_exactly_its_own_field() {
         click(&mut t, Item::ShowThumbnail),
         vec![Effect::Changed(want.clone())]
     );
+    want.show_magnifier = true;
+    assert_eq!(
+        click(&mut t, Item::ShowMagnifier),
+        vec![Effect::Changed(want.clone())]
+    );
     want.show_pointer = false;
     assert_eq!(
         click(&mut t, Item::ShowPointer),
@@ -394,12 +419,15 @@ fn o_opens_the_options_on_the_current_choice_and_the_arrows_walk_the_rows() {
     t.key(Nav::Down);
     assert_eq!(t.focus(), Some(Item::Remember));
     t.key(Nav::Down);
+    assert_eq!(t.focus(), Some(Item::ShowThumbnail));
+    t.key(Nav::Down);
     t.key(Nav::Down);
     assert_eq!(
         t.focus(),
-        Some(Item::ShowThumbnail),
+        Some(Item::ShowMagnifier),
         "the last row stays last"
     );
+    t.key(Nav::Up);
     t.key(Nav::Up);
     t.key(Nav::Up);
     t.key(Nav::Up);
@@ -412,7 +440,7 @@ fn tab_inside_the_options_visits_every_row_and_wraps() {
     t.key(Nav::Options);
     t.relayout((1000, 700), &body, &small);
     let mut seen = vec![t.focus().unwrap()];
-    for _ in 0..10 {
+    for _ in 0..11 {
         t.key(Nav::Tab);
         seen.push(t.focus().unwrap());
     }
@@ -429,11 +457,12 @@ fn tab_inside_the_options_visits_every_row_and_wraps() {
             Item::ShowPointer,
             Item::Remember,
             Item::ShowThumbnail,
+            Item::ShowMagnifier,
             Item::Save(Dest::Screenshots),
         ]
     );
     t.key(Nav::BackTab);
-    assert_eq!(t.focus(), Some(Item::ShowThumbnail));
+    assert_eq!(t.focus(), Some(Item::ShowMagnifier));
 }
 
 #[test]

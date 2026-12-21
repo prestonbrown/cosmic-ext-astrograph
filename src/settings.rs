@@ -94,6 +94,8 @@ pub struct Settings {
     pub mac_keys: bool,
     /// The first-run offer to set up the keys was answered (set up or declined).
     pub keys_offer_answered: bool,
+    /// The magnifier beside the pointer during selection. Off by default; the Z key flips it for one selection.
+    pub show_magnifier: bool,
 }
 
 impl Default for Settings {
@@ -108,6 +110,7 @@ impl Default for Settings {
             copy_to_clipboard: true,
             mac_keys: false,
             keys_offer_answered: false,
+            show_magnifier: false,
         }
     }
 }
@@ -205,6 +208,7 @@ impl Settings {
         read!(copy_to_clipboard);
         read!(mac_keys);
         read!(keys_offer_answered);
+        read!(show_magnifier);
         (s, problems)
     }
 
@@ -236,7 +240,11 @@ impl Settings {
 }
 
 /// Reads the settings, applies `change` and writes them back, so a change to one field never loses the others.
+///
+/// Writers in this process take turns, so two threads changing different fields never overwrite each other.
 pub fn update(path: &Path, change: impl FnOnce(&mut Settings)) -> io::Result<()> {
+    static WRITERS: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _turn = WRITERS.lock().unwrap_or_else(|e| e.into_inner());
     let loaded = Settings::load(path);
     if let Some(kind) = loaded.unreadable {
         return Err(io::Error::new(
@@ -381,6 +389,7 @@ mod tests {
             copy_to_clipboard: false,
             mac_keys: true,
             keys_offer_answered: true,
+            show_magnifier: true,
         }
     }
 
@@ -394,6 +403,7 @@ mod tests {
         assert_eq!(s.last_region, None);
         assert!(s.show_thumbnail);
         assert!(!s.keys_offer_answered);
+        assert!(!s.show_magnifier);
         assert!(s.copy_to_clipboard);
         assert!(!s.mac_keys);
     }
@@ -593,6 +603,42 @@ mod tests {
         assert_eq!(got.timer, Timer::Secs5);
         assert_eq!(got.save_to, custom().save_to);
         assert!(got.show_pointer && got.keys_offer_answered);
+    }
+
+    #[test]
+    fn a_file_from_before_the_magnifier_setting_loads_with_it_off() {
+        let (s, problems) = Settings::parse("(timer: Secs5, show_pointer: true)");
+        assert!(problems.is_empty(), "{problems:?}");
+        assert!(!s.show_magnifier);
+        assert_eq!(s.timer, Timer::Secs5);
+    }
+
+    #[test]
+    fn the_magnifier_setting_is_read_when_the_file_has_it() {
+        let (s, problems) = Settings::parse("(show_magnifier: true)");
+        assert!(problems.is_empty(), "{problems:?}");
+        assert!(s.show_magnifier);
+    }
+
+    #[test]
+    fn a_writer_waits_for_one_holding_its_copy() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("settings.ron");
+        let (inside, wait) = std::sync::mpsc::channel::<()>();
+        let a = path.clone();
+        let t1 = std::thread::spawn(move || {
+            update(&a, |s| {
+                inside.send(()).unwrap();
+                std::thread::sleep(std::time::Duration::from_millis(300));
+                s.timer = Timer::Secs5;
+            })
+            .unwrap();
+        });
+        wait.recv().unwrap();
+        update(&path, |s| s.keys_offer_answered = true).unwrap();
+        t1.join().unwrap();
+        let got = Settings::load(&path).settings;
+        assert_eq!((got.timer, got.keys_offer_answered), (Timer::Secs5, true));
     }
 
     #[test]

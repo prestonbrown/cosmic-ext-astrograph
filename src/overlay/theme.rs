@@ -15,8 +15,10 @@ pub struct Theme {
     pub panel: Rgb,
     /// The size label's text.
     pub text: Rgb,
-    /// The interface font's family, `None` for fontconfig's default sans.
+    /// The interface font's family: COSMIC's default, Open Sans, when no font is configured.
     pub font_family: Option<String>,
+    /// The interface font's weight.
+    pub font_weight: Weight,
     /// Corner radius of buttons and panels, in logical pixels.
     pub radius: f32,
     /// COSMIC's compact interface density.
@@ -31,10 +33,46 @@ impl Default for Theme {
             accent: [0xa1, 0xc0, 0xeb],
             panel: [0x25, 0x21, 0x21],
             text: [0xf1, 0xf1, 0xf1],
-            font_family: None,
+            font_family: Some(DEFAULT_FONT.to_owned()),
+            font_weight: Weight::Normal,
             radius: 8.0,
             compact: false,
             dark: true,
+        }
+    }
+}
+
+/// The interface font when `CosmicTk` names none (libcosmic's `SANS_FAMILY_DEFAULT`).
+pub const DEFAULT_FONT: &str = "Open Sans";
+
+/// A font weight as `CosmicTk` spells it.
+#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq)]
+pub enum Weight {
+    Thin,
+    ExtraLight,
+    Light,
+    #[default]
+    Normal,
+    Medium,
+    Semibold,
+    Bold,
+    ExtraBold,
+    Black,
+}
+
+impl Weight {
+    /// The weight's name in a fontconfig pattern.
+    fn fontconfig(self) -> &'static str {
+        match self {
+            Weight::Thin => "thin",
+            Weight::ExtraLight => "extralight",
+            Weight::Light => "light",
+            Weight::Normal => "regular",
+            Weight::Medium => "medium",
+            Weight::Semibold => "semibold",
+            Weight::Bold => "bold",
+            Weight::ExtraBold => "extrabold",
+            Weight::Black => "black",
         }
     }
 }
@@ -77,6 +115,8 @@ struct CornerRadii {
 #[derive(Deserialize)]
 struct InterfaceFont {
     family: String,
+    #[serde(default)]
+    weight: Weight,
 }
 
 impl Theme {
@@ -131,11 +171,23 @@ impl Theme {
             theme.panel = b.base.rgb();
             theme.text = b.on.rgb();
         }
-        theme.font_family = font
+        if let Some(f) = font
             .and_then(|t| ron::from_str::<InterfaceFont>(t).ok())
-            .map(|f| f.family)
-            .filter(|f| !f.is_empty());
+            .filter(|f| !f.family.is_empty())
+        {
+            theme.font_family = Some(f.family);
+            theme.font_weight = f.weight;
+        }
         theme
+    }
+
+    /// The fontconfig pattern for the interface font: the family, with the weight when it is not regular.
+    pub fn font_pattern(&self) -> Option<String> {
+        let family = self.font_family.as_deref()?;
+        Some(match self.font_weight {
+            Weight::Normal => family.to_owned(),
+            w => format!("{family}:weight={}", w.fontconfig()),
+        })
     }
 }
 
@@ -212,6 +264,28 @@ mod tests {
             Some("(family: \"Open Sans\", weight: Normal)"),
         );
         assert_eq!(t.font_family.as_deref(), Some("Open Sans"));
+    }
+
+    #[test]
+    fn without_a_configured_font_the_family_is_open_sans() {
+        let t = Theme::from_texts(None, |_| None, |_| None, None);
+        assert_eq!(t.font_family.as_deref(), Some("Open Sans"));
+        assert_eq!(t.font_pattern().as_deref(), Some("Open Sans"));
+        let broken = Theme::from_texts(None, |_| None, |_| None, Some("(family: \"\")"));
+        assert_eq!(broken.font_family.as_deref(), Some("Open Sans"));
+    }
+
+    #[test]
+    fn a_configured_weight_goes_into_the_pattern() {
+        let t = Theme::from_texts(
+            None,
+            |_| None,
+            |_| None,
+            Some("(family: \"Inter\", weight: Semibold, stretch: Normal, style: Normal)"),
+        );
+        assert_eq!(t.font_pattern().as_deref(), Some("Inter:weight=semibold"));
+        let plain = Theme::from_texts(None, |_| None, |_| None, Some("(family: \"Inter\")"));
+        assert_eq!(plain.font_pattern().as_deref(), Some("Inter"));
     }
 
     #[test]
