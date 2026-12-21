@@ -270,13 +270,20 @@ pub(crate) mod fake {
                 ),
             )
             .unwrap();
-            let mut bus = std::process::Command::new("dbus-daemon")
-                .arg(format!("--config-file={}", conf.display()))
+            let mut bus = std::process::Command::new("dbus-daemon");
+            bus.arg(format!("--config-file={}", conf.display()))
                 .args(["--nofork", "--print-address=1"])
                 .env_remove("DBUS_SESSION_BUS_ADDRESS")
-                .stdout(std::process::Stdio::piped())
-                .spawn()
-                .expect("dbus-daemon is installed");
+                .stdout(std::process::Stdio::piped());
+            // SAFETY: the hook only calls prctl, which is async-signal-safe. The daemon dies with the test run.
+            unsafe {
+                use std::os::unix::process::CommandExt;
+                bus.pre_exec(|| {
+                    libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL);
+                    Ok(())
+                });
+            }
+            let mut bus = bus.spawn().expect("dbus-daemon is installed");
             let mut address = String::new();
             std::io::BufReader::new(bus.stdout.take().unwrap())
                 .read_line(&mut address)
@@ -310,12 +317,6 @@ pub(crate) mod fake {
         /// The card went away for `reason` (1 expired, 2 dismissed by the user, 3 closed by a call, 4 undefined).
         pub fn closed_signal(&self, id: u32, reason: u32) {
             emit(&self.conn, "NotificationClosed", &(id, reason));
-        }
-
-        /// An action with no close after it, for tests that look at the action alone.
-        #[allow(dead_code)]
-        pub fn action_only(&self, id: u32, key: &str) {
-            emit(&self.conn, "ActionInvoked", &(id, key.to_owned()));
         }
 
         /// A program that does not own the service name sends an action for a card.

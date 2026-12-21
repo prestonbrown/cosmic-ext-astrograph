@@ -10,7 +10,6 @@ use crate::keys;
 use crate::overlay::bar_layout::OFFER_UNDO;
 use crate::settings::{self, Settings};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver};
 use std::sync::{Mutex, OnceLock};
@@ -28,8 +27,6 @@ const TRIES: u32 = 6;
 const EVERY: Duration = Duration::from_secs(10);
 /// `NotificationClosed` reason for a card the user dismissed.
 const DISMISSED_BY_USER: u32 = 2;
-/// How often the owner of the service name is checked while a card waits.
-const WATCH_EVERY: Duration = Duration::from_millis(250);
 
 const SERVICE: &str = "org.freedesktop.Notifications";
 const PATH: &str = "/org/freedesktop/Notifications";
@@ -82,10 +79,6 @@ pub struct Offer {
 
 impl Offer {
     pub fn new(bus: Address, state_dir: Option<PathBuf>) -> Offer {
-        if let Some(dir) = &state_dir {
-            // An older version kept a card id here.
-            let _ = std::fs::remove_file(dir.join("keys-offer-card"));
-        }
         Offer {
             bus,
             state_dir,
@@ -255,6 +248,10 @@ impl Offer {
         use std::collections::HashMap;
         use zbus::zvariant::Value;
         let (conn, proxy) = self.proxy()?;
+        // Subscribed before the owner is read, so a change after that is not missed.
+        let changes = zbus::blocking::fdo::DBusProxy::new(&conn)
+            .and_then(|bus| bus.receive_name_owner_changed())
+            .map_err(text)?;
         let owner = name_owner(&conn).map_err(text)?;
         // Subscribed before posting, so an instant answer is not missed.
         let signals = proxy.receive_all_signals().map_err(text)?;
@@ -280,10 +277,9 @@ impl Offer {
         *self.pending.lock().unwrap_or_else(|e| e.into_inner()) = Some((id, owner.clone()));
         self.count_ask();
         crate::log!("keys offer: asked");
-        let stop = Arc::new(AtomicBool::new(false));
         let (tx, rx) = mpsc::channel();
         forward_signals(signals, owner.clone(), tx.clone());
-        let watcher = watch_owner(conn, owner, stop.clone(), tx);
+        watch_owner(changes, tx);
         let mut answer = Answer::Unanswered;
         for event in rx {
             match event {
@@ -306,8 +302,6 @@ impl Offer {
                 _ => {}
             }
         }
-        stop.store(true, Ordering::SeqCst);
-        let _ = watcher.join();
         Ok(answer)
     }
 
@@ -395,22 +389,17 @@ fn forward_signals(
     });
 }
 
-/// Reports `Gone` when the owner of the service name changes. Runs until `stop`.
-fn watch_owner(
-    conn: zbus::blocking::Connection,
-    owner: String,
-    stop: Arc<AtomicBool>,
-    tx: mpsc::Sender<Event>,
-) -> std::thread::JoinHandle<()> {
+/// Reports `Gone` when the owner of the service name changes. The thread ends at the next change after the
+/// receiver is gone.
+fn watch_owner(changes: zbus::blocking::fdo::NameOwnerChangedIterator, tx: mpsc::Sender<Event>) {
     std::thread::spawn(move || {
-        while !stop.load(Ordering::SeqCst) {
-            if name_owner(&conn).ok().as_deref() != Some(owner.as_str()) {
+        for change in changes {
+            if change.args().is_ok_and(|a| a.name().as_str() == SERVICE) {
                 let _ = tx.send(Event::Gone);
                 return;
             }
-            std::thread::sleep(WATCH_EVERY);
         }
-    })
+    });
 }
 
 /// A short word for the log. The error's own text can carry the bus address, which is a path.
@@ -443,8 +432,6 @@ pub fn offer_in_background(settings_path: PathBuf) {
     if std::env::var_os(NO_OFFER).is_some() {
         return;
     }
-    // Makes the service's offer, which removes a card file an older version left.
-    Offer::service();
     let Ok(setup) = keys::Setup::from_env() else {
         return;
     };

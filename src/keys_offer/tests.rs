@@ -207,14 +207,10 @@ fn nothing_is_posted_while_a_selection_shows_the_line_or_after_an_answer() {
 }
 
 #[test]
-fn the_card_always_asks_for_a_new_id_and_a_card_file_of_an_older_version_is_removed_unread() {
+fn the_card_always_asks_for_a_new_id() {
     let dir = tempfile::tempdir().unwrap();
     let fake = Fake::start();
-    let state = dir.path().join("state");
-    std::fs::create_dir_all(&state).unwrap();
-    std::fs::write(state.join("keys-offer-card"), "41").unwrap();
-    let offer = offer_on(&fake, Some(state.clone()));
-    assert!(!state.join("keys-offer-card").exists());
+    let offer = offer_on(&fake, Some(dir.path().join("state")));
     let job = run(&offer, &dir, &Arc::default());
     let posted = fake.next_posted();
     assert_eq!(posted.replaces, 0);
