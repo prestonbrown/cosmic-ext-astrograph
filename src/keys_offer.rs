@@ -10,6 +10,7 @@ use crate::keys;
 use crate::overlay::bar_layout::OFFER_UNDO;
 use crate::settings::{self, Settings};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver};
 use std::sync::{Mutex, OnceLock};
@@ -27,6 +28,8 @@ const TRIES: u32 = 6;
 const EVERY: Duration = Duration::from_secs(10);
 /// `NotificationClosed` reason for a card the user dismissed.
 const DISMISSED_BY_USER: u32 = 2;
+/// How often the owner of the service name is checked while a card waits.
+const WATCH_EVERY: Duration = Duration::from_millis(250);
 
 const SERVICE: &str = "org.freedesktop.Notifications";
 const PATH: &str = "/org/freedesktop/Notifications";
@@ -42,12 +45,15 @@ pub enum Answer {
     Unanswered,
 }
 
+/// Service starts that may post the question before it is dropped for good.
+pub const MAX_ASKS: u32 = 3;
+
 /// Which bus carries the notifications.
 #[derive(Clone, Debug)]
 pub enum Address {
     Session,
-    /// A direct connection to a daemon at this address, for tests.
-    Peer(String),
+    /// The bus at this address, for tests.
+    Bus(String),
 }
 
 /// Whether the offer is still due: not answered yet, and the keys are not already set up.
@@ -65,19 +71,24 @@ pub fn mark_answered(settings_path: &Path) {
 /// The offer's card on the bus and what is known about it.
 pub struct Offer {
     bus: Address,
-    /// Where the id of the posted card is kept, so a later run replaces it instead of adding another.
-    card_file: Option<PathBuf>,
-    /// The card that is on screen from this run.
-    pending: Mutex<Option<u32>>,
+    /// Where the count of service starts that posted the question is kept.
+    state_dir: Option<PathBuf>,
+    /// The card this run posted and the daemon that holds it. Ids restart with the daemon, so an id is only ever
+    /// used with the daemon that handed it out, and never kept across runs.
+    pending: Mutex<Option<(u32, String)>>,
     /// A selection is showing the line, so the card must not ask as well.
     line_showing: AtomicBool,
 }
 
 impl Offer {
-    pub fn new(bus: Address, card_file: Option<PathBuf>) -> Offer {
+    pub fn new(bus: Address, state_dir: Option<PathBuf>) -> Offer {
+        if let Some(dir) = &state_dir {
+            // An older version kept a card id here.
+            let _ = std::fs::remove_file(dir.join("keys-offer-card"));
+        }
         Offer {
             bus,
-            card_file,
+            state_dir,
             pending: Mutex::new(None),
             line_showing: AtomicBool::new(false),
         }
@@ -87,12 +98,12 @@ impl Offer {
     pub fn service() -> &'static Offer {
         static SERVICE_OFFER: OnceLock<Offer> = OnceLock::new();
         SERVICE_OFFER.get_or_init(|| {
-            let card_file = if std::env::var_os(NO_OFFER).is_some() {
+            let state_dir = if std::env::var_os(NO_OFFER).is_some() {
                 None
             } else {
-                crate::log::state_dir().map(|d| d.join("keys-offer-card"))
+                crate::log::state_dir()
             };
-            Offer::new(Address::Session, card_file)
+            Offer::new(Address::Session, state_dir)
         })
     }
 
@@ -107,51 +118,52 @@ impl Offer {
         let _ = self.close_card();
     }
 
-    fn saved_card(&self) -> u32 {
-        self.card_file
-            .as_ref()
+    fn asks_file(&self) -> Option<PathBuf> {
+        self.state_dir.as_ref().map(|d| d.join("keys-offer-asks"))
+    }
+
+    fn asks_so_far(&self) -> u32 {
+        self.asks_file()
             .and_then(|f| std::fs::read_to_string(f).ok())
             .and_then(|t| t.trim().parse().ok())
             .unwrap_or(0)
     }
 
-    fn save_card(&self, id: u32) {
-        if let Some(file) = &self.card_file {
+    fn count_ask(&self) {
+        if let Some(file) = self.asks_file() {
             if let Some(dir) = file.parent() {
                 let _ = std::fs::create_dir_all(dir);
             }
-            if let Err(e) = std::fs::write(file, id.to_string()) {
-                crate::log!("keys offer: card id not saved: {:?}", e.kind());
-            }
+            let _ = std::fs::write(file, (self.asks_so_far() + 1).to_string());
         }
     }
 
-    fn forget_card(&self) {
-        if let Some(file) = &self.card_file {
-            let _ = std::fs::remove_file(file);
-        }
+    /// Whether the question may be posted now: no selection shows the line, the offer is still due, and fewer
+    /// than `MAX_ASKS` service starts have posted it.
+    fn may_ask(&self, settings_path: &Path, set_up: bool) -> bool {
+        !self.line_showing.load(Ordering::SeqCst)
+            && due(&Settings::load(settings_path).settings, set_up)
+            && self.asks_so_far() < MAX_ASKS
     }
 
-    /// Closes this run's card, or the one a run before it left. The returned channel gets a message once the
-    /// daemon has been told; callers that must not wait drop it.
+    /// Closes this run's card, if the daemon that holds it is still the one that posted it. The returned
+    /// channel gets a message once the daemon has been told; callers that must not wait drop it.
     pub fn close_card(&self) -> Receiver<()> {
         let (done, wait) = mpsc::channel();
-        let id = self
+        let card = self
             .pending
             .lock()
             .unwrap_or_else(|e| e.into_inner())
-            .take()
-            .unwrap_or_else(|| self.saved_card());
-        self.forget_card();
-        if id == 0 {
+            .take();
+        let Some((id, owner)) = card else {
             let _ = done.send(());
             return wait;
-        }
+        };
         let bus = self.bus.clone();
         let spawned = std::thread::Builder::new()
             .name("keys-offer-close".into())
             .spawn(move || {
-                if let Err(e) = close(&bus, id) {
+                if let Err(e) = close(&bus, id, &owner) {
                     crate::log!("keys offer: card not closed: {e}");
                 }
                 let _ = done.send(());
@@ -175,7 +187,7 @@ impl Offer {
         tell: impl FnOnce(&[String]),
     ) -> Result<bool, String> {
         let due_now = || due(&Settings::load(settings_path).settings, set_up());
-        if self.line_showing.load(Ordering::SeqCst) || !due_now() {
+        if !self.may_ask(settings_path, set_up()) {
             return Ok(false);
         }
         let answer = ask()?;
@@ -187,13 +199,9 @@ impl Offer {
         match answer {
             Answer::SetUp => {
                 mark_answered(settings_path);
-                self.forget_card();
                 tell(&install());
             }
-            Answer::NotNow => {
-                mark_answered(settings_path);
-                self.forget_card();
-            }
+            Answer::NotNow => mark_answered(settings_path),
             Answer::Open => open(),
             Answer::Unanswered => {}
         }
@@ -211,7 +219,7 @@ impl Offer {
         self.offer_with(
             settings_path,
             set_up,
-            || self.ask(),
+            || self.ask(&|| self.may_ask(settings_path, set_up())),
             install,
             open,
             |lines| {
@@ -226,8 +234,8 @@ impl Offer {
         use zbus::blocking::{Connection, connection::Builder};
         match &self.bus {
             Address::Session => Connection::session().map_err(text),
-            Address::Peer(a) => Builder::address(a.as_str())
-                .and_then(|b| b.p2p().build())
+            Address::Bus(a) => Builder::address(a.as_str())
+                .and_then(|b| b.build())
                 .map_err(text),
         }
     }
@@ -240,21 +248,26 @@ impl Offer {
         Ok((conn, proxy))
     }
 
-    /// Posts the card and waits until the user acts on it or it goes away. A card that expires moves to the
-    /// notification center, where its actions still arrive.
-    fn ask(&self) -> Result<Answer, String> {
+    /// Posts the card and waits until the user acts on it or it goes away. `may_ask` is asked again right
+    /// before the post. A card that expires moves to the notification center, where its actions still arrive.
+    /// Only signals from the daemon that took the post count, and a change of daemon ends the wait.
+    fn ask(&self, may_ask: &dyn Fn() -> bool) -> Result<Answer, String> {
         use std::collections::HashMap;
         use zbus::zvariant::Value;
-        let (_conn, proxy) = self.proxy()?;
+        let (conn, proxy) = self.proxy()?;
+        let owner = name_owner(&conn).map_err(text)?;
         // Subscribed before posting, so an instant answer is not missed.
         let signals = proxy.receive_all_signals().map_err(text)?;
+        if !may_ask() {
+            return Ok(Answer::Unanswered);
+        }
         let hints: HashMap<&str, Value> = HashMap::new();
         let id: u32 = proxy
             .call(
                 "Notify",
                 &(
                     "Astrograph",
-                    self.saved_card(),
+                    0u32,
                     "camera-photo-symbolic",
                     SUMMARY,
                     format!("Click to choose. {OFFER_UNDO}"),
@@ -264,42 +277,38 @@ impl Offer {
                 ),
             )
             .map_err(text)?;
-        *self.pending.lock().unwrap_or_else(|e| e.into_inner()) = Some(id);
-        self.save_card(id);
+        *self.pending.lock().unwrap_or_else(|e| e.into_inner()) = Some((id, owner.clone()));
+        self.count_ask();
         crate::log!("keys offer: asked");
-        for msg in signals {
-            let header = msg.header();
-            match header.member().map(|m| m.as_str()) {
-                Some("ActionInvoked") => {
-                    let Ok((nid, action)) = msg.body().deserialize::<(u32, String)>() else {
-                        continue;
-                    };
-                    if nid != id {
-                        continue;
-                    }
-                    return Ok(match action.as_str() {
+        let stop = Arc::new(AtomicBool::new(false));
+        let (tx, rx) = mpsc::channel();
+        forward_signals(signals, owner.clone(), tx.clone());
+        let watcher = watch_owner(conn, owner, stop.clone(), tx);
+        let mut answer = Answer::Unanswered;
+        for event in rx {
+            match event {
+                Event::Gone => break,
+                Event::Action(nid, action) if nid == id => {
+                    answer = match action.as_str() {
                         SET_UP => Answer::SetUp,
                         NOT_NOW => Answer::NotNow,
                         DEFAULT => Answer::Open,
                         _ => Answer::Unanswered,
-                    });
-                }
-                Some("NotificationClosed") => {
-                    let Ok((nid, reason)) = msg.body().deserialize::<(u32, u32)>() else {
-                        continue;
                     };
-                    if nid == id {
-                        return Ok(if reason == DISMISSED_BY_USER {
-                            Answer::NotNow
-                        } else {
-                            Answer::Unanswered
-                        });
+                    break;
+                }
+                Event::Closed(nid, reason) if nid == id => {
+                    if reason == DISMISSED_BY_USER {
+                        answer = Answer::NotNow;
                     }
+                    break;
                 }
                 _ => {}
             }
         }
-        Ok(Answer::Unanswered)
+        stop.store(true, Ordering::SeqCst);
+        let _ = watcher.join();
+        Ok(answer)
     }
 
     /// Shows a plain message with no buttons.
@@ -328,12 +337,80 @@ impl Offer {
     }
 }
 
-fn close(bus: &Address, id: u32) -> Result<(), String> {
+/// Closes card `id`, but only while `owner` still holds the service name: another daemon numbers its cards anew.
+fn close(bus: &Address, id: u32, owner: &str) -> Result<(), String> {
     let offer = Offer::new(bus.clone(), None);
-    let (_conn, proxy) = offer.proxy()?;
+    let (conn, proxy) = offer.proxy()?;
+    if name_owner(&conn).map_err(text)? != owner {
+        return Ok(());
+    }
     proxy
         .call::<_, _, ()>("CloseNotification", &(id,))
         .map_err(text)
+}
+
+enum Event {
+    Action(u32, String),
+    Closed(u32, u32),
+    /// The daemon that holds the card is gone or replaced.
+    Gone,
+}
+
+/// The unique bus name that currently owns the notification service.
+fn name_owner(conn: &zbus::blocking::Connection) -> zbus::Result<String> {
+    let bus = zbus::blocking::fdo::DBusProxy::new(conn)?;
+    let name = zbus::names::BusName::try_from(SERVICE)?;
+    Ok(bus.get_name_owner(name)?.to_string())
+}
+
+/// Passes the owner's card signals on as events. The thread ends at the next signal after the receiver is gone.
+fn forward_signals(
+    signals: zbus::blocking::proxy::SignalIterator<'static>,
+    owner: String,
+    tx: mpsc::Sender<Event>,
+) {
+    std::thread::spawn(move || {
+        for msg in signals {
+            let header = msg.header();
+            if header.sender().map(|s| s.as_str()) != Some(owner.as_str()) {
+                continue;
+            }
+            let event = match header.member().map(|m| m.as_str()) {
+                Some("ActionInvoked") => msg
+                    .body()
+                    .deserialize::<(u32, String)>()
+                    .map(|(id, a)| Event::Action(id, a)),
+                Some("NotificationClosed") => msg
+                    .body()
+                    .deserialize::<(u32, u32)>()
+                    .map(|(id, r)| Event::Closed(id, r)),
+                _ => continue,
+            };
+            if let Ok(event) = event
+                && tx.send(event).is_err()
+            {
+                return;
+            }
+        }
+    });
+}
+
+/// Reports `Gone` when the owner of the service name changes. Runs until `stop`.
+fn watch_owner(
+    conn: zbus::blocking::Connection,
+    owner: String,
+    stop: Arc<AtomicBool>,
+    tx: mpsc::Sender<Event>,
+) -> std::thread::JoinHandle<()> {
+    std::thread::spawn(move || {
+        while !stop.load(Ordering::SeqCst) {
+            if name_owner(&conn).ok().as_deref() != Some(owner.as_str()) {
+                let _ = tx.send(Event::Gone);
+                return;
+            }
+            std::thread::sleep(WATCH_EVERY);
+        }
+    })
 }
 
 /// A short word for the log. The error's own text can carry the bus address, which is a path.
@@ -366,6 +443,8 @@ pub fn offer_in_background(settings_path: PathBuf) {
     if std::env::var_os(NO_OFFER).is_some() {
         return;
     }
+    // Makes the service's offer, which removes a card file an older version left.
+    Offer::service();
     let Ok(setup) = keys::Setup::from_env() else {
         return;
     };

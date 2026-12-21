@@ -47,3 +47,10 @@ checks need a real session. Each line says what to do and what should happen.
     window covers it. With nothing focused (click the desktop background) nothing is saved and a notification says so.
 21. Shift+Print Screen and Alt+Print Screen keep working after `keys install` on a session where they were bound
     before: the report names them as taken, and `keys remove` gives them back unchanged.
+22. The keys offer, on a session where the keys are not set up (`cosmic-ext-astrograph keys status` shows nothing
+    bound) and `keys_offer_answered` is not in settings.ron: ten seconds after the service starts a notification asks
+    "Use Super+Shift+S and Print Screen for screenshots?". Click it: a selection opens with the Set up / Not now line,
+    and nothing is installed (`keys status` still shows nothing). Answer Set up there: the notification is gone.
+    Start again from a fresh state and close the notification with its X: the offer is never made again, in the
+    notification or in a selection. Let it expire instead: it is asked again at the next service start, and after the
+    third start that posted it, no more notifications (the selection line still asks).

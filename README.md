@@ -121,7 +121,7 @@ toolbar area asks the same with **Set up** and **Not now**. Closing the notifica
 counts as Not now; letting it expire does not. **Set up** does what
 `cosmic-ext-astrograph keys install` does; **Not now** never asks again. Answering in the
 selection removes the notification, and a selection that shows the line stops the notification.
-Nothing is asked when the keys are already set up.
+Letting it expire leaves the question open: it is posted again at the next service start, at most three starts in all. Nothing is asked when the keys are already set up.
 
 | Key | Runs |
 |---|---|

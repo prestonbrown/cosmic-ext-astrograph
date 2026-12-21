@@ -48,6 +48,15 @@ impl DBusNotifier {
         }
     }
 
+    /// A bus at `address`, for tests.
+    #[cfg(test)]
+    pub fn on_bus(address: &str) -> Self {
+        Self {
+            address: Some((address.to_owned(), false)),
+            in_flight: Arc::default(),
+        }
+    }
+
     /// A direct connection to one peer at `address` (no bus in between).
     pub fn peer(address: &str) -> Self {
         Self {
@@ -130,12 +139,12 @@ impl Notifier for Recorder {
     }
 }
 
-/// A notification daemon on a private peer-to-peer socket, for tests of the code that notifies. It records what it
-/// is sent and can send the signals a real daemon sends when the user acts on a card.
+/// A notification daemon on a private bus (`dbus-daemon`), for tests of the code that notifies. It owns
+/// `org.freedesktop.Notifications`, records what it is sent and sends the signals a real daemon sends when the
+/// user acts on a card.
 #[cfg(test)]
 pub(crate) mod fake {
     use super::*;
-    use std::os::unix::net::UnixListener;
     use std::sync::atomic::AtomicU32;
     use std::sync::mpsc::{self, Receiver, Sender};
 
@@ -196,46 +205,91 @@ pub(crate) mod fake {
         }
     }
 
+    /// The daemon process that owns the service name, and the connection that answers for it.
     pub struct Fake {
         pub address: String,
         pub posted: Receiver<Posted>,
         /// Ids the client asked to close.
         pub closed: Receiver<u32>,
-        conns: Arc<Mutex<Vec<zbus::blocking::Connection>>>,
+        conn: zbus::blocking::Connection,
+        bus: std::process::Child,
+        dir: tempfile::TempDir,
+    }
+
+    /// A daemon that no longer owns the service name but can still send signals.
+    pub struct Stale(zbus::blocking::Connection);
+
+    impl Stale {
+        pub fn action(&self, id: u32, key: &str) {
+            emit(&self.0, "ActionInvoked", &(id, key.to_owned()));
+        }
+    }
+
+    fn emit(
+        conn: &zbus::blocking::Connection,
+        member: &str,
+        body: &(u32, impl serde::Serialize + zbus::zvariant::Type),
+    ) {
+        conn.emit_signal(None::<&str>, PATH, SERVICE, member, body)
+            .unwrap();
+    }
+
+    fn own_name(address: &str) -> (zbus::blocking::Connection, Receiver<Posted>, Receiver<u32>) {
+        let (posted_tx, posted) = mpsc::channel();
+        let (closed_tx, closed) = mpsc::channel();
+        let shared = Arc::new(Shared {
+            posted: Mutex::new(posted_tx),
+            closed: Mutex::new(closed_tx),
+            next_id: AtomicU32::new(7),
+        });
+        let conn = Builder::address(address)
+            .unwrap()
+            .name(SERVICE)
+            .unwrap()
+            .serve_at(PATH, Daemon(shared))
+            .unwrap()
+            .build()
+            .unwrap();
+        (conn, posted, closed)
     }
 
     impl Fake {
-        pub fn start(dir: &std::path::Path) -> Fake {
-            let path = dir.join("bus");
-            let listener = UnixListener::bind(&path).unwrap();
-            let (posted_tx, posted) = mpsc::channel();
-            let (closed_tx, closed) = mpsc::channel();
-            let shared = Arc::new(Shared {
-                posted: Mutex::new(posted_tx),
-                closed: Mutex::new(closed_tx),
-                next_id: AtomicU32::new(7),
-            });
-            let conns: Arc<Mutex<Vec<zbus::blocking::Connection>>> = Arc::default();
-            let kept = conns.clone();
-            std::thread::spawn(move || {
-                for stream in listener.incoming() {
-                    let Ok(stream) = stream else { return };
-                    let conn = Builder::async_io_unix_stream(stream)
-                        .server(zbus::Guid::generate())
-                        .unwrap()
-                        .p2p()
-                        .serve_at(PATH, Daemon(shared.clone()))
-                        .unwrap()
-                        .build()
-                        .unwrap();
-                    kept.lock().unwrap().push(conn);
-                }
-            });
+        pub fn start() -> Fake {
+            use std::io::BufRead;
+            let dir = tempfile::tempdir().unwrap();
+            let conf = dir.path().join("bus.conf");
+            std::fs::write(
+                &conf,
+                format!(
+                    r#"<busconfig><type>session</type>
+<listen>unix:dir={}</listen><auth>EXTERNAL</auth>
+<policy context="default"><allow send_destination="*" eavesdrop="true"/>
+<allow eavesdrop="true"/><allow own="*"/></policy></busconfig>"#,
+                    dir.path().display()
+                ),
+            )
+            .unwrap();
+            let mut bus = std::process::Command::new("dbus-daemon")
+                .arg(format!("--config-file={}", conf.display()))
+                .args(["--nofork", "--print-address=1"])
+                .env_remove("DBUS_SESSION_BUS_ADDRESS")
+                .stdout(std::process::Stdio::piped())
+                .spawn()
+                .expect("dbus-daemon is installed");
+            let mut address = String::new();
+            std::io::BufReader::new(bus.stdout.take().unwrap())
+                .read_line(&mut address)
+                .unwrap();
+            let address = address.trim().to_owned();
+            assert!(!address.is_empty(), "dbus-daemon printed no address");
+            let (conn, posted, closed) = own_name(&address);
             Fake {
-                address: format!("unix:path={}", path.display()),
+                address,
                 posted,
                 closed,
-                conns,
+                conn,
+                bus,
+                dir,
             }
         }
 
@@ -245,20 +299,40 @@ pub(crate) mod fake {
                 .expect("a notification")
         }
 
-        fn emit(&self, member: &str, body: &(u32, impl serde::Serialize + zbus::zvariant::Type)) {
-            for conn in self.conns.lock().unwrap().iter() {
-                let _ = conn.emit_signal(None::<&str>, PATH, SERVICE, member, body);
-            }
-        }
-
         /// The user clicked a card or one of its buttons.
         pub fn action(&self, id: u32, key: &str) {
-            self.emit("ActionInvoked", &(id, key.to_owned()));
+            emit(&self.conn, "ActionInvoked", &(id, key.to_owned()));
         }
 
         /// The card went away for `reason` (1 expired, 2 dismissed by the user, 3 closed by a call, 4 undefined).
         pub fn closed_signal(&self, id: u32, reason: u32) {
-            self.emit("NotificationClosed", &(id, reason));
+            emit(&self.conn, "NotificationClosed", &(id, reason));
+        }
+
+        /// A program that does not own the service name sends an action for a card.
+        pub fn stranger_action(&self, id: u32, key: &str) {
+            let conn = Builder::address(self.address.as_str())
+                .unwrap()
+                .build()
+                .unwrap();
+            emit(&conn, "ActionInvoked", &(id, key.to_owned()));
+        }
+
+        /// The daemon restarts: a new one takes over the service name, with ids counting from the start.
+        pub fn replace_owner(&mut self) -> Stale {
+            self.conn.release_name(SERVICE).unwrap();
+            let (conn, posted, closed) = own_name(&self.address);
+            self.posted = posted;
+            self.closed = closed;
+            Stale(std::mem::replace(&mut self.conn, conn))
+        }
+    }
+
+    impl Drop for Fake {
+        fn drop(&mut self) {
+            let _ = self.bus.kill();
+            let _ = self.bus.wait();
+            let _ = &self.dir;
         }
     }
 }
@@ -271,9 +345,8 @@ mod tests {
 
     #[test]
     fn the_daemon_receives_the_summary_and_body() {
-        let dir = tempfile::tempdir().unwrap();
-        let fake = fake::Fake::start(dir.path());
-        DBusNotifier::peer(&fake.address).failure("Could not save", "The folder is full.");
+        let fake = fake::Fake::start();
+        DBusNotifier::on_bus(&fake.address).failure("Could not save", "The folder is full.");
         let got = fake.next_posted();
         assert_eq!(
             (got.app.as_str(), got.summary.as_str(), got.body.as_str()),
