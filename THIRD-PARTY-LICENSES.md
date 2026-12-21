@@ -76,7 +76,6 @@ These crates are kept in this repository with changes. Their license and copyrig
 | cosmic-config-derive | 1.0.0 | MPL-2.0 (from license text) | [4b89d4518bd1](#text-4b89d4518bd1) |
 | cosmic-freedesktop-icons | 0.4.0 | MIT | [c712d144d41e](#text-c712d144d41e) |
 | cosmic-protocols | 0.2.0 | GPL-3.0-only | - |
-| cosmic-protocols | 0.2.0 | MIT | - |
 | cosmic-settings-daemon | 0.1.0 | MPL-2.0 (from license text) | [7114813d37af](#text-7114813d37af) |
 | cosmic-text | 0.19.0 | MIT OR Apache-2.0 | [e07c56fea52c](#text-e07c56fea52c), [1c8b217734ab](#text-1c8b217734ab) |
 | cosmic-theme | 1.0.0 | MPL-2.0 (from license text) | [4b89d4518bd1](#text-4b89d4518bd1) |
