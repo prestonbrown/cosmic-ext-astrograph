@@ -150,7 +150,7 @@ fn a_crop_moves_the_area_with_it_and_an_area_outside_the_crop_reads_nothing() {
 }
 
 #[test]
-fn what_is_read_has_the_redactions_drawn_in_and_nothing_of_what_they_hide() {
+fn what_is_read_has_the_redactions_blanked_and_nothing_of_what_they_hide() {
     let mut s = session();
     s.doc.add(
         Shape::Redact {
@@ -176,10 +176,47 @@ fn what_is_read_has_the_redactions_drawn_in_and_nothing_of_what_they_hide() {
         let (ox, oy) = if pic.width == 200 { (0, 0) } else { (20, 20) };
         for y in 30..50 {
             for x in 40..80 {
-                assert_eq!(px(&pic, x - ox, y - oy), [1, 2, 3], "({x}, {y})");
+                assert_eq!(px(&pic, x - ox, y - oy), [255, 255, 255], "({x}, {y})");
             }
         }
         // Outside it the picture is as it was.
         assert_eq!(px(&pic, 39 - ox, 30 - oy), [39, 30, 7]);
+        assert_eq!(px(&pic, 80 - ox, 49 - oy), [80, 49, 7]);
+        assert_eq!(px(&pic, 60 - ox, 50 - oy), [60, 50, 7]);
+    }
+}
+
+#[test]
+fn a_redaction_with_fractional_edges_blanks_every_pixel_it_touches_and_follows_the_crop() {
+    let mut s = session();
+    s.doc.crop = Some(Rect {
+        x0: 10.0,
+        y0: 10.0,
+        x1: 150.0,
+        y1: 90.0,
+    });
+    s.doc.add(
+        Shape::Redact {
+            a: Pt::new(40.5, 30.5),
+            b: Pt::new(60.2, 40.2),
+        },
+        Style::default(),
+    );
+    let pic = s.render_job().text_picture(None).unwrap();
+    // The box covers picture pixels x 40..61, y 30..41; the crop starts at (10, 10).
+    for (x, y, blank) in [
+        (40, 30, true),
+        (60, 40, true),
+        (39, 30, false),
+        (61, 35, false),
+        (50, 41, false),
+        (50, 29, false),
+    ] {
+        let want = if blank {
+            [255, 255, 255]
+        } else {
+            [x as u8, y as u8, 7]
+        };
+        assert_eq!(px(&pic, x - 10, y - 10), want, "({x}, {y})");
     }
 }

@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 use super::Session;
 use crate::editor::history::History;
 use crate::editor::io::{self, FileStamp, Format, Picture, SaveError};
-use crate::editor::marks::{Doc, Rect};
+use crate::editor::marks::{Doc, Rect, Shape};
 use crate::editor::render;
 use crate::overlay::text::Text;
 
@@ -37,13 +37,26 @@ impl RenderJob {
     }
 
     /// The pixels to read text from: the result with every mark and redaction drawn in, or the part of it inside
-    /// `area` (in the opened picture's pixels). `None` when the area lies outside the result.
+    /// `area` (in the opened picture's pixels). Redacted places are white: the program finds nothing there and
+    /// does not mistake the bars for characters. `None` when the area lies outside the result.
     pub fn text_picture(&self, area: Option<Rect>) -> Option<Picture> {
-        let out = self.export();
+        let mut out = self.export();
+        let (cx, cy, cw, ch) = render::crop_pixels(&self.doc, self.pic.width, self.pic.height);
+        for mark in &self.doc.marks {
+            if let Shape::Redact { a, b } = &mark.shape {
+                let (x0, y0, x1, y1) = Rect::from_corners(*a, *b).pixels_covering();
+                blank(
+                    &mut out,
+                    x0 - cx as i32,
+                    y0 - cy as i32,
+                    x1 - cx as i32,
+                    y1 - cy as i32,
+                );
+            }
+        }
         let Some(area) = area else {
             return Some(out);
         };
-        let (cx, cy, cw, ch) = render::crop_pixels(&self.doc, self.pic.width, self.pic.height);
         let inside = Rect {
             x0: area.x0.round() - cx as f32,
             y0: area.y0.round() - cy as f32,
@@ -64,6 +77,18 @@ impl RenderJob {
         let mut out = self.export();
         out.format = Format::Png;
         io::encode(&out)
+    }
+}
+
+/// Makes the whole-pixel box [x0, x1) x [y0, y1) of `pic`, limited to it, white.
+fn blank(pic: &mut Picture, x0: i32, y0: i32, x1: i32, y1: i32) {
+    let c = usize::from(pic.channels);
+    let (w, h) = (pic.width as i32, pic.height as i32);
+    for y in y0.max(0)..y1.min(h) {
+        for x in x0.max(0)..x1.min(w) {
+            let at = (y as usize * pic.width as usize + x as usize) * c;
+            pic.data[at..at + c].fill(255);
+        }
     }
 }
 
