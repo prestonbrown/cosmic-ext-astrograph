@@ -315,13 +315,13 @@ mod tests {
     #[test]
     fn only_copies_the_user_made_are_remembered_and_the_list_is_bounded() {
         let mut copies = Vec::new();
-        remember_copy(&mut copies, Some(4), false);
-        remember_copy(&mut copies, Some(4), false);
+        remember_copy(&mut copies, Some(4), true);
+        remember_copy(&mut copies, Some(4), true);
         remember_copy(&mut copies, Some(5), false);
-        remember_copy(&mut copies, None, false);
+        remember_copy(&mut copies, None, true);
         assert_eq!(copies, [4]);
         for d in 100..130 {
-            remember_copy(&mut copies, Some(d), false);
+            remember_copy(&mut copies, Some(d), true);
         }
         assert_eq!(copies.len(), 16);
         assert_eq!(*copies.last().unwrap(), 129);
