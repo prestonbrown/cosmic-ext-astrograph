@@ -25,6 +25,8 @@ pub struct Scratch {
     pub started: Vec<i32>,
     /// Extra variables for the service and its clients.
     pub extra: Vec<(&'static str, String)>,
+    /// A search path for the service alone; the commands that look at it keep the normal one.
+    pub service_path: Option<String>,
 }
 
 impl Scratch {
@@ -51,6 +53,7 @@ impl Scratch {
             bus: var("DBUS_SESSION_BUS_ADDRESS"),
             started: Vec::new(),
             extra: Vec::new(),
+            service_path: None,
         }
     }
 
@@ -89,8 +92,11 @@ impl Scratch {
     }
 
     pub fn serve(&mut self) -> Child {
-        let child = self
-            .command(BIN, &["serve"])
+        let mut command = self.command(BIN, &["serve"]);
+        if let Some(path) = &self.service_path {
+            command.env("PATH", path);
+        }
+        let child = command
             .stdout(Stdio::null())
             .stderr(Stdio::null())
             .spawn()
@@ -149,6 +155,22 @@ impl Scratch {
             .command(
                 "timeout",
                 &["10", "wl-paste", "--no-newline", "--type", "image/png"],
+            )
+            .output()
+            .unwrap();
+        out.status.success().then_some(out.stdout)
+    }
+}
+
+impl Scratch {
+    /// The clipboard's plain text as another client sees it, or `None` when it offers none. Not every test
+    /// binary that shares this file reads text.
+    #[allow(dead_code)]
+    pub fn paste_text(&self) -> Option<Vec<u8>> {
+        let out = self
+            .command(
+                "timeout",
+                &["10", "wl-paste", "--no-newline", "--type", "text/plain"],
             )
             .output()
             .unwrap();

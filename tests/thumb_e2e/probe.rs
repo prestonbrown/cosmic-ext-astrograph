@@ -60,6 +60,9 @@ pub struct Seen {
 /// Milliseconds the window waits after a drop before it asks for the data.
 pub static DROP_DELAY: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
+/// Lines of text the next window draws in black on a white band over the gradient, for the tests that read text.
+pub static TEXT: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
 pub struct Probe {
     seen: Arc<Mutex<Seen>>,
     stop: Arc<AtomicBool>,
@@ -213,6 +216,31 @@ impl St {
         for (i, px) in bytes.chunks_exact_mut(4).enumerate() {
             let [r, g, b] = pixel((i % w as usize) as u32, (i / w as usize) as u32);
             px.copy_from_slice(&[b, g, r, 0]);
+        }
+        let lines = TEXT.lock().unwrap().clone();
+        if !lines.is_empty() {
+            let font = cosmic_ext_astrograph::overlay::text::Text::load(None).expect("a font");
+            let mut canvas =
+                cosmic_ext_astrograph::overlay::canvas::Canvas::new(bytes, w as usize, h as usize);
+            let band =
+                |canvas: &mut cosmic_ext_astrograph::overlay::canvas::Canvas, y0: i32, y1: i32| {
+                    for y in y0..y1 {
+                        for x in 100..1100 {
+                            canvas.plot(x, y, [255, 255, 255, 255], 1.0);
+                        }
+                    }
+                };
+            band(&mut canvas, 100, 100 + 90 * lines.len() as i32);
+            for (i, line) in lines.iter().enumerate() {
+                font.paint(
+                    &mut canvas,
+                    120.0,
+                    170.0 + 90.0 * i as f32,
+                    line,
+                    48.0,
+                    [0, 0, 0, 255],
+                );
+            }
         }
         unsafe { libc::munmap(map, len) };
         let pool = self

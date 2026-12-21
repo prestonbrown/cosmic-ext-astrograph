@@ -15,10 +15,12 @@ pub enum Tool {
     Step,
     Redact,
     Crop,
+    /// Drag an area to read its text.
+    Grab,
 }
 
 impl Tool {
-    pub const ALL: [Tool; 11] = [
+    pub const ALL: [Tool; 12] = [
         Tool::Select,
         Tool::Arrow,
         Tool::Line,
@@ -30,6 +32,7 @@ impl Tool {
         Tool::Step,
         Tool::Redact,
         Tool::Crop,
+        Tool::Grab,
     ];
 
     pub fn key(self) -> char {
@@ -45,6 +48,7 @@ impl Tool {
             Tool::Step => 'n',
             Tool::Redact => 'b',
             Tool::Crop => 'c',
+            Tool::Grab => 'g',
         }
     }
 
@@ -83,6 +87,8 @@ pub enum Cmd {
     Undo,
     Redo,
     Copy,
+    /// Read the text in the whole picture and copy it.
+    CopyText,
     Save,
     SaveAs,
     DeleteSelected,
@@ -116,6 +122,7 @@ pub fn route(editing_text: bool, mods: Mods, key: Key) -> Vec<Cmd> {
         return match key {
             Key::Char { letter: 'z', .. } if mods.ctrl && !mods.shift => vec![CancelText],
             Key::Char { letter: 'z', .. } if mods.ctrl => vec![],
+            Key::Char { letter: 'c', .. } if mods.ctrl && mods.shift => vec![FinishText, CopyText],
             Key::Char { letter: 'c', .. } if mods.ctrl => vec![FinishText, Copy],
             Key::Char { letter: 's', .. } if mods.ctrl && mods.shift => vec![FinishText, SaveAs],
             Key::Char { letter: 's', .. } if mods.ctrl => vec![FinishText, Save],
@@ -135,6 +142,7 @@ pub fn route(editing_text: bool, mods: Mods, key: Key) -> Vec<Cmd> {
         Key::Char { letter: 'z', .. } if mods.ctrl && mods.shift => vec![Redo],
         Key::Char { letter: 'z', .. } if mods.ctrl => vec![Undo],
         Key::Char { letter: 'y', .. } if mods.ctrl => vec![Redo],
+        Key::Char { letter: 'c', .. } if mods.ctrl && mods.shift => vec![CopyText],
         Key::Char { letter: 'c', .. } if mods.ctrl => vec![Copy],
         Key::Char { letter: 's', .. } if mods.ctrl && mods.shift => vec![SaveAs],
         Key::Char { letter: 's', .. } if mods.ctrl => vec![Save],
@@ -173,7 +181,7 @@ mod tests {
     #[test]
     fn every_tool_has_its_own_key_from_the_design() {
         let keys: String = Tool::ALL.iter().map(|t| t.key()).collect();
-        assert_eq!(keys, "salrephtnbc");
+        assert_eq!(keys, "salrephtnbcg");
         assert_eq!(route(false, NONE, ch('b')), vec![Cmd::Tool(Tool::Redact)]);
         assert_eq!(route(false, NONE, ch('n')), vec![Cmd::Tool(Tool::Step)]);
     }
@@ -193,6 +201,15 @@ mod tests {
             vec![Cmd::Redo]
         );
         assert_eq!(route(false, CTRL, ch('c')), vec![Cmd::Copy]);
+        let ctrl_shift = Mods {
+            shift: true,
+            ..CTRL
+        };
+        assert_eq!(route(false, ctrl_shift, ch('c')), vec![Cmd::CopyText]);
+        assert_eq!(
+            route(true, ctrl_shift, ch('c')),
+            vec![Cmd::FinishText, Cmd::CopyText]
+        );
         assert_eq!(route(false, CTRL, ch('s')), vec![Cmd::Save]);
         assert_eq!(
             route(

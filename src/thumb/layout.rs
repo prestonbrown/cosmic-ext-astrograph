@@ -34,22 +34,22 @@ pub fn card_rect(slot: usize) -> Rect {
     )
 }
 
-/// `count` equal buttons in a row along the bottom of `card`.
-pub fn button_rects(card: Rect, count: usize) -> Vec<Rect> {
-    if count == 0 {
+/// One button per weight in a row along the bottom of `card`; each is as wide as its share of the weights.
+pub fn button_rects(card: Rect, weights: &[u32]) -> Vec<Rect> {
+    let total = f64::from(weights.iter().sum::<u32>());
+    if weights.is_empty() || total == 0.0 {
         return Vec::new();
     }
-    let n = count as f64;
-    let w = (card.w - 2.0 * BUTTON_PAD - (n - 1.0) * BUTTON_GAP) / n;
+    let room = card.w - 2.0 * BUTTON_PAD - (weights.len() - 1) as f64 * BUTTON_GAP;
     let y = card.bottom() - BUTTON_PAD - BUTTON_H;
-    (0..count)
-        .map(|i| {
-            Rect::new(
-                card.x + BUTTON_PAD + i as f64 * (w + BUTTON_GAP),
-                y,
-                w,
-                BUTTON_H,
-            )
+    let mut x = card.x + BUTTON_PAD;
+    weights
+        .iter()
+        .map(|&weight| {
+            let w = room * f64::from(weight) / total;
+            let r = Rect::new(x, y, w, BUTTON_H);
+            x += w + BUTTON_GAP;
+            r
         })
         .collect()
 }
@@ -120,9 +120,9 @@ mod tests {
     }
 
     #[test]
-    fn three_buttons_share_the_card_width_inside_its_padding() {
+    fn buttons_share_the_card_width_by_weight_inside_its_padding() {
         let card = Rect::new(0.0, 0.0, 220.0, 140.0);
-        let b = button_rects(card, 3);
+        let b = button_rects(card, &[1, 1, 1]);
         // (220 - 16 - 12) / 3 = 64
         assert_eq!(b.len(), 3);
         assert_eq!((b[0].x, b[0].w), (8.0, 64.0));
@@ -130,7 +130,14 @@ mod tests {
         assert_eq!(b[2].x, 148.0);
         assert_eq!(b[2].right(), 212.0);
         assert_eq!((b[0].y, b[0].h), (104.0, 28.0));
-        assert!(button_rects(card, 0).is_empty());
+        assert!(button_rects(card, &[]).is_empty());
+        // (220 - 16 - 12) = 192 shared 1 : 2 : 3 is 32, 64, 96.
+        let w = button_rects(card, &[1, 2, 3]);
+        assert_eq!(
+            w.iter().map(|r| (r.x, r.w)).collect::<Vec<_>>(),
+            [(8.0, 32.0), (46.0, 64.0), (116.0, 96.0)]
+        );
+        assert_eq!(w[2].right(), 212.0);
     }
 
     #[test]

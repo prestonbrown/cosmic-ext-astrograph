@@ -40,7 +40,7 @@ fn relevant(s: &Session) -> Relevant {
     let is = |t: Tool| tool == t;
     let sel = |f: fn(&Shape) -> bool| shape.as_ref().is_some_and(f);
     Relevant {
-        color: !is(Tool::Crop) && !is(Tool::Select) || shape.is_some(),
+        color: !is(Tool::Crop) && !is(Tool::Grab) && !is(Tool::Select) || shape.is_some(),
         thickness: is(Tool::Arrow)
             || is(Tool::Line)
             || is(Tool::Rect)
@@ -239,6 +239,11 @@ fn toolbar<'a>(app: &'a App, s: &'a Session) -> Element<'a, Message> {
                 .into(),
             "Copy  (Ctrl+C)",
             Some(Message::Copy),
+        ))
+        .push(named(
+            icons::copy_text(),
+            "Copy text from the picture  (Ctrl+Shift+C)",
+            Some(Message::CopyText),
         ))
         .push(named(icons::save(), "Save  (Ctrl+S)", Some(Message::Save)))
         .push(named(

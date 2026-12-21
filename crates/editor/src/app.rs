@@ -17,8 +17,9 @@ use cosmic_ext_astrograph::editor::handover::{
 use cosmic_ext_astrograph::editor::io;
 use cosmic_ext_astrograph::editor::io::SaveError;
 use cosmic_ext_astrograph::editor::keys::{Cmd, Key, Mods, Tool};
-use cosmic_ext_astrograph::editor::marks::{Color, RedactStyle};
+use cosmic_ext_astrograph::editor::marks::{Color, Rect, RedactStyle};
 use cosmic_ext_astrograph::editor::notes::save_note;
+use cosmic_ext_astrograph::editor::reading::{Finish, Reading};
 use cosmic_ext_astrograph::editor::session::{SaveDone, Session};
 use cosmic_ext_astrograph::editor::textedit::Motion;
 use cosmic_ext_astrograph::editor::thumbnails;
@@ -31,6 +32,8 @@ use crate::surface::{Input, Surface, redraw_summary};
 pub const APP_ID: &str = "io.github.prestonbrown.cosmic-ext-astrograph.editor";
 /// Below this window width the style controls move into a popover.
 pub const NARROW: f32 = 700.0;
+/// What a read that the document outran says.
+const STALE_READ: &str = "The picture changed while its text was being read, so nothing was copied. Copy the text again.";
 
 #[derive(Clone, Debug)]
 pub enum Message {
@@ -49,6 +52,12 @@ pub enum Message {
     Undo,
     Redo,
     Copy,
+    /// Read the text in the whole picture and copy it.
+    CopyText,
+    /// The read with this number finished: copied, or the sentence that says why not.
+    TextRead(u32, Result<String, String>),
+    /// The text read was handed to the clipboard.
+    TextHanded(Result<Report, String>),
     Save,
     SaveAsOpen,
     SaveAsText(String),
@@ -140,6 +149,9 @@ pub struct App {
     opened: Option<u64>,
     /// Digests of copies this editor made while the picture had no redaction.
     copies: Vec<u64>,
+    /// The running text read: its number, and the flag that cancels it.
+    reading: Option<Reading>,
+    reads_started: u32,
     pub narrow: bool,
     pub style_open: bool,
     /// ASTROGRAPH_EDITOR_TRACE is set: log pointer input (positions only).
@@ -160,7 +172,7 @@ pub fn run(file: PathBuf) -> i32 {
     }
 }
 
-fn stamp() -> String {
+pub fn stamp() -> String {
     chrono::Local::now()
         .format("%Y-%m-%d %H:%M:%S%.3f")
         .to_string()
@@ -229,7 +241,105 @@ impl App {
         }
     }
 
-    fn quit(&self) -> Task<Message> {
+    /// Reads the text in the result, or in `area` of it, on a worker thread. A read already running is canceled.
+    fn text_task(&mut self, area: Option<Rect>) -> Task<Message> {
+        self.cancel_reading();
+        let Some(s) = &self.session else {
+            return Task::none();
+        };
+        let job = s.render_job();
+        self.reads_started += 1;
+        let number = self.reads_started;
+        let reading = Reading::start(number, &s.doc);
+        let cancel = reading.cancel_flag();
+        self.reading = Some(reading);
+        self.banner_with("Reading the text...", false, false);
+        cosmic::task::future(async move {
+            let result =
+                tokio::task::spawn_blocking(move || crate::text::read(&job, area, &cancel))
+                    .await
+                    .map_err(|e| e.to_string())
+                    .and_then(|r| r);
+            Message::TextRead(number, result)
+        })
+    }
+
+    fn cancel_reading(&mut self) {
+        if let Some(r) = self.reading.take() {
+            r.cancel();
+        }
+    }
+
+    /// Cancels the read when the document is no longer the one it started on.
+    fn drop_stale_reading(&mut self) {
+        let (Some(r), Some(s)) = (&self.reading, &self.session) else {
+            return;
+        };
+        if r.cancel_if_changed(&s.doc) {
+            self.reading = None;
+            self.banner(STALE_READ, true);
+        }
+    }
+
+    /// A read finished: its text is copied only if the document is still the one it was read from.
+    fn text_read(&mut self, number: u32, result: Result<String, String>) -> Task<Message> {
+        let (Some(r), Some(s)) = (&self.reading, &self.session) else {
+            return Task::none();
+        };
+        match r.finish(number, &s.doc) {
+            Finish::Ignore => Task::none(),
+            Finish::Stale => {
+                self.reading = None;
+                self.banner(STALE_READ, true);
+                Task::none()
+            }
+            Finish::Copy => {
+                self.reading = None;
+                if let Some(s) = &mut self.session {
+                    s.grab = None;
+                }
+                match result {
+                    Ok(text) => cosmic::task::future(async move {
+                        let result = tokio::task::spawn_blocking(move || {
+                            crate::holders::hand_over_text_within_limit(text, true)
+                        })
+                        .await
+                        .map_err(|e| e.to_string())
+                        .and_then(|r| r);
+                        Message::TextHanded(result)
+                    }),
+                    Err(e) => {
+                        self.banner(e, true);
+                        Task::none()
+                    }
+                }
+            }
+        }
+    }
+
+    fn text_handed(&mut self, result: Result<Report, String>) {
+        let placed = match &result {
+            Ok(report) => {
+                for f in &report.failures {
+                    eprintln!("{} clipboard: {f}", stamp());
+                }
+                matches!(report.placed, Placed::Service | Placed::Local)
+            }
+            Err(e) => {
+                eprintln!("{} clipboard hand-over failed: {e}", stamp());
+                false
+            }
+        };
+        if placed && let Ok(report) = &result {
+            remember_copy(&mut self.copies, report.digest, true);
+            self.banner_with("Text copied.", false, false);
+        } else {
+            self.banner("The text could not be copied to the clipboard.", true);
+        }
+    }
+
+    fn quit(&mut self) -> Task<Message> {
+        self.cancel_reading();
         if std::env::var_os("ASTROGRAPH_EDITOR_PERF").is_some()
             && let Some((n, p50, p95, max)) = redraw_summary()
         {
@@ -299,6 +409,8 @@ impl App {
         if self.saving {
             return Task::none();
         }
+        // A read still running would put its text over the saved picture.
+        self.cancel_reading();
         let Some(s) = &mut self.session else {
             return Task::none();
         };
@@ -434,7 +546,11 @@ impl App {
 
     fn cmd(&mut self, cmd: Cmd) -> Task<Message> {
         match cmd {
-            Cmd::Copy => self.copy_task(),
+            Cmd::Copy => {
+                self.cancel_reading();
+                self.copy_task()
+            }
+            Cmd::CopyText => self.text_task(None),
             Cmd::Paste => {
                 cosmic::iced::clipboard::read().map(|t| cosmic::Action::App(Message::Pasted(t)))
             }
@@ -568,6 +684,8 @@ impl Application for App {
             saving_redaction: false,
             saving_to: None,
             copies: Vec::new(),
+            reading: None,
+            reads_started: 0,
             opened: std::fs::read(&flags.file).ok().map(|b| io::digest(&b)),
             narrow: false,
             style_open: false,
@@ -615,6 +733,8 @@ impl Application for App {
                 | Message::Mods(_)
                 | Message::WindowScale(_)
                 | Message::Handed(..)
+                | Message::TextRead(..)
+                | Message::TextHanded(..)
                 | Message::DismissBanner
                 | Message::Input(Input::Resized(_))
         );
@@ -640,6 +760,9 @@ impl Application for App {
                         Input::Move(p) => s.motion(p.x, p.y, m),
                         Input::Release(p, b) => s.release_button(p.x, p.y, m, b),
                         Input::Wheel(p, lines) => s.wheel(p.x, p.y, lines),
+                    }
+                    if let Some(area) = s.take_text_request() {
+                        task = self.text_task(Some(area));
                     }
                 }
             }
@@ -679,6 +802,9 @@ impl Application for App {
                 }
             }
             Message::Copy => task = self.cmd(Cmd::Copy),
+            Message::CopyText => task = self.cmd(Cmd::CopyText),
+            Message::TextRead(number, result) => task = self.text_read(number, result),
+            Message::TextHanded(result) => self.text_handed(result),
             Message::Save => task = self.cmd(Cmd::Save),
             Message::SaveAsOpen => task = self.cmd(Cmd::SaveAs),
             Message::SaveAsText(t) => self.dialog = Some(Dialog::SaveAs(t)),
@@ -732,6 +858,7 @@ impl Application for App {
             Message::DismissBanner => self.banner = None,
             Message::ToggleStyle => self.style_open = !self.style_open,
         }
+        self.drop_stale_reading();
         self.refresh();
         task
     }

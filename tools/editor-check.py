@@ -4,7 +4,8 @@ and compares the saved file's pixels with hand-written expectations.
 usage: editor-check.py EDITOR_BINARY WORKDIR SHOTDIR [scenario ...]
 Scenarios: marks (draw, select, move, delete, undo, redact, crop, save, reopen), close (the unsaved-marks prompt),
 narrow (600 px wide, light and dark), perf (pointer event to redraw on a 5120x2160 picture), text, scale,
-safety (save notes, Save as onto an existing file, the clipboard after Close with Save).
+safety (save notes, Save as onto an existing file, the clipboard after Close with Save),
+ocr (Copy text: whole picture, a dragged area, redactions never read, no Tesseract, closing mid-read).
 """
 import importlib.util
 import os
@@ -18,7 +19,7 @@ import time
 import zlib
 
 BIN, WORK, SHOTS = sys.argv[1], sys.argv[2], sys.argv[3]
-SCENARIOS = sys.argv[4:] or ["marks", "close", "narrow", "perf", "scale", "text", "safety"]
+SCENARIOS = sys.argv[4:] or ["marks", "close", "narrow", "perf", "scale", "text", "safety", "ocr"]
 HERE = os.path.dirname(os.path.abspath(__file__))
 NAME = os.environ.get("VDESK_NAME", "astroedit")
 RUN = f"/run/user/{os.getuid()}/vdesk-{NAME}"
@@ -114,7 +115,7 @@ class Rig:
             shutil.copy(f"{RUN}/run.log", os.path.join(WORK, "run.log"))
         sh("vdesk", "stop", check=False)
 
-    def launch(self, path, dark=True, perf=False, binary=None, opens=True):
+    def launch(self, path, dark=True, perf=False, binary=None, opens=True, env_extra=()):
         cfg = os.path.join(WORK, "config-dark" if dark else "config-light")
         mode = os.path.join(cfg, "cosmic", "com.system76.CosmicTheme.Mode", "v1")
         os.makedirs(mode, exist_ok=True)
@@ -127,6 +128,7 @@ class Rig:
                "ASTROGRAPH_EDITOR_TRACE=1"]
         if perf:
             env.append("ASTROGRAPH_EDITOR_PERF=1")
+        env += list(env_extra)
         self.mark = os.path.getsize(f"{RUN}/run.log") if os.path.exists(f"{RUN}/run.log") else 0
         out = sh("vdesk", "run", *env, binary or BIN, path).stdout
         self.pid = int(re.search(r"started pid (\d+)", out)[1])
@@ -176,6 +178,13 @@ class Rig:
         m = re.findall(r"Move\(Point \{ x: ([\d.]+), y: ([\d.]+) \}\)", self.log())
         x, y = float(m[-1][0]), float(m[-1][1])
         self.origin = (310 - x, 320 - y)
+
+    def recalibrate(self):
+        """Calibrates again after the banner appeared or went: it moves the picture area."""
+        time.sleep(0.5)
+        m = re.findall(r"Resized\(Size \{ width: ([\d.]+), height: ([\d.]+) \}\)", self.log())
+        self.surface = (float(m[-1][0]), float(m[-1][1]))
+        self.calibrate()
 
     def to_screen(self, p, pic):
         sw, sh_ = self.surface
@@ -593,6 +602,130 @@ def scenario_safety():
         r.send(f"move {bx} {by}", "down", "up", settle=2.0)
         text = subprocess.run(["vdesk", "sh", "timeout", "5", "wl-paste", "--no-newline"], capture_output=True).stdout
         check(text == b"other", f"a clipboard with other content is left alone ({text!r})")
+    finally:
+        rig.stop()
+
+
+def vdesk_paste_words():
+    """The clipboard's text as another client sees it, as words one space apart; None when it offers none."""
+    r = subprocess.run(["vdesk", "sh", "timeout", "5", "wl-paste", "--no-newline", "--type", "text/plain"],
+                       capture_output=True)
+    return " ".join(r.stdout.decode(errors="replace").split()) if r.returncode == 0 else None
+
+
+def wait_words(want, timeout=40):
+    end = time.time() + timeout
+    got = None
+    while time.time() < end:
+        got = vdesk_paste_words()
+        if got == want:
+            return True, got
+        time.sleep(0.4)
+    return False, got
+
+
+def scenario_ocr():
+    print("== ocr", flush=True)
+    pic = (900, 330)
+    d = os.path.join(WORK, "ocr")
+    shutil.rmtree(d, ignore_errors=True)
+    os.makedirs(d)
+    path = os.path.join(d, "a.png")
+    shutil.copy(os.path.join(HERE, "ocr-fixture.png"), path)
+    rig = Rig((1200, 800))
+    try:
+        r = rig
+        # Whole picture, by the shortcut.
+        r.launch(path)
+        r.send("chord ctrl+shift+c", settle=0.5)
+        ok, got = wait_words("Quarterly report 2026 Account TOPSECRET Totals are final")
+        check(ok, f"Ctrl+Shift+C copies every line of the picture ({got!r})")
+        r.shot("ocr-whole.png")
+        # A dragged area: only the first line.
+        r.recalibrate()
+        r.send("key g"); r.drag((20, 15), (880, 105), pic)
+        r.shot("ocr-area.png")
+        ok, got = wait_words("Quarterly report 2026")
+        check(ok, f"a dragged area copies only its text ({got!r})")
+        # A redaction: its words are never read, whole picture or area.
+        r.recalibrate()
+        r.send("key b"); r.drag((222, 120), (520, 175), pic)
+        r.send("chord ctrl+shift+c", settle=0.5)
+        ok, got = wait_words("Quarterly report 2026 Account Totals are final")
+        check(ok, f"a redacted word is not copied ({got!r})")
+        r.shot("ocr-redacted.png")
+        r.recalibrate()
+        r.send("key g"); r.drag((225, 118), (700, 190), pic)
+        time.sleep(4)
+        check(r.wait_log("text: NoText", timeout=30), "an area that is only a redaction finds no text")
+        check(vdesk_paste_words() == "Quarterly report 2026 Account Totals are final",
+              "the clipboard keeps the earlier text when nothing was found")
+        r.shot("ocr-no-text.png")
+        r.close_editor()
+
+        # No Tesseract: the editor says so and copies nothing.
+        empty = os.path.join(d, "empty")
+        os.makedirs(empty)
+        sh("vdesk", "sh", "sh", "-c", "printf other | wl-copy --type text/plain > /dev/null 2>&1")
+        r.launch(path, env_extra=[f"PATH={empty}"])
+        r.send("chord ctrl+shift+c", settle=0.5)
+        check(r.wait_log("text: Missing", timeout=20), "without Tesseract the read ends as missing")
+        time.sleep(0.5)
+        r.shot("ocr-missing.png")
+        check(vdesk_paste_words() == "other", "nothing is copied without Tesseract")
+        r.close_editor()
+
+        # A redaction drawn while a read runs: the late text must not reach the clipboard.
+        late = os.path.join(d, "late")
+        os.makedirs(late)
+        with open(os.path.join(late, "tesseract"), "w") as f:
+            f.write("#!/bin/sh\ncat > /dev/null\nsleep 5\necho 'Account TOPSECRET'\n")
+        os.chmod(os.path.join(late, "tesseract"), 0o755)
+        sh("vdesk", "sh", "sh", "-c", "printf other | wl-copy --type text/plain > /dev/null 2>&1")
+        r.launch(path, env_extra=[f"PATH={late}:/usr/bin:/bin"])
+        r.send("chord ctrl+shift+c", settle=0.5)
+        r.recalibrate()
+        r.send("key b"); r.drag((222, 120), (520, 175), pic)
+        time.sleep(8)
+        check(vdesk_paste_words() == "other", f"a read that a redaction outran copies nothing ({vdesk_paste_words()!r})")
+        r.shot("ocr-outrun.png")
+        r.close_editor()
+
+        # Text copied before a redaction is cleared from the clipboard when the redaction is saved.
+        shutil.copy(os.path.join(HERE, "ocr-fixture.png"), path)
+        r.launch(path)
+        r.send("chord ctrl+shift+c", settle=0.5)
+        ok, got = wait_words("Quarterly report 2026 Account TOPSECRET Totals are final")
+        check(ok, "the text is on the clipboard before the redaction")
+        r.recalibrate()
+        r.send("key b"); r.drag((222, 120), (520, 175), pic)
+        r.send("chord ctrl+q", settle=0.6)
+        bx, by = CLOSE_BUTTONS["save"]
+        r.send(f"move {bx} {by}", "down", "up", settle=2.0)
+        check(not r.running(), "Save closes the window")
+        check(vdesk_paste_words() is None, f"the copied text is gone from the clipboard ({vdesk_paste_words()!r})")
+
+        # Closing the window mid-read leaves no Tesseract running.
+        fake = os.path.join(d, "fake")
+        os.makedirs(fake)
+        pidfile = os.path.join(d, "pid")
+        with open(os.path.join(fake, "tesseract"), "w") as f:
+            f.write(f"#!/bin/sh\necho $$ > '{pidfile}'\ncat > /dev/null\nexec sleep 120\n")
+        os.chmod(os.path.join(fake, "tesseract"), 0o755)
+        r.launch(path, env_extra=[f"PATH={fake}:/usr/bin:/bin"])
+        r.send("chord ctrl+shift+c", settle=0.5)
+        end = time.time() + 20
+        while not os.path.exists(pidfile) and time.time() < end:
+            time.sleep(0.2)
+        check(os.path.exists(pidfile), "a slow read is under way")
+        pid = int(open(pidfile).read()) if os.path.exists(pidfile) else 0
+        r.shot("ocr-reading.png")
+        r.close_editor()
+        time.sleep(1.0)
+        alive = pid and os.path.exists(f"/proc/{pid}") and open(f"/proc/{pid}/stat").read().rsplit(")", 1)[1].split()[0] != "Z"
+        check(pid and not alive, "closing the window stops the read")
+        if alive:
+            os.kill(pid, 9)
     finally:
         rig.stop()
 

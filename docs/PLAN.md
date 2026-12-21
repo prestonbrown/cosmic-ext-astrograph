@@ -36,7 +36,7 @@ The thumbnail thread starts at the first card and ends when no card or pin is le
 ## M3: editor
 
 Done when `cosmic-ext-astrograph edit FILE` opens a picture, every tool draws, and Save writes flattened pixels over
-the original. Copy text and Pin are later items.
+the original.
 
 | Item | Contents | State |
 |---|---|---|
@@ -48,6 +48,7 @@ the original. Copy text and Pin are later items.
 | 3g Polish | text editing (`editor/textedit`), per-tool styles sized from the picture, device-pixel canvas, fit margin, JPEG orientation | done |
 | 3h Review fixes | safe saving (links, read-only, changed file, no silent replace, other formats to a new name), whole-pixel redaction, drag and undo fixes, save as a worker-thread job, clipboard emptied on Close with Save | done |
 | 3f Check | `tools/editor-check.sh`: marks, close prompt, errors, 600 and 1200 px, light and dark, pointer-to-redraw timing in vdesk | done |
+| 3i Copy text | `ocr` (Tesseract on stdin/stdout, cancel, runs on a worker), service and editor `holdtext`, card button, editor button, shortcut Ctrl+Shift+C and area tool G; reads flattened pixels with redactions blanked | done |
 
 Interfaces and decisions:
 

@@ -20,6 +20,37 @@ use transfer::Transfers;
 
 pub const MIME: &str = "image/png";
 
+/// The types text is offered as: what GTK, Qt and terminals ask for.
+pub const TEXT_MIMES: [&str; 3] = ["text/plain;charset=utf-8", "text/plain", "UTF8_STRING"];
+
+/// What a copy puts on the clipboard: the bytes and every type they are offered as.
+#[derive(Clone)]
+pub struct Content {
+    bytes: Arc<Vec<u8>>,
+    mimes: &'static [&'static str],
+}
+
+impl Content {
+    pub fn png(png: Arc<Vec<u8>>) -> Content {
+        Content {
+            bytes: png,
+            mimes: &[MIME],
+        }
+    }
+
+    pub fn text(text: Arc<Vec<u8>>) -> Content {
+        Content {
+            bytes: text,
+            mimes: &TEXT_MIMES,
+        }
+    }
+
+    /// Whether a paste asking for `mime` is answered with these bytes.
+    pub fn serves(&self, mime: &str) -> bool {
+        self.mimes.contains(&mime)
+    }
+}
+
 /// How long a copy may take to be accepted by the compositor.
 const READY_TIME: Duration = Duration::from_secs(3);
 
@@ -27,6 +58,8 @@ const READY_TIME: Duration = Duration::from_secs(3);
 pub trait ClipboardSink: Send + Sync {
     /// Makes `png` the clipboard's content. Returns once the compositor has it, or says why not.
     fn set_png(&self, png: Arc<Vec<u8>>) -> Result<(), String>;
+    /// Makes `text` (UTF-8) the clipboard's content, as plain text.
+    fn set_text(&self, text: Arc<Vec<u8>>) -> Result<(), String>;
 }
 
 /// The two protocols that let a client own the clipboard.
@@ -62,12 +95,22 @@ pub struct Clipboard {
 
 impl ClipboardSink for Clipboard {
     fn set_png(&self, png: Arc<Vec<u8>>) -> Result<(), String> {
+        self.set(Content::png(png))
+    }
+
+    fn set_text(&self, text: Arc<Vec<u8>>) -> Result<(), String> {
+        self.set(Content::text(text))
+    }
+}
+
+impl Clipboard {
+    fn set(&self, content: Content) -> Result<(), String> {
         let (tx, rx) = mpsc::channel();
         let only = self.only;
         std::thread::Builder::new()
             .name("clipboard".into())
             .stack_size(512 * 1024)
-            .spawn(move || serve(png, only, tx))
+            .spawn(move || serve(content, only, tx))
             .map_err(|e| format!("cannot start the clipboard thread: {e}"))?;
         match rx.recv_timeout(READY_TIME) {
             Ok(result) => result,
@@ -88,6 +131,8 @@ struct State {
     wlr: Option<wlr::Manager>,
     transfers: Option<Transfers>,
     cancelled: bool,
+    /// What a paste is answered with.
+    content: Option<Content>,
     /// Reading the clipboard instead of serving it: offers are kept and their types recorded.
     reading: bool,
     selection: Option<Selection>,
@@ -110,10 +155,10 @@ impl Selection {
         }
     }
 
-    fn receive(&self, fd: std::os::fd::BorrowedFd<'_>) {
+    fn receive(&self, mime: &str, fd: std::os::fd::BorrowedFd<'_>) {
         match self {
-            Selection::Ext(o) => o.receive(MIME.to_owned(), fd),
-            Selection::Wlr(o) => o.receive(MIME.to_owned(), fd),
+            Selection::Ext(o) => o.receive(mime.to_owned(), fd),
+            Selection::Wlr(o) => o.receive(mime.to_owned(), fd),
         }
     }
 }
@@ -155,9 +200,9 @@ fn read_all(fd: std::os::fd::OwnedFd) -> Option<Vec<u8>> {
 }
 
 impl Clipboard {
-    /// Empties the clipboard if it holds a picture for which `is_ours` says yes (it is given the PNG bytes).
-    /// Returns whether it was emptied. Anything else the user copied is left alone.
-    pub fn clear_if(&self, is_ours: impl Fn(&[u8]) -> bool) -> Result<bool, String> {
+    /// Empties the clipboard if it holds content of type `mime` for which `is_ours` says yes (it is given the
+    /// bytes). Returns whether it was emptied. Anything else the user copied is left alone.
+    pub fn clear_if(&self, mime: &str, is_ours: impl Fn(&[u8]) -> bool) -> Result<bool, String> {
         let conn = Connection::connect_to_env().map_err(|e| format!("no compositor: {e}"))?;
         let mut queue = conn.new_event_queue();
         let qh = queue.handle();
@@ -203,7 +248,7 @@ impl Clipboard {
             if !state
                 .mimes
                 .iter()
-                .any(|(id, mime)| *id == selection.id() && mime == MIME)
+                .any(|(id, m)| *id == selection.id() && m == mime)
             {
                 return Ok(false);
             }
@@ -214,7 +259,7 @@ impl Clipboard {
             use std::os::fd::{FromRawFd, OwnedFd};
             let (read, write) =
                 unsafe { (OwnedFd::from_raw_fd(fds[0]), OwnedFd::from_raw_fd(fds[1])) };
-            selection.receive(std::os::fd::AsFd::as_fd(&write));
+            selection.receive(mime, std::os::fd::AsFd::as_fd(&write));
             queue.flush().map_err(|e| e.to_string())?;
             drop(write);
             let Some(bytes) = read_all(read) else {
@@ -308,12 +353,14 @@ macro_rules! protocol {
             pub fn offer(
                 manager: &Manager,
                 seat: &wayland_client::protocol::wl_seat::WlSeat,
-                mime: &str,
+                mimes: &[&str],
                 qh: &QueueHandle<State>,
             ) -> Offered {
                 let device = manager.get_data_device(seat, qh, ());
                 let source = manager.create_data_source(qh, ());
-                source.offer(mime.to_owned());
+                for mime in mimes {
+                    source.offer((*mime).to_owned());
+                }
                 device.set_selection(Some(&source));
                 Offered { device, source }
             }
@@ -383,7 +430,9 @@ macro_rules! protocol {
                     _: &QueueHandle<Self>,
                 ) {
                     match event {
-                        $src::Event::Send { mime_type, fd } if mime_type == super::MIME => {
+                        $src::Event::Send { mime_type, fd }
+                            if state.content.as_ref().is_some_and(|c| c.serves(&mime_type)) =>
+                        {
                             if let Some(t) = state.transfers.as_mut() {
                                 t.add(fd, Instant::now());
                             }
@@ -453,13 +502,14 @@ type Setup = (
     Protocol,
 );
 
-fn setup(png: Arc<Vec<u8>>, only: Option<Protocol>) -> Result<Setup, String> {
+fn setup(content: Content, only: Option<Protocol>) -> Result<Setup, String> {
     let conn = Connection::connect_to_env().map_err(|e| format!("no compositor: {e}"))?;
     let mut queue = conn.new_event_queue();
     let qh = queue.handle();
     conn.display().get_registry(&qh, ());
     let mut state = State {
-        transfers: Some(Transfers::new(png)),
+        transfers: Some(Transfers::new(content.bytes.clone())),
+        content: Some(content.clone()),
         ..State::default()
     };
     queue
@@ -482,8 +532,8 @@ fn setup(png: Arc<Vec<u8>>, only: Option<Protocol>) -> Result<Setup, String> {
         Manager::Wlr(_) => Protocol::Wlr,
     };
     let held = match &manager {
-        Manager::Ext(m) => Held::Ext(ext::offer(m, &seat, MIME, &qh)),
-        Manager::Wlr(m) => Held::Wlr(wlr::offer(m, &seat, MIME, &qh)),
+        Manager::Ext(m) => Held::Ext(ext::offer(m, &seat, content.mimes, &qh)),
+        Manager::Wlr(m) => Held::Wlr(wlr::offer(m, &seat, content.mimes, &qh)),
     };
     queue
         .roundtrip(&mut state)
@@ -501,8 +551,8 @@ fn keep_serving(cancelled: bool, no_transfers: bool) -> bool {
     !cancelled || !no_transfers
 }
 
-fn serve(png: Arc<Vec<u8>>, only: Option<Protocol>, ready: mpsc::Sender<Result<(), String>>) {
-    let (conn, mut queue, mut state, _held, used) = match setup(png, only) {
+fn serve(content: Content, only: Option<Protocol>, ready: mpsc::Sender<Result<(), String>>) {
+    let (conn, mut queue, mut state, _held, used) = match setup(content, only) {
         Ok(parts) => parts,
         Err(e) => {
             let _ = ready.send(Err(e));
@@ -560,6 +610,18 @@ mod tests {
         assert!(keep_serving(false, false), "offered and pasting");
         assert!(keep_serving(true, false), "replaced, a paste still running");
         assert!(!keep_serving(true, true), "replaced and done");
+    }
+
+    #[test]
+    fn text_is_offered_under_the_plain_text_types_and_a_picture_only_as_png() {
+        let text = Content::text(Arc::new(b"hi".to_vec()));
+        for m in ["text/plain;charset=utf-8", "text/plain", "UTF8_STRING"] {
+            assert!(text.serves(m), "{m}");
+        }
+        assert!(!text.serves("image/png"));
+        let png = Content::png(Arc::new(vec![1]));
+        assert!(png.serves("image/png"));
+        assert!(!png.serves("text/plain"));
     }
 
     #[test]

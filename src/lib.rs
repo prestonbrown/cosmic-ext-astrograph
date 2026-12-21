@@ -11,6 +11,7 @@ pub mod keys;
 pub mod log;
 pub mod naming;
 pub mod notify;
+pub mod ocr;
 pub mod overlay;
 pub mod pin;
 pub mod portal;

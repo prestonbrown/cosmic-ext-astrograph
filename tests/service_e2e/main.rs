@@ -452,7 +452,9 @@ fn clear_if_empties_a_clipboard_that_holds_the_saved_picture() {
     let _window = fullscreen_window(6);
     let file = screen_until_pattern(&s, 6);
     assert_eq!(s.paste().as_deref(), Some(&file[..]));
-    let cleared = Clipboard::default().clear_if(|png| png == file).unwrap();
+    let cleared = Clipboard::default()
+        .clear_if("image/png", |png| png == file)
+        .unwrap();
     assert!(cleared, "the picture was recognized");
     assert!(s.paste().is_none(), "the clipboard is empty now");
     terminate(&mut svc);
@@ -477,7 +479,7 @@ fn clear_if_leaves_a_clipboard_that_holds_something_else() {
         .unwrap();
     std::thread::sleep(Duration::from_millis(500));
     let cleared = Clipboard::default()
-        .clear_if(|png| png == b"the saved one")
+        .clear_if("image/png", |png| png == b"the saved one")
         .unwrap();
     assert!(!cleared, "a different picture is not ours to clear");
     assert_eq!(s.paste().as_deref(), Some(&b"another picture"[..]));
@@ -492,7 +494,9 @@ fn clear_if_leaves_a_clipboard_that_holds_something_else() {
         .unwrap();
     std::thread::sleep(Duration::from_millis(500));
     assert!(
-        !Clipboard::default().clear_if(|_| true).unwrap(),
+        !Clipboard::default()
+            .clear_if("image/png", |_| true)
+            .unwrap(),
         "text is not a picture"
     );
     let _ = text.kill();

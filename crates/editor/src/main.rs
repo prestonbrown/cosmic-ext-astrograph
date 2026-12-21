@@ -5,6 +5,7 @@ mod holders;
 mod icons;
 mod panel;
 mod surface;
+mod text;
 
 use std::path::PathBuf;
 

@@ -83,6 +83,22 @@ pub fn start(argv: &[OsString]) -> io::Result<()> {
     Ok(())
 }
 
+/// Reads the text in the picture `file` and puts it on `clipboard`. `path` is where the OCR program is searched
+/// for. Nothing is put on the clipboard when no text is found.
+pub fn copy_text(
+    file: &Path,
+    path: Option<&std::ffi::OsStr>,
+    cancel: &std::sync::atomic::AtomicBool,
+    clipboard: &dyn crate::clipboard::ClipboardSink,
+) -> Result<(), crate::ocr::Error> {
+    let pic =
+        crate::editor::io::open(file).map_err(|e| crate::ocr::Error::Failed(format!("{e:?}")))?;
+    let text = crate::ocr::recognize_on(path, &pic, cancel)?;
+    clipboard
+        .set_text(std::sync::Arc::new(text.into_bytes()))
+        .map_err(crate::ocr::Error::Failed)
+}
+
 /// Moves `file` into the user's trash folder under `data_home` (`~/.local/share`) as the freedesktop trash
 /// specification says, with the `.trashinfo` that lets a file manager put it back. Returns where it went. When the
 /// trash is on another file system the file is copied there, the copy is synced, and only then is the original
@@ -195,6 +211,67 @@ mod tests {
             .unwrap()
             .and_hms_opt(14, 5, 9)
             .unwrap()
+    }
+
+    #[derive(Default)]
+    struct Sink(std::sync::Mutex<Vec<String>>);
+
+    impl crate::clipboard::ClipboardSink for Sink {
+        fn set_png(&self, _: std::sync::Arc<Vec<u8>>) -> Result<(), String> {
+            Err("a picture was set".into())
+        }
+        fn set_text(&self, text: std::sync::Arc<Vec<u8>>) -> Result<(), String> {
+            self.0
+                .lock()
+                .unwrap()
+                .push(String::from_utf8(text.to_vec()).unwrap());
+            Ok(())
+        }
+    }
+
+    fn picture_file(d: &Path, lines: &[&str]) -> PathBuf {
+        let pic = crate::ocr::tests::lines(600, lines, 32.0, 50.0);
+        let file = d.join("shot.png");
+        fs::write(&file, crate::editor::io::encode(&pic).unwrap()).unwrap();
+        file
+    }
+
+    #[test]
+    fn a_saved_picture_gives_its_text_to_the_clipboard() {
+        let d = tempfile::tempdir().unwrap();
+        let file = picture_file(d.path(), &["Meeting at noon"]);
+        let sink = Sink::default();
+        let never = std::sync::atomic::AtomicBool::new(false);
+        let path = std::env::var_os("PATH");
+        copy_text(&file, path.as_deref(), &never, &sink).unwrap();
+        assert_eq!(*sink.0.lock().unwrap(), ["Meeting at noon"]);
+    }
+
+    #[test]
+    fn without_tesseract_nothing_reaches_the_clipboard_and_the_error_says_so() {
+        let d = tempfile::tempdir().unwrap();
+        let file = picture_file(d.path(), &["Meeting at noon"]);
+        let sink = Sink::default();
+        let never = std::sync::atomic::AtomicBool::new(false);
+        let got = copy_text(&file, Some(d.path().as_os_str()), &never, &sink);
+        assert_eq!(got, Err(crate::ocr::Error::Missing));
+        assert!(sink.0.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_picture_without_text_leaves_the_clipboard_alone() {
+        let d = tempfile::tempdir().unwrap();
+        let blank = crate::ocr::tests::lines(300, &[""], 32.0, 50.0);
+        let file = d.path().join("blank.png");
+        fs::write(&file, crate::editor::io::encode(&blank).unwrap()).unwrap();
+        let sink = Sink::default();
+        let never = std::sync::atomic::AtomicBool::new(false);
+        let path = std::env::var_os("PATH");
+        assert_eq!(
+            copy_text(&file, path.as_deref(), &never, &sink),
+            Err(crate::ocr::Error::NoText)
+        );
+        assert!(sink.0.lock().unwrap().is_empty());
     }
 
     #[test]

@@ -99,12 +99,21 @@ pub fn send(path: &Path, request: &Request, may_start: bool) -> Outcome {
 /// Asks the running service to keep `png` on the clipboard. Never starts a service. Returns when the service has
 /// answered, or says why not, within `limit` in total.
 pub fn hold(path: &Path, png: &[u8], limit: Duration) -> Result<(), String> {
+    send_held(path, &Request::Hold(png.len()), png, limit)
+}
+
+/// Asks the running service to keep `text` on the clipboard, like [`hold`].
+pub fn hold_text(path: &Path, text: &str, limit: Duration) -> Result<(), String> {
+    send_held(path, &Request::HoldText(text.len()), text.as_bytes(), limit)
+}
+
+fn send_held(path: &Path, request: &Request, body: &[u8], limit: Duration) -> Result<(), String> {
     let deadline = Instant::now() + limit;
     let left = || deadline.saturating_duration_since(Instant::now());
     let mut stream =
         UnixStream::connect(path).map_err(|e| format!("the service is not running ({e})"))?;
     let write = (|| {
-        for chunk in [Request::Hold(png.len()).to_line().as_bytes(), png] {
+        for chunk in [request.to_line().as_bytes(), body] {
             stream.set_write_timeout(Some(left().max(Duration::from_millis(1))))?;
             stream.write_all(chunk)?;
         }

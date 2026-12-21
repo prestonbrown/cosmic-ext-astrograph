@@ -41,6 +41,9 @@ pub fn tool(t: Tool) -> icon::Handle {
         Tool::Crop => svg(&format!(
             r#"<path {s} d="M7 2.5 V17 H21.5 M2.5 7 H17 V21.5"/>"#
         )),
+        Tool::Grab => svg(&format!(
+            r#"<rect {s} stroke-dasharray="3 2.5" x="3.5" y="5.5" width="17" height="13"/><path {s} d="M10 9 H14 M12 9 V15 M10 15 H14"/>"#
+        )),
     }
 }
 
@@ -57,7 +60,16 @@ pub fn name(t: Tool) -> &'static str {
         Tool::Step => "Step number",
         Tool::Redact => "Redact",
         Tool::Crop => "Crop",
+        Tool::Grab => "Copy text from an area",
     }
+}
+
+/// Lines of text inside corner brackets: Copy text.
+pub fn copy_text() -> icon::Handle {
+    let s = STROKE;
+    svg(&format!(
+        r#"<path {s} d="M3 8 V3 H8 M16 3 H21 V8 M21 16 V21 H16 M8 21 H3 V16"/><path {s} d="M7.5 9 H16.5 M7.5 12 H16.5 M7.5 15 H13"/>"#
+    ))
 }
 
 /// A floppy disk: Save.

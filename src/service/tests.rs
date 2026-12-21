@@ -194,6 +194,7 @@ impl ScreenSource for FakeScreens {
 #[derive(Default)]
 struct FakeClipboard {
     got: Mutex<Vec<Vec<u8>>>,
+    texts: Mutex<Vec<Vec<u8>>>,
     fail: bool,
 }
 
@@ -203,6 +204,14 @@ impl ClipboardSink for FakeClipboard {
             return Err("no clipboard".into());
         }
         self.got.lock().unwrap().push(png.to_vec());
+        Ok(())
+    }
+
+    fn set_text(&self, text: Arc<Vec<u8>>) -> Result<(), String> {
+        if self.fail {
+            return Err("no clipboard".into());
+        }
+        self.texts.lock().unwrap().push(text.to_vec());
         Ok(())
     }
 }
@@ -279,6 +288,11 @@ impl Rig {
     /// Every picture the clipboard was given, in order.
     pub(crate) fn clipboard_got(&self) -> Vec<Vec<u8>> {
         self.clipboard.got.lock().unwrap().clone()
+    }
+
+    /// Every text the clipboard was given, in order.
+    pub(crate) fn clipboard_texts(&self) -> Vec<Vec<u8>> {
+        self.clipboard.texts.lock().unwrap().clone()
     }
 }
 

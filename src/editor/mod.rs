@@ -12,6 +12,7 @@ pub mod io;
 pub mod keys;
 pub mod marks;
 pub mod notes;
+pub mod reading;
 pub mod render;
 pub mod session;
 pub mod textedit;

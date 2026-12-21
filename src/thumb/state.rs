@@ -29,17 +29,25 @@ const SHIFT_GUARD_MS: Ms = 400;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Button {
     Copy,
+    CopyText,
     Pin,
     Delete,
 }
 
 /// The buttons a hovered card shows, left to right.
-pub const BUTTONS: [Button; 3] = [Button::Copy, Button::Pin, Button::Delete];
+pub const BUTTONS: [Button; 4] = [Button::Copy, Button::CopyText, Button::Pin, Button::Delete];
+
+/// The buttons' rectangles on `card`, each as wide as its label needs.
+fn buttons_on(card: Rect) -> Vec<Rect> {
+    let weights = BUTTONS.map(|b| b.label().chars().count() as u32 + 3);
+    button_rects(card, &weights)
+}
 
 impl Button {
     pub fn label(self) -> &'static str {
         match self {
             Button::Copy => "Copy",
+            Button::CopyText => "Copy text",
             Button::Pin => "Pin",
             Button::Delete => "Delete",
         }
@@ -75,6 +83,8 @@ pub enum Effect {
     /// Open the picture in the editor.
     Open(u32),
     Copy(u32),
+    /// Read the text in the picture and put it on the clipboard.
+    CopyText(u32),
     Pin(u32),
     Delete(u32),
     /// Start dragging the picture into another app.
@@ -331,7 +341,7 @@ impl Stack {
                 let buttons = if hovered == Some(i) {
                     BUTTONS
                         .iter()
-                        .zip(button_rects(card, BUTTONS.len()))
+                        .zip(buttons_on(card))
                         .map(|(b, r)| (*b, r, self.pointer.is_some_and(|p| r.contains(p))))
                         .collect()
                 } else {
@@ -425,7 +435,7 @@ impl Stack {
         let card = self.card(i, now);
         let target = BUTTONS
             .iter()
-            .zip(button_rects(card, BUTTONS.len()))
+            .zip(buttons_on(card))
             .find(|(_, r)| r.contains(p))
             .map_or(Target::Body, |(b, _)| Target::Button(*b));
         self.press = Some(Press {
@@ -479,9 +489,10 @@ impl Stack {
                     .iter()
                     .position(|x| *x == b)
                     .expect("a listed button");
-                let rect = button_rects(card, BUTTONS.len())[slot];
+                let rect = buttons_on(card)[slot];
                 rect.contains(p).then_some(match b {
                     Button::Copy => Effect::Copy(id),
+                    Button::CopyText => Effect::CopyText(id),
                     Button::Pin => Effect::Pin(id),
                     Button::Delete => Effect::Delete(id),
                 })
@@ -598,10 +609,10 @@ mod tests {
         assert!(v[0].buttons.is_empty() && !v[0].hovered);
         assert!(v[1].hovered);
         let labels: Vec<_> = v[1].buttons.iter().map(|b| b.0.label()).collect();
-        assert_eq!(labels, ["Copy", "Pin", "Delete"]);
+        assert_eq!(labels, ["Copy", "Copy text", "Pin", "Delete"]);
         assert!(v[1].buttons.iter().all(|b| !b.2));
-        // The middle button's center.
-        let pin = v[1].buttons[1].1;
+        // The third button's center.
+        let pin = v[1].buttons[2].1;
         s.pointer_move(
             1000,
             1000,
@@ -610,7 +621,7 @@ mod tests {
         let v = s.views(1000);
         assert_eq!(
             v[1].buttons.iter().map(|b| b.2).collect::<Vec<_>>(),
-            [false, true, false]
+            [false, false, true, false]
         );
     }
 
@@ -638,8 +649,9 @@ mod tests {
     fn each_button_gives_its_own_effect_when_pressed_and_released_on_it() {
         for (slot, want) in [
             (0, Effect::Copy(0)),
-            (1, Effect::Pin(0)),
-            (2, Effect::Delete(0)),
+            (1, Effect::CopyText(0)),
+            (2, Effect::Pin(0)),
+            (3, Effect::Delete(0)),
         ] {
             let (mut s, id) = one();
             s.tick(1000);
