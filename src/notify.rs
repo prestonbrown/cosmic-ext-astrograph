@@ -299,9 +299,11 @@ pub(crate) mod fake {
                 .expect("a notification")
         }
 
-        /// The user clicked a card or one of its buttons.
+        /// The user clicked a card or one of its buttons. Like COSMIC's daemon, it then closes the card as
+        /// dismissed (reason 2), after the action.
         pub fn action(&self, id: u32, key: &str) {
             emit(&self.conn, "ActionInvoked", &(id, key.to_owned()));
+            emit(&self.conn, "NotificationClosed", &(id, 2u32));
         }
 
         /// The card went away for `reason` (1 expired, 2 dismissed by the user, 3 closed by a call, 4 undefined).

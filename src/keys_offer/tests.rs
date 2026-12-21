@@ -76,7 +76,9 @@ fn clicking_the_card_opens_a_selection_and_installs_nothing() {
     fake.action(id, "default");
     assert!(job.join().unwrap());
     assert_eq!((count(&calls.installed), count(&calls.opened)), (0, 1));
+    // COSMIC closes the card as dismissed right after the click; that is not a "Not now".
     assert!(!answered(&dir), "the line in the selection still asks");
+    assert!(due(&Settings::load(&path(&dir)).settings, false));
 }
 
 #[test]
