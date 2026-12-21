@@ -74,7 +74,7 @@ pub enum Message {
 pub struct Kind {
     /// The window stays open afterwards.
     stays: bool,
-    /// The picture is a copy made before any redaction: remember it, so a later redaction can clear it.
+    /// The picture is a copy the user made: remember it, so a later redaction can clear it.
     record: bool,
     /// A redacting save replaced the file, so the clipboard may hold what is now hidden.
     risky: bool,
@@ -261,7 +261,7 @@ impl App {
         let job = s.render_job();
         let kind = Kind {
             stays: true,
-            record: !s.has_redaction(),
+            record: true,
             risky: false,
         };
         cosmic::task::future(async move {
@@ -380,6 +380,9 @@ impl App {
                 // The clipboard may still hold the file as it was: that is what a redaction must not leave there.
                 let replaced =
                     digests_to_clear(before, &self.copies, redacted, outcome.replaced_original);
+                if !replaced.is_empty() {
+                    self.copies.clear();
+                }
                 if outcome.replaced_original {
                     self.opened = png.as_deref().map(io::digest);
                 }
@@ -406,7 +409,7 @@ impl App {
             }
         };
         if placed && let Ok(report) = &result {
-            remember_copy(&mut self.copies, report.digest, !kind.record);
+            remember_copy(&mut self.copies, report.digest, kind.record);
         }
         if !stays {
             if closing(&result, kind.risky) == Closing::Quit {

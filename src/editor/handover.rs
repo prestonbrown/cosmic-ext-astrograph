@@ -117,8 +117,8 @@ const COPIES_KEPT: usize = 16;
 
 /// Remembers a copy made by the editor, if the picture had no redaction in it yet: that copy shows what a later
 /// redaction hides.
-pub fn remember_copy(copies: &mut Vec<u64>, digest: Option<u64>, had_redaction: bool) {
-    let Some(digest) = digest.filter(|_| !had_redaction) else {
+pub fn remember_copy(copies: &mut Vec<u64>, digest: Option<u64>, is_copy: bool) {
+    let Some(digest) = digest.filter(|_| is_copy) else {
         return;
     };
     if !copies.contains(&digest) {
@@ -313,11 +313,11 @@ mod tests {
     }
 
     #[test]
-    fn only_copies_made_before_a_redaction_are_remembered_and_the_list_is_bounded() {
+    fn only_copies_the_user_made_are_remembered_and_the_list_is_bounded() {
         let mut copies = Vec::new();
         remember_copy(&mut copies, Some(4), false);
         remember_copy(&mut copies, Some(4), false);
-        remember_copy(&mut copies, Some(5), true);
+        remember_copy(&mut copies, Some(5), false);
         remember_copy(&mut copies, None, false);
         assert_eq!(copies, [4]);
         for d in 100..130 {
@@ -344,5 +344,13 @@ mod tests {
         assert_eq!(closing(&report(Placed::Service), true), Closing::Quit);
         assert_eq!(closing(&report(Placed::Cleared), true), Closing::Quit);
         assert_eq!(closing(&report(Placed::Nothing), false), Closing::Quit);
+    }
+
+    #[test]
+    fn a_copy_taken_after_one_redaction_is_cleared_when_another_is_saved() {
+        // Redact A, copy (digest 8), redact B, save: the copy shows A but not B.
+        let mut copies = Vec::new();
+        remember_copy(&mut copies, Some(8), true);
+        assert_eq!(digests_to_clear(Some(1), &copies, true, true), [1, 8]);
     }
 }
