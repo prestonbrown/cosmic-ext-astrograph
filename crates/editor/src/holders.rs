@@ -7,7 +7,7 @@ use std::sync::mpsc;
 use std::time::Duration;
 
 use cosmic_ext_astrograph::client;
-use cosmic_ext_astrograph::clipboard::{Clipboard, ClipboardSink};
+use cosmic_ext_astrograph::clipboard::{Clipboard, ClipboardSink, MIME, TEXT_MIMES};
 use cosmic_ext_astrograph::editor::handover::{
     Handover, Holders, Report, hand_over, hand_over_text,
 };
@@ -49,7 +49,10 @@ impl Holders for Real {
     }
 
     fn clear_matching(&self, digests: &[u64]) -> Result<bool, String> {
-        Clipboard::default().clear_if(|png| digests.contains(&io::digest(png)))
+        let ours = |bytes: &[u8]| digests.contains(&io::digest(bytes));
+        let clipboard = Clipboard::default();
+        // A copied picture, or copied text.
+        Ok(clipboard.clear_if(MIME, ours)? || clipboard.clear_if(TEXT_MIMES[0], ours)?)
     }
 }
 

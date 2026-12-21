@@ -155,10 +155,10 @@ impl Selection {
         }
     }
 
-    fn receive(&self, fd: std::os::fd::BorrowedFd<'_>) {
+    fn receive(&self, mime: &str, fd: std::os::fd::BorrowedFd<'_>) {
         match self {
-            Selection::Ext(o) => o.receive(MIME.to_owned(), fd),
-            Selection::Wlr(o) => o.receive(MIME.to_owned(), fd),
+            Selection::Ext(o) => o.receive(mime.to_owned(), fd),
+            Selection::Wlr(o) => o.receive(mime.to_owned(), fd),
         }
     }
 }
@@ -200,9 +200,9 @@ fn read_all(fd: std::os::fd::OwnedFd) -> Option<Vec<u8>> {
 }
 
 impl Clipboard {
-    /// Empties the clipboard if it holds a picture for which `is_ours` says yes (it is given the PNG bytes).
-    /// Returns whether it was emptied. Anything else the user copied is left alone.
-    pub fn clear_if(&self, is_ours: impl Fn(&[u8]) -> bool) -> Result<bool, String> {
+    /// Empties the clipboard if it holds content of type `mime` for which `is_ours` says yes (it is given the
+    /// bytes). Returns whether it was emptied. Anything else the user copied is left alone.
+    pub fn clear_if(&self, mime: &str, is_ours: impl Fn(&[u8]) -> bool) -> Result<bool, String> {
         let conn = Connection::connect_to_env().map_err(|e| format!("no compositor: {e}"))?;
         let mut queue = conn.new_event_queue();
         let qh = queue.handle();
@@ -248,7 +248,7 @@ impl Clipboard {
             if !state
                 .mimes
                 .iter()
-                .any(|(id, mime)| *id == selection.id() && mime == MIME)
+                .any(|(id, m)| *id == selection.id() && m == mime)
             {
                 return Ok(false);
             }
@@ -259,7 +259,7 @@ impl Clipboard {
             use std::os::fd::{FromRawFd, OwnedFd};
             let (read, write) =
                 unsafe { (OwnedFd::from_raw_fd(fds[0]), OwnedFd::from_raw_fd(fds[1])) };
-            selection.receive(std::os::fd::AsFd::as_fd(&write));
+            selection.receive(mime, std::os::fd::AsFd::as_fd(&write));
             queue.flush().map_err(|e| e.to_string())?;
             drop(write);
             let Some(bytes) = read_all(read) else {

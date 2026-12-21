@@ -123,7 +123,7 @@ pub fn hand_over_text(holders: &dyn Holders, text: &str, window_stays: bool) -> 
     .unwrap_or(Placed::Nothing);
     Report {
         placed,
-        digest: None,
+        digest: Some(super::io::digest(text.as_bytes())),
         failures,
     }
 }
@@ -220,6 +220,19 @@ mod tests {
     }
 
     const PNG: &[u8] = &[1, 2, 3];
+
+    #[test]
+    fn copied_text_is_remembered_by_its_digest_so_a_later_redaction_can_clear_it() {
+        let s = Script::default();
+        let r = hand_over_text(&s, "abc", true);
+        assert_eq!(r.digest, Some(super::super::io::digest(b"abc")));
+        let mut copies = Vec::new();
+        remember_copy(&mut copies, r.digest, true);
+        assert_eq!(
+            digests_to_clear(None, &copies, true, true),
+            vec![super::super::io::digest(b"abc")]
+        );
+    }
 
     #[test]
     fn text_goes_to_the_service_first() {
