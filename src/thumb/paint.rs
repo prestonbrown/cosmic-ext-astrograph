@@ -152,7 +152,7 @@ mod tests {
         let text = Text::load(None).expect("a font");
         let card = card_rect(0);
         let (w, h) = (252usize, 466usize);
-        let rects = button_rects(card, 3);
+        let rects = button_rects(card, &[1, 1, 1]);
         let mk = |over: usize| View {
             id: 1,
             slot: 0,

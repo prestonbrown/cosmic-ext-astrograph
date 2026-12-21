@@ -33,7 +33,7 @@ fn black_text(doc: &mut Doc, x: f32, y: f32, text: &str, size: f32) {
 }
 
 /// A white picture with each line of text in black, `size` pixels tall, one line per row of `line` pixels.
-fn lines(w: u32, lines: &[&str], size: f32, line: f32) -> Picture {
+pub(crate) fn lines(w: u32, lines: &[&str], size: f32, line: f32) -> Picture {
     let h = (line * lines.len() as f32 + 40.0) as u32;
     let mut doc = Doc::default();
     for (i, t) in lines.iter().enumerate() {
@@ -136,10 +136,7 @@ fn the_area_is_limited_to_the_picture() {
 
 #[test]
 fn a_blank_picture_has_no_text() {
-    assert_eq!(
-        recognize(&white(300, 100), &never()),
-        Err(Error::NoText)
-    );
+    assert_eq!(recognize(&white(300, 100), &never()), Err(Error::NoText));
 }
 
 #[test]
@@ -201,7 +198,11 @@ fn a_canceled_read_stops_the_program_quickly() {
     t.join().unwrap();
     assert_eq!(got, Err(Error::Canceled));
     assert!(start.elapsed() < std::time::Duration::from_secs(5));
-    let pid: i32 = std::fs::read_to_string(&pid).unwrap().trim().parse().unwrap();
+    let pid: i32 = std::fs::read_to_string(&pid)
+        .unwrap()
+        .trim()
+        .parse()
+        .unwrap();
     std::thread::sleep(std::time::Duration::from_millis(200));
     assert!(
         unsafe { libc::kill(pid, 0) } != 0,

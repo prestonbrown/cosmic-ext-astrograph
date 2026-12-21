@@ -65,6 +65,7 @@ fn log(message: &str) {
 #[derive(Clone, Copy, PartialEq)]
 enum Action {
     Copy,
+    CopyText,
     Delete,
 }
 
@@ -72,6 +73,7 @@ impl Action {
     /// What the user is told when the action failed.
     fn failure(self) -> (&'static str, &'static str) {
         match self {
+            Action::CopyText => ("Could not copy text", "The text could not be read."),
             Action::Copy => ("Could not copy", "The picture could not be copied."),
             Action::Delete => (
                 "Could not delete",
@@ -249,7 +251,11 @@ impl Shell {
             self.send_stale_cards_away();
             self.update();
             // A drag outlives its card: the app may ask for the data long after the drop.
-            if self.screens.is_empty() && self.pins.is_empty() && self.drags.is_empty() {
+            if self.screens.is_empty()
+                && self.pins.is_empty()
+                && self.drags.is_empty()
+                && self.pending.is_empty()
+            {
                 // Leave only if nothing arrived meanwhile: the handle is cleared under the lock the senders use.
                 let mut handle = self.shared.handle.lock().unwrap();
                 match rx.try_recv() {
@@ -717,6 +723,18 @@ impl Shell {
                         });
                     }
                 }
+                Effect::CopyText(id) => {
+                    if let Some(file) = file_of(self, id) {
+                        let clipboard = self.config.clipboard.clone();
+                        // Tesseract takes seconds on a large picture; not on this thread.
+                        self.work(screen, id, Action::CopyText, move || {
+                            let never = std::sync::atomic::AtomicBool::new(false);
+                            let path = std::env::var_os("PATH");
+                            actions::copy_text(&file, path.as_deref(), &never, &*clipboard)
+                                .map_err(|e| e.to_string())
+                        });
+                    }
+                }
                 Effect::Delete(id) => {
                     if let Some(file) = file_of(self, id) {
                         let data_home = self.config.data_home.clone();
@@ -845,6 +863,7 @@ impl Shell {
                 Ok(()) => {
                     log(match done.action {
                         Action::Copy => "copied",
+                        Action::CopyText => "text copied",
                         Action::Delete => "moved to the trash",
                     });
                     let now = self.now();
@@ -855,10 +874,17 @@ impl Shell {
                         "{} failed: {kind}",
                         match done.action {
                             Action::Copy => "copy",
+                            Action::CopyText => "copy text",
                             Action::Delete => "trash",
                         }
                     ));
                     let (summary, body) = done.action.failure();
+                    // Words from the OCR module say what to do; every other failure keeps its fixed text.
+                    let body = if done.action == Action::CopyText {
+                        &kind
+                    } else {
+                        body
+                    };
                     self.notify_failure(summary, body);
                 }
             }

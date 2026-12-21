@@ -21,7 +21,13 @@ fn hold(stream: &mut UnixStream, service: &Service, size: usize) -> Reply {
 
 /// Receives the text that follows a `holdtext SIZE` line and hands it to the service.
 fn hold_text(stream: &mut UnixStream, service: &Service, size: usize) -> Reply {
-    receive(stream, service, size, protocol::HOLD_READ_TIME, Service::hold_text)
+    receive(
+        stream,
+        service,
+        size,
+        protocol::HOLD_READ_TIME,
+        Service::hold_text,
+    )
 }
 
 fn hold_with_limit(

@@ -165,11 +165,7 @@ pub fn recognize_on(
 }
 
 /// Reads the text in `pic` with the program at `program`.
-pub fn recognize_with(
-    program: &Path,
-    pic: &Picture,
-    cancel: &AtomicBool,
-) -> Result<String, Error> {
+pub fn recognize_with(program: &Path, pic: &Picture, cancel: &AtomicBool) -> Result<String, Error> {
     let started = Instant::now();
     let png = prepare(pic)?;
     use std::os::unix::process::CommandExt;
@@ -236,7 +232,6 @@ pub fn recognize_with(
     }
 }
 
-
 #[cfg(test)]
 #[path = "ocr_tests.rs"]
-mod tests;
+pub(crate) mod tests;
