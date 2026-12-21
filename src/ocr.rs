@@ -30,6 +30,8 @@ pub enum Error {
     NoText,
     /// The caller gave up.
     Canceled,
+    /// Tesseract runs but has no data for its language.
+    MissingLanguage,
     /// The program could not run or reported an error.
     Failed(String),
 }
@@ -42,6 +44,9 @@ impl std::fmt::Display for Error {
             ),
             Error::NoText => f.write_str("No text was found in the picture."),
             Error::Canceled => f.write_str("Reading the text was canceled."),
+            Error::MissingLanguage => f.write_str(
+                "Copy text needs the English language data for Tesseract. Install the package tesseract-ocr-eng, then try again.",
+            ),
             Error::Failed(_) => f.write_str("The text could not be read."),
         }
     }
@@ -166,6 +171,16 @@ pub fn recognize_on(
 
 /// Reads the text in `pic` with the program at `program`.
 pub fn recognize_with(program: &Path, pic: &Picture, cancel: &AtomicBool) -> Result<String, Error> {
+    recognize_within(program, pic, cancel, LIMIT)
+}
+
+/// [`recognize_with`] giving up after `limit`.
+pub fn recognize_within(
+    program: &Path,
+    pic: &Picture,
+    cancel: &AtomicBool,
+    limit: Duration,
+) -> Result<String, Error> {
     let started = Instant::now();
     let png = prepare(pic)?;
     use std::os::unix::process::CommandExt;
@@ -188,7 +203,7 @@ pub fn recognize_with(program: &Path, pic: &Picture, cancel: &AtomicBool) -> Res
         .env("OMP_THREAD_LIMIT", "1")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
-        .stderr(Stdio::null())
+        .stderr(Stdio::piped())
         .spawn()
         .map_err(|e| match e.kind() {
             std::io::ErrorKind::NotFound => Error::Missing,
@@ -199,6 +214,15 @@ pub fn recognize_with(program: &Path, pic: &Picture, cancel: &AtomicBool) -> Res
     let mut stdout = child.stdout.take().expect("piped");
     let writer = std::thread::spawn(move || {
         let _ = stdin.write_all(&png);
+    });
+    // Only the kind of complaint is kept: what the program says may quote the picture.
+    let mut stderr = child.stderr.take().expect("piped");
+    let complaint = std::thread::spawn(move || {
+        let mut text = Vec::new();
+        let _ = (&mut stderr).take(64 << 10).read_to_end(&mut text);
+        let _ = std::io::copy(&mut stderr, &mut std::io::sink());
+        let text = String::from_utf8_lossy(&text);
+        text.contains("Error opening data file") || text.contains("Failed loading language")
     });
     let reader = std::thread::spawn(move || {
         let mut text = Vec::new();
@@ -215,7 +239,7 @@ pub fn recognize_with(program: &Path, pic: &Picture, cancel: &AtomicBool) -> Res
             stop(&mut child);
             break Err(Error::Canceled);
         }
-        if started.elapsed() > LIMIT {
+        if started.elapsed() > limit {
             stop(&mut child);
             break Err(Error::Failed("took too long".into()));
         }
@@ -223,6 +247,7 @@ pub fn recognize_with(program: &Path, pic: &Picture, cancel: &AtomicBool) -> Res
     };
     let _ = writer.join();
     let text = reader.join().unwrap_or_default();
+    let no_language = complaint.join().unwrap_or(false);
     let status = outcome?;
     crate::log!(
         "ocr: {}x{} picture read in {} ms, exit {:?}, {} bytes",
@@ -233,6 +258,9 @@ pub fn recognize_with(program: &Path, pic: &Picture, cancel: &AtomicBool) -> Res
         text.len()
     );
     if !status.success() {
+        if no_language {
+            return Err(Error::MissingLanguage);
+        }
         return Err(Error::Failed(format!("exit {:?}", status.code())));
     }
     let text = clean(&String::from_utf8_lossy(&text));

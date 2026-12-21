@@ -222,3 +222,108 @@ fn a_big_picture_is_sent_whole_to_the_program() {
     let got = recognize_with(&p, &pic, &never()).unwrap();
     assert!(got.trim().parse::<u64>().unwrap() > 1_000_000, "{got}");
 }
+
+#[test]
+fn missing_language_data_names_its_package() {
+    let d = scratch("lang");
+    let p = fake(
+        &d,
+        "tesseract",
+        "cat >/dev/null; echo 'Error opening data file /x/eng.traineddata' >&2; exit 1",
+    );
+    let got = recognize_with(&p, &white(10, 10), &never());
+    assert_eq!(got, Err(Error::MissingLanguage));
+    assert!(got.unwrap_err().to_string().contains("tesseract-ocr-eng"));
+}
+
+#[test]
+fn a_read_that_runs_past_its_limit_is_stopped_and_reported() {
+    let d = scratch("limit");
+    let pid = d.join("pid");
+    let p = fake(
+        &d,
+        "tesseract",
+        &format!("echo $$ > {}\ncat >/dev/null\nexec sleep 30", pid.display()),
+    );
+    let start = std::time::Instant::now();
+    let got = recognize_within(
+        &p,
+        &white(10, 10),
+        &never(),
+        std::time::Duration::from_millis(400),
+    );
+    assert!(
+        matches!(got, Err(Error::Failed(ref m)) if m == "took too long"),
+        "{got:?}"
+    );
+    assert!(start.elapsed() < std::time::Duration::from_secs(5));
+    let pid: i32 = std::fs::read_to_string(&pid)
+        .unwrap()
+        .trim()
+        .parse()
+        .unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(200));
+    assert!(
+        unsafe { libc::kill(pid, 0) } != 0,
+        "the program is still running"
+    );
+}
+
+/// Run as a child of `the_program_dies_with_the_process_that_started_it`: starts a slow read and waits for it.
+#[test]
+fn helper_for_the_parent_death_test() {
+    let Some(dir) = std::env::var_os("OCR_PDEATH_HELPER") else {
+        return;
+    };
+    let p = PathBuf::from(dir).join("tesseract");
+    let _ = recognize_with(&p, &white(10, 10), &never());
+}
+
+#[test]
+fn the_program_dies_with_the_process_that_started_it() {
+    let d = scratch("pdeath");
+    let pid = d.join("pid");
+    fake(
+        &d,
+        "tesseract",
+        &format!("echo $$ > {}\ncat >/dev/null\nexec sleep 60", pid.display()),
+    );
+    let mut helper = std::process::Command::new(std::env::current_exe().unwrap())
+        .args([
+            "--exact",
+            "ocr::tests::helper_for_the_parent_death_test",
+            "--nocapture",
+        ])
+        .env("OCR_PDEATH_HELPER", &d)
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .unwrap();
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    while !pid.exists() || std::fs::read_to_string(&pid).unwrap().trim().is_empty() {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the read never started"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    let child: i32 = std::fs::read_to_string(&pid)
+        .unwrap()
+        .trim()
+        .parse()
+        .unwrap();
+    assert!(
+        unsafe { libc::kill(child, 0) } == 0,
+        "the program runs while its parent lives"
+    );
+    helper.kill().unwrap();
+    helper.wait().unwrap();
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    while unsafe { libc::kill(child, 0) } == 0 {
+        if std::time::Instant::now() > deadline {
+            unsafe { libc::kill(child, libc::SIGKILL) };
+            panic!("the program outlived the process that started it");
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+}
