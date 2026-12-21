@@ -416,7 +416,7 @@ impl Overlay {
         }
         let capturer = Capturer::from_connection(conn.clone())?;
         let theme = Theme::load(&config_home(&config));
-        let text = Text::load(theme.font_family.as_deref()).map_err(Error::Font)?;
+        let text = Text::load(theme.font_pattern().as_deref()).map_err(Error::Font)?;
         let abort = AbortHandle::new().map_err(|e| Error::Memory(format!("eventfd: {e}")))?;
         Ok(Overlay {
             conn,
@@ -538,7 +538,7 @@ impl Overlay {
         self.state.outputs_changed = false;
 
         self.theme = Theme::load(&config_home(&self.config));
-        self.text = Text::load(self.theme.font_family.as_deref()).map_err(Error::Font)?;
+        self.text = Text::load(self.theme.font_pattern().as_deref()).map_err(Error::Font)?;
         let qh = self.queue.handle();
 
         // Surfaces first, without the keyboard, so the compositor maps them while the screens are captured.
