@@ -52,7 +52,10 @@ impl RenderJob {
         }
         .clamp_to(cw as f32, ch as f32)?;
         let (x, y) = (inside.x0 as u32, inside.y0 as u32);
-        let (w, h) = ((inside.x1 - inside.x0) as u32, (inside.y1 - inside.y0) as u32);
+        let (w, h) = (
+            (inside.x1 - inside.x0) as u32,
+            (inside.y1 - inside.y0) as u32,
+        );
         (w > 0 && h > 0).then(|| crate::ocr::region(&out, x, y, w, h))
     }
 

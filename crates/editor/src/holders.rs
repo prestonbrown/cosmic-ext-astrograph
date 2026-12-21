@@ -8,7 +8,9 @@ use std::time::Duration;
 
 use cosmic_ext_astrograph::client;
 use cosmic_ext_astrograph::clipboard::{Clipboard, ClipboardSink};
-use cosmic_ext_astrograph::editor::handover::{Handover, Holders, Report, hand_over};
+use cosmic_ext_astrograph::editor::handover::{
+    Handover, Holders, Report, hand_over, hand_over_text,
+};
 use cosmic_ext_astrograph::editor::io;
 use cosmic_ext_astrograph::service::server::socket_path;
 
@@ -57,19 +59,29 @@ pub fn hand_over_within_limit(
     stays: bool,
     replaced: Vec<u64>,
 ) -> Result<Report, String> {
+    within_limit(move || {
+        hand_over(
+            &Real::default(),
+            &Handover {
+                png: png.as_deref(),
+                window_stays: stays,
+                replaced_unredacted: &replaced,
+            },
+        )
+    })
+}
+
+/// [`hand_over_text`] under the same limit.
+pub fn hand_over_text_within_limit(text: String, stays: bool) -> Result<Report, String> {
+    within_limit(move || hand_over_text(&Real::default(), &text, stays))
+}
+
+fn within_limit(work: impl FnOnce() -> Report + Send + 'static) -> Result<Report, String> {
     let (tx, rx) = mpsc::channel();
     std::thread::Builder::new()
         .name("handover".into())
         .spawn(move || {
-            let report = hand_over(
-                &Real::default(),
-                &Handover {
-                    png: png.as_deref(),
-                    window_stays: stays,
-                    replaced_unredacted: &replaced,
-                },
-            );
-            let _ = tx.send(report);
+            let _ = tx.send(work());
         })
         .map_err(|e| format!("cannot start the hand-over: {e}"))?;
     rx.recv_timeout(TOTAL_TIME)

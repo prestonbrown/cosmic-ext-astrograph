@@ -1,6 +1,7 @@
 //! The editor window: a thin shell over `editor::session::Session`.
 
 use std::path::PathBuf;
+use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex};
 
 use cosmic::app::{Core, Task};
@@ -17,7 +18,7 @@ use cosmic_ext_astrograph::editor::handover::{
 use cosmic_ext_astrograph::editor::io;
 use cosmic_ext_astrograph::editor::io::SaveError;
 use cosmic_ext_astrograph::editor::keys::{Cmd, Key, Mods, Tool};
-use cosmic_ext_astrograph::editor::marks::{Color, RedactStyle};
+use cosmic_ext_astrograph::editor::marks::{Color, Rect, RedactStyle};
 use cosmic_ext_astrograph::editor::notes::save_note;
 use cosmic_ext_astrograph::editor::session::{SaveDone, Session};
 use cosmic_ext_astrograph::editor::textedit::Motion;
@@ -49,6 +50,10 @@ pub enum Message {
     Undo,
     Redo,
     Copy,
+    /// Read the text in the whole picture and copy it.
+    CopyText,
+    /// The read with this number finished: copied, or the sentence that says why not.
+    TextRead(u32, Result<(), String>),
     Save,
     SaveAsOpen,
     SaveAsText(String),
@@ -140,6 +145,9 @@ pub struct App {
     opened: Option<u64>,
     /// Digests of copies this editor made while the picture had no redaction.
     copies: Vec<u64>,
+    /// The running text read: its number, and the flag that cancels it.
+    reading: Option<(u32, Arc<AtomicBool>)>,
+    reads_started: u32,
     pub narrow: bool,
     pub style_open: bool,
     /// ASTROGRAPH_EDITOR_TRACE is set: log pointer input (positions only).
@@ -160,7 +168,7 @@ pub fn run(file: PathBuf) -> i32 {
     }
 }
 
-fn stamp() -> String {
+pub fn stamp() -> String {
     chrono::Local::now()
         .format("%Y-%m-%d %H:%M:%S%.3f")
         .to_string()
@@ -229,7 +237,51 @@ impl App {
         }
     }
 
-    fn quit(&self) -> Task<Message> {
+    /// Reads the text in the result, or in `area` of it, on a worker thread. A read already running is canceled.
+    fn text_task(&mut self, area: Option<Rect>) -> Task<Message> {
+        let Some(s) = &self.session else {
+            return Task::none();
+        };
+        let job = s.render_job();
+        self.cancel_reading();
+        self.reads_started += 1;
+        let number = self.reads_started;
+        let cancel = Arc::new(AtomicBool::new(false));
+        self.reading = Some((number, cancel.clone()));
+        self.banner_with("Reading the text...", false, false);
+        cosmic::task::future(async move {
+            let result = tokio::task::spawn_blocking(move || {
+                crate::text::read_and_copy(&job, area, &cancel)
+            })
+            .await
+            .map_err(|e| e.to_string())
+            .and_then(|r| r);
+            Message::TextRead(number, result)
+        })
+    }
+
+    fn cancel_reading(&mut self) {
+        if let Some((_, cancel)) = self.reading.take() {
+            cancel.store(true, std::sync::atomic::Ordering::SeqCst);
+        }
+    }
+
+    fn text_read(&mut self, number: u32, result: Result<(), String>) {
+        if self.reading.as_ref().map(|(n, _)| *n) != Some(number) {
+            return;
+        }
+        self.reading = None;
+        if let Some(s) = &mut self.session {
+            s.grab = None;
+        }
+        match result {
+            Ok(()) => self.banner_with("Text copied.", false, false),
+            Err(e) => self.banner(e, true),
+        }
+    }
+
+    fn quit(&mut self) -> Task<Message> {
+        self.cancel_reading();
         if std::env::var_os("ASTROGRAPH_EDITOR_PERF").is_some()
             && let Some((n, p50, p95, max)) = redraw_summary()
         {
@@ -435,6 +487,7 @@ impl App {
     fn cmd(&mut self, cmd: Cmd) -> Task<Message> {
         match cmd {
             Cmd::Copy => self.copy_task(),
+            Cmd::CopyText => self.text_task(None),
             Cmd::Paste => {
                 cosmic::iced::clipboard::read().map(|t| cosmic::Action::App(Message::Pasted(t)))
             }
@@ -568,6 +621,8 @@ impl Application for App {
             saving_redaction: false,
             saving_to: None,
             copies: Vec::new(),
+            reading: None,
+            reads_started: 0,
             opened: std::fs::read(&flags.file).ok().map(|b| io::digest(&b)),
             narrow: false,
             style_open: false,
@@ -615,6 +670,7 @@ impl Application for App {
                 | Message::Mods(_)
                 | Message::WindowScale(_)
                 | Message::Handed(..)
+                | Message::TextRead(..)
                 | Message::DismissBanner
                 | Message::Input(Input::Resized(_))
         );
@@ -640,6 +696,9 @@ impl Application for App {
                         Input::Move(p) => s.motion(p.x, p.y, m),
                         Input::Release(p, b) => s.release_button(p.x, p.y, m, b),
                         Input::Wheel(p, lines) => s.wheel(p.x, p.y, lines),
+                    }
+                    if let Some(area) = s.take_text_request() {
+                        task = self.text_task(Some(area));
                     }
                 }
             }
@@ -679,6 +738,8 @@ impl Application for App {
                 }
             }
             Message::Copy => task = self.cmd(Cmd::Copy),
+            Message::CopyText => task = self.cmd(Cmd::CopyText),
+            Message::TextRead(number, result) => self.text_read(number, result),
             Message::Save => task = self.cmd(Cmd::Save),
             Message::SaveAsOpen => task = self.cmd(Cmd::SaveAs),
             Message::SaveAsText(t) => self.dialog = Some(Dialog::SaveAs(t)),

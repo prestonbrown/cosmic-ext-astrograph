@@ -169,9 +169,20 @@ pub fn recognize_with(program: &Path, pic: &Picture, cancel: &AtomicBool) -> Res
     let started = Instant::now();
     let png = prepare(pic)?;
     use std::os::unix::process::CommandExt;
-    let mut child = Command::new(program)
-        // Its own process group, so a stop reaches anything the program started.
-        .process_group(0)
+    let mut command = Command::new(program);
+    // Its own process group, so a stop reaches anything the program started.
+    command.process_group(0);
+    // The program dies with the thread that started it, so closing a window or stopping the service during a read
+    // leaves nothing running.
+    unsafe {
+        command.pre_exec(|| {
+            if libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL) != 0 {
+                return Err(std::io::Error::last_os_error());
+            }
+            Ok(())
+        });
+    }
+    let mut child = command
         .args(["stdin", "stdout"])
         // One thread per read: more only spin on a shared machine.
         .env("OMP_THREAD_LIMIT", "1")
