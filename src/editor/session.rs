@@ -114,6 +114,8 @@ pub struct Session {
     font: Text,
     /// Color around the picture.
     pub background: [u8; 3],
+    /// Color of the selection outline, handles, caret and crop outline.
+    pub accent: [u8; 3],
 }
 
 impl Session {
@@ -146,6 +148,7 @@ impl Session {
             display: Display::new(),
             font,
             background: [0x20, 0x20, 0x20],
+            accent: [0xa1, 0xc0, 0xeb],
         }
     }
 
@@ -753,17 +756,17 @@ impl Session {
             chrome::crop(&mut layer, keep, (self.pic.width, self.pic.height), view);
         }
         if let Some(area) = self.grab {
-            chrome::grab(&mut layer, area, view);
+            chrome::grab(&mut layer, area, view, self.accent);
         }
         if let Some(m) = self.selected.and_then(|id| self.doc.get(id)) {
-            chrome::selection(&mut layer, m, view, &self.font);
+            chrome::selection(&mut layer, m, view, &self.font, self.accent);
         }
         if let Some((e, m)) = self
             .editing
             .as_ref()
             .and_then(|e| self.doc.get(e.id).map(|m| (e, m)))
         {
-            chrome::caret(&mut layer, m, &e.edit, view, &self.font);
+            chrome::caret(&mut layer, m, &e.edit, view, &self.font, self.accent);
         }
         render::composite(&mut out, 4, &layer);
         (w, h, out)

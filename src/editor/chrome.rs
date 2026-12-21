@@ -8,7 +8,6 @@ use super::marks::{Mark, Measure, Rect};
 use super::render::View;
 use super::textedit::TextEdit;
 
-const ACCENT: [u8; 3] = [0x4d, 0x9d, 0xff];
 const HANDLE: f32 = 4.5;
 
 fn paint(rgb: [u8; 3], alpha: u8) -> Paint<'static> {
@@ -29,8 +28,8 @@ fn whole_pixels(l: f32, t: f32, r: f32, b: f32) -> Option<resvg::tiny_skia::Rect
     resvg::tiny_skia::Rect::from_ltrb(l, t, r.round().max(l + 1.0), b.round().max(t + 1.0))
 }
 
-/// Outlines `mark` and draws its handles.
-pub fn selection(layer: &mut Pixmap, mark: &Mark, view: View, m: &dyn Measure) {
+/// Outlines `mark` and draws its handles, in the `accent` color.
+pub fn selection(layer: &mut Pixmap, mark: &Mark, view: View, m: &dyn Measure, accent: [u8; 3]) {
     let b = mark.bounds(m);
     let pad = mark.stroke_width() / 2.0 + 3.0 / view.scale;
     let g = b.grow(pad);
@@ -45,7 +44,7 @@ pub fn selection(layer: &mut Pixmap, mark: &Mark, view: View, m: &dyn Measure) {
         };
         layer.stroke_path(
             &PathBuilder::from_rect(r),
-            &paint(ACCENT, 255),
+            &paint(accent, 255),
             &stroke,
             Transform::identity(),
             None,
@@ -68,7 +67,7 @@ pub fn selection(layer: &mut Pixmap, mark: &Mark, view: View, m: &dyn Measure) {
             };
             layer.stroke_path(
                 &path,
-                &paint(ACCENT, 255),
+                &paint(accent, 255),
                 &stroke,
                 Transform::identity(),
                 None,
@@ -130,7 +129,7 @@ pub fn crop(layer: &mut Pixmap, keep: Rect, pic: (u32, u32), view: View) {
 }
 
 /// Outlines the area whose text is read, with a light fill so it shows on any picture.
-pub fn grab(layer: &mut Pixmap, area: Rect, view: View) {
+pub fn grab(layer: &mut Pixmap, area: Rect, view: View, accent: [u8; 3]) {
     let (p, q) = (
         view.to_layer(super::marks::Pt::new(area.x0, area.y0)),
         view.to_layer(super::marks::Pt::new(area.x1, area.y1)),
@@ -141,7 +140,7 @@ pub fn grab(layer: &mut Pixmap, area: Rect, view: View) {
     let path = PathBuilder::from_rect(rect);
     layer.fill_path(
         &path,
-        &paint([80, 150, 255], 50),
+        &paint(accent, 50),
         resvg::tiny_skia::FillRule::Winding,
         Transform::identity(),
         None,
@@ -152,7 +151,7 @@ pub fn grab(layer: &mut Pixmap, area: Rect, view: View) {
     };
     layer.stroke_path(
         &path,
-        &paint([80, 150, 255], 255),
+        &paint(accent, 255),
         &stroke,
         Transform::identity(),
         None,
@@ -160,7 +159,14 @@ pub fn grab(layer: &mut Pixmap, area: Rect, view: View) {
 }
 
 /// The selected part of the text being edited, shaded, and the caret as a thin bar.
-pub fn caret(layer: &mut Pixmap, mark: &Mark, edit: &TextEdit, view: View, m: &dyn Measure) {
+pub fn caret(
+    layer: &mut Pixmap,
+    mark: &Mark,
+    edit: &TextEdit,
+    view: View,
+    m: &dyn Measure,
+    accent: [u8; 3],
+) {
     use super::marks::{LINE_HEIGHT_FACTOR, Pt, Shape};
     let Shape::Text { at, text } = &mark.shape else {
         return;
@@ -191,7 +197,7 @@ pub fn caret(layer: &mut Pixmap, mark: &Mark, edit: &TextEdit, view: View, m: &d
                 view.to_layer(Pt::new(x1, y + line_h)),
             );
             if let Some(rect) = whole_pixels(p.x, p.y, q.x, q.y) {
-                layer.fill_rect(rect, &paint(ACCENT, 90), Transform::identity(), None);
+                layer.fill_rect(rect, &paint(accent, 90), Transform::identity(), None);
             }
         }
     }
@@ -201,6 +207,6 @@ pub fn caret(layer: &mut Pixmap, mark: &Mark, edit: &TextEdit, view: View, m: &d
         view.to_layer(Pt::new(x + 1.5 / view.scale, y + size * 1.15)),
     );
     if let Some(rect) = whole_pixels(p.x, p.y, q.x.max(p.x + 2.0), q.y) {
-        layer.fill_rect(rect, &paint(ACCENT, 255), Transform::identity(), None);
+        layer.fill_rect(rect, &paint(accent, 255), Transform::identity(), None);
     }
 }

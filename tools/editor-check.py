@@ -115,11 +115,15 @@ class Rig:
             shutil.copy(f"{RUN}/run.log", os.path.join(WORK, "run.log"))
         sh("vdesk", "stop", check=False)
 
-    def launch(self, path, dark=True, perf=False, binary=None, opens=True, env_extra=()):
-        cfg = os.path.join(WORK, "config-dark" if dark else "config-light")
-        mode = os.path.join(cfg, "cosmic", "com.system76.CosmicTheme.Mode", "v1")
-        os.makedirs(mode, exist_ok=True)
-        open(os.path.join(mode, "is_dark"), "w").write("true" if dark else "false")
+    def launch(self, path, dark=True, perf=False, binary=None, opens=True, env_extra=(), profile=None):
+        cfg = os.path.join(WORK, f"config-{profile}" if profile else "config-dark" if dark else "config-light")
+        if profile:
+            # A made-up theme in the v2 format, never the user's own.
+            sh(os.path.join(HERE, "theme-profile.sh"), cfg, profile)
+        else:
+            mode = os.path.join(cfg, "cosmic", "com.system76.CosmicTheme.Mode", "v1")
+            os.makedirs(mode, exist_ok=True)
+            open(os.path.join(mode, "is_dark"), "w").write("true" if dark else "false")
         state = os.path.join(WORK, "state")
         os.makedirs(state, exist_ok=True)
         # vdesk shares the live XDG_RUNTIME_DIR: without its own socket path the editor would hand pictures to a
@@ -728,6 +732,29 @@ def scenario_ocr():
             os.kill(pid, 9)
     finally:
         rig.stop()
+
+
+def scenario_theme():
+    """One screenshot per theme profile, with a rectangle selected, named theme-$THEME_TAG-PROFILE.png."""
+    print("== theme", flush=True)
+    tag = os.environ.get("THEME_TAG", "after")
+    d = os.path.join(WORK, "theme")
+    shutil.rmtree(d, ignore_errors=True)
+    os.makedirs(d)
+    path = os.path.join(d, "a.png")
+    sh("python3", "-I", os.path.join(HERE, "editor-fixture.py"), path, "1600", "900")
+    pic = (1600, 900)
+    for profile in ("dark", "light", "orange", "square", "round", "spacious", "hc"):
+        rig = Rig((1200, 800))
+        try:
+            rig.launch(path, profile=profile)
+            rig.send("key r")
+            rig.drag((300, 300), (700, 600), pic)
+            rig.send("key s")
+            rig.click((500, 300), pic)
+            rig.shot(f"theme-{tag}-{profile}.png")
+        finally:
+            rig.stop()
 
 
 for name in SCENARIOS:

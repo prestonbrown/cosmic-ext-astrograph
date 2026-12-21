@@ -1,7 +1,8 @@
 #!/bin/bash
 # toolbar-shots.sh OUTDIR: screenshots of the toolbar in an already running nested compositor started with the
 # vinput daemon (see toolbar-check.sh). For each scale (1, 1.5) and theme (dark, light): idle, hover, window mode,
-# options open, countdown, first-run line. Uses a scratch config with a copy of the COSMIC theme files.
+# options open, countdown, first-run line. Uses a scratch config with a made-up theme
+# (tools/theme-profile.sh), never the real one.
 set -u
 cd "$(dirname "$0")/.." || exit 1
 ROOT=$PWD
@@ -32,16 +33,12 @@ x, y, w, h = (float(v) for v in line[1:5])
 print(round((x + w / 2) * scale), round((y + h / 2) * scale))
 PY
 }
-for p in Dark Light Mode; do
-  mkdir -p "$V/cfg/cosmic"
-  [ -d "$HOME/.config/cosmic/com.system76.CosmicTheme.$p" ] && cp -r "$HOME/.config/cosmic/com.system76.CosmicTheme.$p" "$V/cfg/cosmic/"
-done
 nest bg menu python3 -I "$ROOT/tools/menu.py"
 for scale in 1 1.5; do
   nest in cosmic-randr mode --scale $scale WINIT-0 1920 1080 > /dev/null; sleep 1.5
   W=$(python3 -c "print(round(1920/$scale))"); H=$(python3 -c "print(round(1080/$scale))")
   for theme in dark light; do
-    printf '%s' "$([ $theme = dark ] && echo true || echo false)" > "$V/cfg/cosmic/com.system76.CosmicTheme.Mode/v1/is_dark"
+    "$ROOT/tools/theme-profile.sh" "$V/cfg" "$theme"
     nest bg svc "$BIN" serve; sleep 1.5
     open() {   # settings text, mode verb
       mkdir -p "$V/cfg/cosmic-ext-astrograph"; printf '%s' "$1" > "$V/cfg/cosmic-ext-astrograph/settings.ron"

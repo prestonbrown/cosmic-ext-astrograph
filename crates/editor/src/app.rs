@@ -228,6 +228,16 @@ fn first_time(name: &str) -> bool {
     true
 }
 
+/// The editing aids and the area around the picture take the theme's accent and window background.
+fn apply_theme(s: &mut Session, theme: &cosmic::cosmic_theme::Theme) {
+    let rgb = |c: &cosmic::cosmic_theme::palette::Srgba| {
+        let q = |v: f32| (v.clamp(0.0, 1.0) * 255.0).round() as u8;
+        [q(c.red), q(c.green), q(c.blue)]
+    };
+    s.accent = rgb(&theme.accent_color());
+    s.background = rgb(&theme.bg_color());
+}
+
 impl App {
     fn refresh(&mut self) {
         let scale = self.window_scale * self.core.scale_factor();
@@ -657,11 +667,7 @@ impl Application for App {
             (Ok(pic), Ok(font)) => {
                 eprintln!("{} opened {}x{}", stamp(), pic.width, pic.height);
                 let mut s = Session::new(pic, flags.file.clone(), font);
-                s.background = if cosmic::theme::is_dark() {
-                    [0x1b, 0x1b, 0x1b]
-                } else {
-                    [0xd8, 0xd8, 0xd8]
-                };
+                apply_theme(&mut s, cosmic::theme::active().cosmic());
                 (Some(s), None)
             }
             (Err(e), _) => {
@@ -692,6 +698,18 @@ impl Application for App {
             trace: std::env::var_os("ASTROGRAPH_EDITOR_TRACE").is_some(),
         };
         (app, Task::none())
+    }
+
+    fn system_theme_update(
+        &mut self,
+        _keys: &[&'static str],
+        new_theme: &cosmic::cosmic_theme::Theme,
+    ) -> Task<Message> {
+        if let Some(s) = &mut self.session {
+            apply_theme(s, new_theme);
+        }
+        self.refresh();
+        Task::none()
     }
 
     fn on_window_resize(&mut self, _id: window::Id, width: f32, _height: f32) {

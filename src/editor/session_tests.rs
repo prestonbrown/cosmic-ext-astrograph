@@ -463,6 +463,29 @@ fn the_frame_shows_the_marks_and_the_selection_but_the_export_shows_only_marks()
     );
 }
 
+#[test]
+fn the_selection_outline_takes_the_accent_color() {
+    for (accent, dominant) in [([255, 0, 0], 0usize), ([0, 255, 0], 1), ([0, 0, 255], 2)] {
+        let mut s = session();
+        s.accent = accent;
+        s.set_tool(Tool::Redact);
+        s.style.color = [0, 0, 0];
+        drag(&mut s, (20.0, 20.0), (80.0, 60.0), NONE);
+        s.set_tool(Tool::Select);
+        s.press(50.0, 40.0, Button::Left);
+        s.release(50.0, 40.0, NONE);
+        let (_, _, frame) = s.frame();
+        // Over white, a red, green or blue outline keeps its own channel at 255 and lowers the other two equally.
+        let px = &frame[(15 * 200 + 50) * 4..(15 * 200 + 50) * 4 + 3];
+        let others: Vec<u8> = (0..3).filter(|c| *c != dominant).map(|c| px[c]).collect();
+        assert_eq!(px[dominant], 255, "{accent:?}");
+        assert!(
+            others[0] < 255 && others[0] == others[1],
+            "{accent:?} {px:?}"
+        );
+    }
+}
+
 fn start_text(s: &mut Session, at: (f32, f32)) {
     s.set_tool(Tool::Text);
     s.press(at.0, at.1, Button::Left);
