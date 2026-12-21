@@ -45,18 +45,21 @@ fn card_picture_point(slot: u32) -> (f64, f64) {
     (f64::from(b.0 + b.2) / 2.0, f64::from(b.1 + 30))
 }
 
-/// A button's center: three of them share the card's bottom, 64 px wide, 6 apart, 8 in from its edges.
+/// A button's center: they share the card's bottom, 6 apart, 8 in from its edges.
 fn button(slot: u32, index: u32) -> (f64, f64) {
     let b = card(slot);
-    (
-        f64::from(b.0 + 8 + index * 70 + 32),
-        f64::from(b.3 - 8 - 14),
-    )
+    // Four buttons share 186 px by the width of their labels plus three: Copy, Copy text, Pin, Delete.
+    const WEIGHTS: [f64; 4] = [7.0, 12.0, 6.0, 9.0];
+    let unit = 186.0 / WEIGHTS.iter().sum::<f64>();
+    let before: f64 = WEIGHTS[..index as usize].iter().sum::<f64>() * unit + 6.0 * f64::from(index);
+    let mid = before + WEIGHTS[index as usize] * unit / 2.0;
+    (f64::from(b.0) + 8.0 + mid, f64::from(b.3 - 8 - 14))
 }
 
 const COPY: u32 = 0;
-const PIN: u32 = 1;
-const DELETE: u32 = 2;
+const COPY_TEXT: u32 = 1;
+const PIN: u32 = 2;
+const DELETE: u32 = 3;
 
 struct Shot {
     w: u32,
@@ -103,7 +106,10 @@ impl Rig {
     }
 
     fn start_with(settings: &Settings) -> Rig {
-        let mut s = Scratch::new();
+        Rig::start_on(Scratch::new(), settings)
+    }
+
+    fn start_on(mut s: Scratch, settings: &Settings) -> Rig {
         s.set_settings(settings);
         // An editor that writes its arguments down, one per line.
         let editor = s.p("editor.sh");
@@ -330,7 +336,7 @@ fn hovering_keeps_the_card_and_shows_the_buttons_and_leaving_lets_it_go() {
     let with_buttons = rig.snap();
     rig.shot("02-hover");
     let b = button(0, PIN);
-    let on_button = |s: &Shot| s.px(b.0 as u32 - 20, b.1 as u32 - 8);
+    let on_button = |s: &Shot| s.px(b.0 as u32 - 13, b.1 as u32 - 8);
     assert_ne!(
         on_button(&plain),
         on_button(&with_buttons),
@@ -367,6 +373,70 @@ fn the_copy_button_puts_the_saved_file_on_the_clipboard_and_dismisses_the_card()
         std::thread::sleep(Duration::from_millis(100));
     }
     rig.wait_changed("the card to go", |c| c.is_none());
+    rig.finish();
+}
+
+/// The words of `text`, one space apart: Tesseract's paragraph breaks do not matter to what was read.
+fn words(text: &[u8]) -> String {
+    String::from_utf8_lossy(text)
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+#[test]
+#[ignore = "needs a nested cosmic-comp: tools/thumb-check.sh"]
+fn the_copy_text_button_puts_the_words_in_the_picture_on_the_clipboard_as_text() {
+    *probe::TEXT.lock().unwrap() = vec!["Quarterly report 2026".into(), "Totals are final".into()];
+    let mut rig = Rig::start();
+    probe::TEXT.lock().unwrap().clear();
+    rig.capture();
+    rig.wait_changed("the thumbnail", |c| c.is_some());
+    rig.click(button(0, COPY_TEXT));
+    let deadline = Instant::now() + Duration::from_secs(30);
+    loop {
+        let got = rig.s.paste_text().map(|t| words(&t));
+        if got.as_deref() == Some("Quarterly report 2026 Totals are final") {
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "the clipboard never got the text (has {got:?}):\n{}",
+            rig.s.log()
+        );
+        std::thread::sleep(Duration::from_millis(200));
+    }
+    assert!(
+        rig.s.paste().is_none(),
+        "the picture is not on the clipboard as well"
+    );
+    rig.wait_changed("the card to go", |c| c.is_none());
+    rig.finish();
+}
+
+#[test]
+#[ignore = "needs a nested cosmic-comp: tools/thumb-check.sh"]
+fn without_tesseract_copy_text_says_what_to_install_and_the_card_stays() {
+    *probe::TEXT.lock().unwrap() = vec!["Quarterly report 2026".into()];
+    let mut s = Scratch::new();
+    // A search path with no Tesseract in it.
+    let empty = s.p("no-programs");
+    fs::create_dir_all(&empty).unwrap();
+    s.service_path = Some(empty.display().to_string());
+    let mut rig = Rig::start_on(s, &Settings::default());
+    probe::TEXT.lock().unwrap().clear();
+    rig.capture();
+    rig.wait_changed("the thumbnail", |c| c.is_some());
+    rig.click(button(0, COPY_TEXT));
+    rig.wait_log(1, "copy text failed");
+    let log = rig.s.log();
+    assert!(
+        log.contains("tesseract-ocr"),
+        "the failure names the package:\n{log}"
+    );
+    assert!(rig.s.paste_text().is_none(), "nothing was copied");
+    std::thread::sleep(Duration::from_millis(500));
+    assert!(rig.changed().is_some(), "the card is still there");
     rig.finish();
 }
 
