@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 use super::Session;
 use crate::editor::history::History;
 use crate::editor::io::{self, FileStamp, Format, Picture, SaveError};
-use crate::editor::marks::Doc;
+use crate::editor::marks::{Doc, Rect};
 use crate::editor::render;
 use crate::overlay::text::Text;
 
@@ -34,6 +34,26 @@ impl RenderJob {
     /// The picture with every mark drawn in and the crop applied.
     pub fn export(&self) -> Picture {
         render::export(&self.pic, &self.doc, &self.font)
+    }
+
+    /// The pixels to read text from: the result with every mark and redaction drawn in, or the part of it inside
+    /// `area` (in the opened picture's pixels). `None` when the area lies outside the result.
+    pub fn text_picture(&self, area: Option<Rect>) -> Option<Picture> {
+        let out = self.export();
+        let Some(area) = area else {
+            return Some(out);
+        };
+        let (cx, cy, cw, ch) = render::crop_pixels(&self.doc, self.pic.width, self.pic.height);
+        let inside = Rect {
+            x0: area.x0.round() - cx as f32,
+            y0: area.y0.round() - cy as f32,
+            x1: area.x1.round() - cx as f32,
+            y1: area.y1.round() - cy as f32,
+        }
+        .clamp_to(cw as f32, ch as f32)?;
+        let (x, y) = (inside.x0 as u32, inside.y0 as u32);
+        let (w, h) = ((inside.x1 - inside.x0) as u32, (inside.y1 - inside.y0) as u32);
+        (w > 0 && h > 0).then(|| crate::ocr::region(&out, x, y, w, h))
     }
 
     /// The result as a PNG.

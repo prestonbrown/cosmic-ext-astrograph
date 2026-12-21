@@ -129,6 +129,36 @@ pub fn crop(layer: &mut Pixmap, keep: Rect, pic: (u32, u32), view: View) {
     }
 }
 
+/// Outlines the area whose text is read, with a light fill so it shows on any picture.
+pub fn grab(layer: &mut Pixmap, area: Rect, view: View) {
+    let (p, q) = (
+        view.to_layer(super::marks::Pt::new(area.x0, area.y0)),
+        view.to_layer(super::marks::Pt::new(area.x1, area.y1)),
+    );
+    let Some(rect) = ltrb(p.x, p.y, q.x, q.y) else {
+        return;
+    };
+    let path = PathBuilder::from_rect(rect);
+    layer.fill_path(
+        &path,
+        &paint([80, 150, 255], 50),
+        resvg::tiny_skia::FillRule::Winding,
+        Transform::identity(),
+        None,
+    );
+    let stroke = Stroke {
+        width: 1.5,
+        ..Stroke::default()
+    };
+    layer.stroke_path(
+        &path,
+        &paint([80, 150, 255], 255),
+        &stroke,
+        Transform::identity(),
+        None,
+    );
+}
+
 /// The selected part of the text being edited, shaded, and the caret as a thin bar.
 pub fn caret(layer: &mut Pixmap, mark: &Mark, edit: &TextEdit, view: View, m: &dyn Measure) {
     use super::marks::{LINE_HEIGHT_FACTOR, Pt, Shape};

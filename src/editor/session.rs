@@ -60,6 +60,10 @@ enum Drag {
         start: Pt,
         before: Doc,
     },
+    /// Dragging out the area whose text is read.
+    Grab {
+        start: Pt,
+    },
     Pan {
         last: (f32, f32),
     },
@@ -94,6 +98,10 @@ pub struct Session {
     /// What each tool used last, restored when it is picked again.
     styles: HashMap<Tool, Style>,
     pub selected: Option<u32>,
+    /// The area of the copy-text tool, in picture pixels, while it is dragged out and after.
+    pub grab: Option<Rect>,
+    /// The area to read, finished by a drag and not yet taken.
+    text_request: Option<Rect>,
     drag: Option<Drag>,
     editing: Option<Editing>,
     last_click: Option<(Instant, Pt)>,
@@ -130,6 +138,8 @@ impl Session {
             style,
             styles: HashMap::new(),
             selected: None,
+            grab: None,
+            text_request: None,
             drag: None,
             editing: None,
             last_click: None,
@@ -214,6 +224,14 @@ impl Session {
         if tool != Tool::Select {
             self.selected = None;
         }
+        if tool != Tool::Grab {
+            self.grab = None;
+        }
+    }
+
+    /// The area a finished drag of the copy-text tool wants read, once.
+    pub fn take_text_request(&mut self) -> Option<Rect> {
+        self.text_request.take()
     }
 
     /// Changes the style for new marks and for the selected mark.
@@ -353,6 +371,10 @@ impl Session {
             Tool::Crop => {
                 self.doc.crop = Some(Rect::from_corners(p, p));
                 self.drag = Some(Drag::Crop { start: p, before });
+            }
+            Tool::Grab => {
+                self.grab = Some(Rect::from_corners(p, p));
+                self.drag = Some(Drag::Grab { start: p });
             }
         }
     }
@@ -513,6 +535,10 @@ impl Session {
                     }
                 }
             }
+            Some(Drag::Grab { start }) => {
+                let clamp = |p: Pt| Pt::new(p.x.clamp(0.0, w), p.y.clamp(0.0, h));
+                self.grab = Some(Rect::from_corners(clamp(*start), clamp(p)));
+            }
             Some(Drag::Crop { start, .. }) => {
                 let mut q = if mods.shift {
                     constrain::square(*start, p)
@@ -555,6 +581,13 @@ impl Session {
             Some(Drag::Move { before, .. }) | Some(Drag::Resize { before, .. }) => {
                 if self.doc != before {
                     self.history.record(before);
+                }
+            }
+            Some(Drag::Grab { .. }) => {
+                let area = self.grab.filter(|a| a.width() >= min && a.height() >= min);
+                self.text_request = area;
+                if area.is_none() {
+                    self.grab = None;
                 }
             }
             Some(Drag::Crop { before, .. }) => {
@@ -606,6 +639,7 @@ impl Session {
                 if self.tool == Tool::Crop {
                     self.set_crop(None);
                 }
+                self.grab = None;
             }
             Cmd::Type(s) => self.edit_text(|t, e| e.insert(t, &s)),
             Cmd::Newline => self.edit_text(|t, e| e.insert(t, "\n")),
@@ -616,7 +650,7 @@ impl Session {
             Cmd::Paste => return Some(cmd),
             Cmd::FinishText => self.finish_text(),
             Cmd::CancelText => self.cancel_text(),
-            Cmd::Copy | Cmd::Save | Cmd::SaveAs => return Some(cmd),
+            Cmd::Copy | Cmd::CopyText | Cmd::Save | Cmd::SaveAs => return Some(cmd),
         }
         None
     }
@@ -718,6 +752,9 @@ impl Session {
         if let Some(keep) = self.doc.crop {
             chrome::crop(&mut layer, keep, (self.pic.width, self.pic.height), view);
         }
+        if let Some(area) = self.grab {
+            chrome::grab(&mut layer, area, view);
+        }
         if let Some(m) = self.selected.and_then(|id| self.doc.get(id)) {
             chrome::selection(&mut layer, m, view, &self.font);
         }
@@ -740,3 +777,7 @@ pub use saving::{RenderJob, SaveDone, SaveJob, SaveOutcome, Saved};
 #[cfg(test)]
 #[path = "session_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "session_text_tests.rs"]
+mod text_tests;
