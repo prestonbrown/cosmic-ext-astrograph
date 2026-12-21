@@ -11,6 +11,10 @@ pub trait Holders {
     fn service_hold(&self, png: &[u8]) -> Result<(), String>;
     /// Serves `png` from this process until it exits or the clipboard changes.
     fn local_set(&self, png: &[u8]) -> Result<(), String>;
+    /// Asks the running service to keep `text` on the clipboard.
+    fn service_hold_text(&self, text: &str) -> Result<(), String>;
+    /// Serves `text` from this process until it exits or the clipboard changes.
+    fn local_set_text(&self, text: &str) -> Result<(), String>;
     /// Empties the clipboard if it holds exactly a picture with one of these digests. Whether it was emptied.
     fn clear_matching(&self, digests: &[u64]) -> Result<bool, String>;
 }
@@ -49,32 +53,43 @@ pub struct Report {
     pub failures: Vec<String>,
 }
 
+/// The service first, then this process when the window stays open. `None` when neither took it; each failure is
+/// added to `failures`.
+fn place(
+    failures: &mut Vec<String>,
+    window_stays: bool,
+    service: impl FnOnce() -> Result<(), String>,
+    local: impl FnOnce() -> Result<(), String>,
+) -> Option<Placed> {
+    match service() {
+        Ok(()) => return Some(Placed::Service),
+        Err(e) => failures.push(format!("service: {e}")),
+    }
+    if window_stays {
+        match local() {
+            Ok(()) => return Some(Placed::Local),
+            Err(e) => failures.push(format!("clipboard: {e}")),
+        }
+    }
+    None
+}
+
 pub fn hand_over(holders: &dyn Holders, what: &Handover<'_>) -> Report {
     let mut failures = Vec::new();
     let digest = what.png.map(super::io::digest);
-    if let Some(png) = what.png {
-        match holders.service_hold(png) {
-            Ok(()) => {
-                return Report {
-                    placed: Placed::Service,
-                    digest,
-                    failures,
-                };
-            }
-            Err(e) => failures.push(format!("service: {e}")),
-        }
-        if what.window_stays {
-            match holders.local_set(png) {
-                Ok(()) => {
-                    return Report {
-                        placed: Placed::Local,
-                        digest,
-                        failures,
-                    };
-                }
-                Err(e) => failures.push(format!("clipboard: {e}")),
-            }
-        }
+    if let Some(png) = what.png
+        && let Some(placed) = place(
+            &mut failures,
+            what.window_stays,
+            || holders.service_hold(png),
+            || holders.local_set(png),
+        )
+    {
+        return Report {
+            placed,
+            digest,
+            failures,
+        };
     }
     let placed = if what.replaced_unredacted.is_empty() {
         Placed::Nothing
@@ -91,6 +106,24 @@ pub fn hand_over(holders: &dyn Holders, what: &Handover<'_>) -> Report {
     Report {
         placed,
         digest,
+        failures,
+    }
+}
+
+/// Puts recognized text on the clipboard the same way: the service, else this process while the window stays.
+/// Text is never a redaction risk, so nothing is cleared when it cannot be placed.
+pub fn hand_over_text(holders: &dyn Holders, text: &str, window_stays: bool) -> Report {
+    let mut failures = Vec::new();
+    let placed = place(
+        &mut failures,
+        window_stays,
+        || holders.service_hold_text(text),
+        || holders.local_set_text(text),
+    )
+    .unwrap_or(Placed::Nothing);
+    Report {
+        placed,
+        digest: None,
         failures,
     }
 }
@@ -170,6 +203,14 @@ mod tests {
             self.calls.borrow_mut().push(format!("local {}", png.len()));
             self.local.map_or(Ok(()), |e| Err(e.into()))
         }
+        fn service_hold_text(&self, text: &str) -> Result<(), String> {
+            self.calls.borrow_mut().push(format!("service text {text}"));
+            self.service.map_or(Ok(()), |e| Err(e.into()))
+        }
+        fn local_set_text(&self, text: &str) -> Result<(), String> {
+            self.calls.borrow_mut().push(format!("local text {text}"));
+            self.local.map_or(Ok(()), |e| Err(e.into()))
+        }
         fn clear_matching(&self, digests: &[u64]) -> Result<bool, String> {
             self.calls.borrow_mut().push(format!("clear {digests:?}"));
             self.clear
@@ -179,6 +220,41 @@ mod tests {
     }
 
     const PNG: &[u8] = &[1, 2, 3];
+
+    #[test]
+    fn text_goes_to_the_service_first() {
+        let s = Script::default();
+        let r = hand_over_text(&s, "abc", true);
+        assert_eq!(r.placed, Placed::Service);
+        assert_eq!(*s.calls.borrow(), ["service text abc"]);
+    }
+
+    #[test]
+    fn text_without_the_service_is_served_by_the_open_window() {
+        let s = Script {
+            service: Some("not running"),
+            ..Script::default()
+        };
+        let r = hand_over_text(&s, "abc", true);
+        assert_eq!(r.placed, Placed::Local);
+        assert_eq!(r.failures, ["service: not running"]);
+        assert_eq!(*s.calls.borrow(), ["service text abc", "local text abc"]);
+    }
+
+    #[test]
+    fn text_that_nothing_can_place_is_reported_and_clears_nothing() {
+        let s = Script {
+            service: Some("down"),
+            local: Some("no seat"),
+            ..Script::default()
+        };
+        let r = hand_over_text(&s, "abc", true);
+        assert_eq!(r.placed, Placed::Nothing);
+        assert_eq!(r.failures, ["service: down", "clipboard: no seat"]);
+        assert!(!s.calls.borrow().iter().any(|c| c.starts_with("clear")));
+        let closed = hand_over_text(&s, "abc", false);
+        assert_eq!(closed.failures, ["service: down"]);
+    }
 
     fn with(png: bool, stays: bool, replaced: Option<u64>) -> Handover<'static> {
         let digests: &'static [u64] = match replaced {

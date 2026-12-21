@@ -38,6 +38,14 @@ impl Holders for Real {
         Clipboard::default().set_png(Arc::new(png.to_vec()))
     }
 
+    fn service_hold_text(&self, text: &str) -> Result<(), String> {
+        client::hold_text(&self.socket, text, SERVICE_TIME)
+    }
+
+    fn local_set_text(&self, text: &str) -> Result<(), String> {
+        Clipboard::default().set_text(Arc::new(text.as_bytes().to_vec()))
+    }
+
     fn clear_matching(&self, digests: &[u64]) -> Result<bool, String> {
         Clipboard::default().clear_if(|png| digests.contains(&io::digest(png)))
     }
