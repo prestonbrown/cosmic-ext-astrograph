@@ -163,7 +163,9 @@ impl Scratch {
 }
 
 impl Scratch {
-    /// The clipboard's plain text as another client sees it, or `None` when it offers none.
+    /// The clipboard's plain text as another client sees it, or `None` when it offers none. Not every test
+    /// binary that shares this file reads text.
+    #[allow(dead_code)]
     pub fn paste_text(&self) -> Option<Vec<u8>> {
         let out = self
             .command(
