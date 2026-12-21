@@ -22,7 +22,7 @@ The pictures use a made-up window.
 After a still is saved, a thumbnail of it slides in at the bottom right of that screen and goes
 away after 5 seconds.
 
-- **Hover** keeps it and shows Copy, Pin and Delete.
+- **Hover** keeps it and shows Copy, Copy text, Pin and Delete.
 - **Click** it to open the picture in the editor. The thumbnail goes.
 - **Drag** it into another app to drop the file there.
 - **Swipe** it to the right to dismiss it.
@@ -39,10 +39,13 @@ double-click to close it. Click it and press Esc to close it too.
 The **editor** opens from a thumbnail, from `cosmic-ext-astrograph edit FILE`, or from "Open with" on
 a picture.
 
-- Tools: select, arrow, line, rectangle, ellipse, pen, highlighter, text, numbered step, redact, crop.
+- Tools: select, arrow, line, rectangle, ellipse, pen, highlighter, text, numbered step, redact, crop,
+  and a tool (G) that copies the text in a dragged area.
 - **Redact** paints solid blocks, or random gray blocks that use nothing from the picture.
 - Ctrl+Z and Ctrl+Shift+Z undo and redo. Ctrl+C copies, Ctrl+S saves over the original, and
   Ctrl+Shift+S saves under another name.
+- **Copy text** (toolbar, or Ctrl+Shift+C) copies the text in the whole picture. It reads the result with
+  redactions already drawn in, so text under a redaction is never read.
 - Closing with unsaved marks asks to Save, Discard or Cancel.
 - A saved redaction replaces the pixels in the file. Nothing under it is kept.
 
@@ -219,9 +222,16 @@ Nothing on the network. The program talks to:
 - Not yet checked on a real COSMIC session: two screens with different scales, unplugging a
   screen during a selection, HDR and night light. The list is in `docs/COSMIC-CHECKLIST.md`.
 
+## Copy text
+
+Copy text runs Tesseract on this machine; nothing leaves it. It needs the `tesseract-ocr` package,
+which the Debian package recommends. Without it the button says which package to install and
+everything else works. A large picture takes a few seconds; the window stays usable meanwhile, and
+closing it stops the read.
+
 ## Planned
 
-Copy text from a picture and screen recording. Neither is in this version.
+Screen recording is not in this version.
 
 ## Uninstall
 

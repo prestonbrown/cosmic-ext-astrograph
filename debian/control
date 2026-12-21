@@ -17,6 +17,7 @@ Rules-Requires-Root: no
 Package: cosmic-ext-astrograph
 Architecture: amd64 arm64
 Depends: ${misc:Depends}, ${shlibs:Depends}, libxkbcommon0
+Recommends: tesseract-ocr
 Suggests: xdg-desktop-portal-cosmic
 Description: Screenshots for the COSMIC(TM) desktop
  Astrograph takes a picture of a region, a window or a whole screen, saves it
@@ -25,3 +26,6 @@ Description: Screenshots for the COSMIC(TM) desktop
  .
  A small resident service keeps it ready, so the selection opens within a
  fraction of a second of the key press.
+ .
+ Copy text reads the words in a picture with Tesseract (tesseract-ocr). The
+ rest of the program works without it.
