@@ -452,3 +452,16 @@ fn a_silent_service_is_given_up_on_within_the_limit() {
     assert!(begun.elapsed() < Duration::from_millis(1200), "{err}");
     t.join().unwrap();
 }
+
+#[test]
+fn only_two_pictures_are_received_at_once_and_a_place_is_given_back() {
+    let r = rig(Setup::default());
+    let first = r.service.hold_slot().expect("first place");
+    let second = r.service.hold_slot().expect("second place");
+    assert!(r.service.hold_slot().is_none(), "a third waits");
+    drop(first);
+    let third = r.service.hold_slot().expect("a place was given back");
+    assert!(r.service.hold_slot().is_none());
+    drop((second, third));
+    assert!(r.service.hold_slot().is_some());
+}

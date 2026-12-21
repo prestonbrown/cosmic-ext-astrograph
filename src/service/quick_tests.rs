@@ -218,3 +218,31 @@ fn with_no_focused_window_nothing_is_saved_and_a_notification_says_so() {
         )]
     );
 }
+
+#[test]
+fn a_desktop_with_one_screen_failing_saves_nothing() {
+    let r = rig(Setup {
+        failing: Some("B"),
+        ..two_screens()
+    });
+    let reply = r.service.handle(Request::Desktop { copy: false });
+    assert!(matches!(reply, Reply::Error(_)), "{reply:?}");
+    assert!(
+        r.shots().is_empty(),
+        "a picture with a screen missing would pass for the desktop"
+    );
+    assert!(r.copies().is_empty());
+}
+
+#[test]
+fn a_press_just_after_a_slow_capture_is_the_same_press() {
+    let r = rig(Setup {
+        slow: Duration::from_millis(700),
+        ..Setup::default()
+    });
+    r.service.handle(Request::Desktop { copy: false });
+    // The key was held through the capture: the next repeat comes right after it.
+    let second = r.service.handle(Request::Desktop { copy: false });
+    assert!(matches!(second, Reply::Ok(t) if t.starts_with("ignored")));
+    assert_eq!(r.shots().len(), 1);
+}

@@ -131,6 +131,8 @@ struct FakeScreens {
     origins: Vec<(f64, f64)>,
     /// The screen of the focused window, whose picture is `window_picture()`.
     window_on: Option<&'static str>,
+    failing: Option<&'static str>,
+    slow: Duration,
 }
 
 impl ScreenSource for FakeScreens {
@@ -143,6 +145,7 @@ impl ScreenSource for FakeScreens {
         if let Some(g) = &self.gate {
             g.wait();
         }
+        std::thread::sleep(self.slow);
         if let Some(e) = self.fail.clone() {
             return Err(e);
         }
@@ -155,6 +158,9 @@ impl ScreenSource for FakeScreens {
                 let (x, y) = self.origins.get(i).copied().unwrap_or((0.0, 0.0));
                 one.logical.x = x;
                 one.logical.y = y;
+                if self.failing == Some(*n) {
+                    return (n.to_string(), Err(capture::Error::Refused));
+                }
                 (n.to_string(), Ok(one))
             })
             .collect())
@@ -263,6 +269,10 @@ pub(crate) struct Setup {
     pub(crate) settings: Option<Settings>,
     pub(crate) origins: Vec<(f64, f64)>,
     pub(crate) window_on: Option<&'static str>,
+    /// The screen whose capture fails while the others succeed.
+    pub(crate) failing: Option<&'static str>,
+    /// How long a capture of the screens takes.
+    pub(crate) slow: Duration,
 }
 
 impl Rig {
@@ -308,6 +318,8 @@ pub(crate) fn rig(setup: Setup) -> Rig {
             pointer_asked: pointer_asked.clone(),
             origins: setup.origins,
             window_on: setup.window_on,
+            failing: setup.failing,
+            slow: setup.slow,
         }),
         clipboard: clipboard.clone(),
         notifier: notices.clone(),
