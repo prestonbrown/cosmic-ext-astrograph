@@ -222,6 +222,7 @@ pub(crate) mod fake {
     impl Stale {
         pub fn action(&self, id: u32, key: &str) {
             emit(&self.0, "ActionInvoked", &(id, key.to_owned()));
+            emit(&self.0, "NotificationClosed", &(id, 2u32));
         }
     }
 
@@ -309,6 +310,12 @@ pub(crate) mod fake {
         /// The card went away for `reason` (1 expired, 2 dismissed by the user, 3 closed by a call, 4 undefined).
         pub fn closed_signal(&self, id: u32, reason: u32) {
             emit(&self.conn, "NotificationClosed", &(id, reason));
+        }
+
+        /// An action with no close after it, for tests that look at the action alone.
+        #[allow(dead_code)]
+        pub fn action_only(&self, id: u32, key: &str) {
+            emit(&self.conn, "ActionInvoked", &(id, key.to_owned()));
         }
 
         /// A program that does not own the service name sends an action for a card.
