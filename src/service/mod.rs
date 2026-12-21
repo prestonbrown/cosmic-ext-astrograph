@@ -169,7 +169,9 @@ impl Service {
                 Request::Version => return Reply::Ok(VERSION.into()),
                 Request::Quit => return Reply::Ok("stopping".into()),
                 // The picture comes after the line; `hold` answers it.
-                Request::Hold(_) => return Reply::Error("no picture was sent".into()),
+                Request::Hold(_) | Request::HoldText(_) => {
+                    return Reply::Error("nothing was sent".into());
+                }
                 Request::Cancel => {
                     return if *phase == Phase::Selecting {
                         self.abort_locked();
@@ -233,7 +235,8 @@ impl Service {
                 | Request::Status
                 | Request::Version
                 | Request::Quit
-                | Request::Hold(_) => {
+                | Request::Hold(_)
+                | Request::HoldText(_) => {
                     unreachable!("answered above")
                 }
             }
@@ -268,6 +271,24 @@ impl Service {
             Err(e) => {
                 crate::log!("service: could not hold a picture: {e}");
                 Reply::Error("the clipboard did not take the picture".into())
+            }
+        }
+    }
+
+    /// Makes `text` the clipboard's content and keeps it there. Refuses anything that is not UTF-8.
+    pub fn hold_text(&self, text: Vec<u8>) -> Reply {
+        if std::str::from_utf8(&text).is_err() {
+            return Reply::Error("that is not UTF-8 text".into());
+        }
+        let size = text.len();
+        match self.shared.clipboard.set_text(Arc::new(text)) {
+            Ok(()) => {
+                crate::log!("service: holding text of {size} bytes on the clipboard");
+                Reply::Ok("holding".into())
+            }
+            Err(e) => {
+                crate::log!("service: could not hold text: {e}");
+                Reply::Error("the clipboard did not take the text".into())
             }
         }
     }

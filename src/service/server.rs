@@ -19,17 +19,33 @@ fn hold(stream: &mut UnixStream, service: &Service, size: usize) -> Reply {
     hold_with_limit(stream, service, size, protocol::HOLD_READ_TIME)
 }
 
+/// Receives the text that follows a `holdtext SIZE` line and hands it to the service.
+fn hold_text(stream: &mut UnixStream, service: &Service, size: usize) -> Reply {
+    receive(stream, service, size, protocol::HOLD_READ_TIME, Service::hold_text)
+}
+
 fn hold_with_limit(
     stream: &mut UnixStream,
     service: &Service,
     size: usize,
     limit: Duration,
 ) -> Reply {
+    receive(stream, service, size, limit, Service::hold)
+}
+
+/// Reads `size` bytes within `limit`, in a free hold slot, and gives them to `keep`.
+fn receive(
+    stream: &mut UnixStream,
+    service: &Service,
+    size: usize,
+    limit: Duration,
+    keep: fn(&Service, Vec<u8>) -> Reply,
+) -> Reply {
     let Some(_slot) = service.hold_slot() else {
         return Reply::Error("busy receiving other pictures".into());
     };
     match protocol::read_payload(stream, size, limit) {
-        Ok(png) => service.hold(png),
+        Ok(bytes) => keep(service, bytes),
         Err(ReadError::TooSlow) => Reply::Error("the picture came too slowly".into()),
         Err(ReadError::Closed) => Reply::Error("the picture was cut short".into()),
         Err(_) => Reply::Error("the picture could not be read".into()),
@@ -177,6 +193,7 @@ fn serve_connection_for(
                     quit = request == Request::Quit;
                     match request {
                         Request::Hold(size) => hold(&mut stream, service, size),
+                        Request::HoldText(size) => hold_text(&mut stream, service, size),
                         request => service.handle(request),
                     }
                 }

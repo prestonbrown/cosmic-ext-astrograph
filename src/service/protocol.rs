@@ -42,6 +42,8 @@ pub enum Request {
     Quit,
     /// Keep the PNG of this many bytes, sent after the request line, on the clipboard.
     Hold(usize),
+    /// Keep the UTF-8 text of this many bytes, sent after the request line, on the clipboard.
+    HoldText(usize),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -105,14 +107,8 @@ pub fn parse(line: &str) -> Result<Request, ParseError> {
         "status" => no_arg(Request::Status),
         "version" => no_arg(Request::Version),
         "quit" => no_arg(Request::Quit),
-        "hold" => match rest {
-            [n] => match n.parse::<usize>() {
-                Ok(n) if (1..=MAX_HOLD).contains(&n) => Ok(Request::Hold(n)),
-                _ => Err(ParseError::BadSize),
-            },
-            [] => Err(ParseError::BadSize),
-            _ => Err(ParseError::ExtraWords),
-        },
+        "hold" => hold_size(rest).map(Request::Hold),
+        "holdtext" => hold_size(rest).map(Request::HoldText),
         "screen" => match rest {
             [] => Ok(Request::Screen(None)),
             [n] if valid_name(n) => Ok(Request::Screen(Some((*n).to_owned()))),
@@ -139,7 +135,20 @@ impl Request {
             Request::Version => "version\n".into(),
             Request::Quit => "quit\n".into(),
             Request::Hold(n) => format!("hold {n}\n"),
+            Request::HoldText(n) => format!("holdtext {n}\n"),
         }
+    }
+}
+
+/// The size word of `hold` and `holdtext`.
+fn hold_size(rest: &[&str]) -> Result<usize, ParseError> {
+    match rest {
+        [n] => match n.parse::<usize>() {
+            Ok(n) if (1..=MAX_HOLD).contains(&n) => Ok(n),
+            _ => Err(ParseError::BadSize),
+        },
+        [] => Err(ParseError::BadSize),
+        _ => Err(ParseError::ExtraWords),
     }
 }
 
@@ -296,6 +305,16 @@ mod tests {
         }
         assert_eq!(parse("hold 5 6"), Err(ParseError::ExtraWords));
         assert_eq!(Request::Hold(1234).to_line(), "hold 1234\n");
+    }
+
+    #[test]
+    fn holdtext_takes_the_same_sizes_as_hold() {
+        assert_eq!(parse("holdtext 1"), Ok(Request::HoldText(1)));
+        assert_eq!(parse("holdtext 67108864"), Ok(Request::HoldText(64 << 20)));
+        assert_eq!(parse("holdtext 67108865"), Err(ParseError::BadSize));
+        assert_eq!(parse("holdtext"), Err(ParseError::BadSize));
+        assert_eq!(parse("holdtext 5 6"), Err(ParseError::ExtraWords));
+        assert_eq!(Request::HoldText(77).to_line(), "holdtext 77\n");
     }
 
     #[test]

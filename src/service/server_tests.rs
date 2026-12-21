@@ -398,6 +398,38 @@ fn the_client_holds_a_picture_through_the_socket() {
 }
 
 #[test]
+fn held_text_goes_to_the_clipboard_as_text_byte_for_byte() {
+    let r = rig(Setup::default());
+    let text = "Zeile eins\nLine two \u{e9}\u{4e2d}";
+    let mut line = format!("holdtext {}\n", text.len()).into_bytes();
+    line.extend_from_slice(text.as_bytes());
+    assert_eq!(one_request(&r.service, &line, READ_TIME), "ok holding\n");
+    assert_eq!(r.clipboard_texts(), vec![text.as_bytes().to_vec()]);
+    assert!(r.clipboard_got().is_empty(), "no picture was set");
+}
+
+#[test]
+fn held_bytes_that_are_not_utf8_are_refused() {
+    let r = rig(Setup::default());
+    let mut line = b"holdtext 3\n".to_vec();
+    line.extend_from_slice(&[0xff, 0xfe, 0x41]);
+    assert_eq!(
+        one_request(&r.service, &line, READ_TIME),
+        "error that is not UTF-8 text\n"
+    );
+    assert!(r.clipboard_texts().is_empty());
+}
+
+#[test]
+fn the_client_holds_text_through_the_socket() {
+    let r = rig(Setup::default());
+    let (_d, sock, t) = serve_n(&r, 1);
+    crate::client::hold_text(&sock, "Invoice 4821", Duration::from_secs(5)).unwrap();
+    t.join().unwrap();
+    assert_eq!(r.clipboard_texts(), vec![b"Invoice 4821".to_vec()]);
+}
+
+#[test]
 fn the_client_reports_a_refusal() {
     let r = rig(Setup {
         clipboard_fails: true,
