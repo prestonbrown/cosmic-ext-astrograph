@@ -14,6 +14,28 @@ use super::protocol::{self, READ_TIME, ReadError, Reply, Request, WRITE_TIME};
 
 /// Connections handled at once; more are turned away.
 const MAX_CLIENTS: usize = 16;
+/// Receives the picture that follows a `hold SIZE` line and hands it to the service.
+fn hold(stream: &mut UnixStream, service: &Service, size: usize) -> Reply {
+    hold_with_limit(stream, service, size, protocol::HOLD_READ_TIME)
+}
+
+fn hold_with_limit(
+    stream: &mut UnixStream,
+    service: &Service,
+    size: usize,
+    limit: Duration,
+) -> Reply {
+    let Some(_slot) = service.hold_slot() else {
+        return Reply::Error("busy receiving other pictures".into());
+    };
+    match protocol::read_payload(stream, size, limit) {
+        Ok(png) => service.hold(png),
+        Err(ReadError::TooSlow) => Reply::Error("the picture came too slowly".into()),
+        Err(ReadError::Closed) => Reply::Error("the picture was cut short".into()),
+        Err(_) => Reply::Error("the picture could not be read".into()),
+    }
+}
+
 /// Connections being turned away at once; more are closed without a word.
 const MAX_TURNED_AWAY: usize = 32;
 
@@ -153,7 +175,10 @@ fn serve_connection_for(
             Ok(line) => match protocol::parse(&line) {
                 Ok(request) => {
                     quit = request == Request::Quit;
-                    service.handle(request)
+                    match request {
+                        Request::Hold(size) => hold(&mut stream, service, size),
+                        request => service.handle(request),
+                    }
                 }
                 Err(e) => Reply::Error(e.to_string()),
             },

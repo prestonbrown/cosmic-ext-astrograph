@@ -13,6 +13,7 @@ pub struct Input {
 
 impl Input {
     pub fn start() -> Input {
+        cosmic_ext_astrograph::testing::require_private_compositor();
         let path = std::env::var("OVERLAY_VINPUT_SOCKET")
             .expect("OVERLAY_VINPUT_SOCKET (run tools/overlay-check.sh)");
         let stream = UnixStream::connect(&path).expect("connect to the vinput daemon");

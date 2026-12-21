@@ -333,6 +333,7 @@ fn a_scale_change_with_a_card_and_a_pin_up() {
 }
 
 fn set_scale(scale: f64) {
+    cosmic_ext_astrograph::testing::require_private_compositor();
     let name = Capturer::connect()
         .unwrap()
         .screens(false)
@@ -364,5 +365,43 @@ fn escape_while_hovering_a_card_reaches_the_app() {
         "{}",
         rig.s.log()
     );
+    rig.finish();
+}
+
+#[test]
+#[ignore]
+fn a_card_whose_file_was_replaced_goes_at_once_and_a_card_beside_it_stays() {
+    let mut rig = Rig::start();
+    rig.two_cards();
+    rig.park();
+    // The newer card sits above the older one (slot 1). Its file is replaced the way the editor saves: a new file
+    // renamed over it.
+    let names = rig.s.shots();
+    let newest = rig.s.shots_dir().join(names.last().unwrap());
+    let staged = rig.s.shots_dir().join("staged.tmp");
+    fs::write(&staged, b"not the picture any more").unwrap();
+    fs::rename(&staged, &newest).unwrap();
+    let began = Instant::now();
+    // The card of the replaced file goes; the older card stays, and would not expire on its own for seconds yet.
+    let deadline = Instant::now() + Duration::from_millis(2500);
+    loop {
+        let shot = rig.snap();
+        let changed =
+            |b: Box4| (b.1..b.3).any(|y| (b.0..b.2).any(|x| shot.px(x, y) != rig.base.px(x, y)));
+        if !changed(card(1)) && changed(card(0)) {
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "the stale card did not go, or the other one went too\n{}",
+            rig.s.log()
+        );
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    println!(
+        "MEASURE stale card went in {} ms",
+        began.elapsed().as_millis()
+    );
+    assert!(rig.s.log().contains("a card's file changed"));
     rig.finish();
 }

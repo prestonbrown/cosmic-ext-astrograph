@@ -15,6 +15,7 @@ use std::time::{Duration, Instant};
 const OUTPUT_PIXELS: (u32, u32) = (1920, 1080);
 
 fn capturer() -> Capturer {
+    cosmic_ext_astrograph::testing::require_private_compositor();
     Capturer::connect().expect("connect to the nested compositor (run tools/capture-check.sh)")
 }
 

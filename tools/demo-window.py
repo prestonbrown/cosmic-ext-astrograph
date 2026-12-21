@@ -1,5 +1,7 @@
 """demo-window.py: a GTK 3 notes window with made-up content, for the README screenshots. Run it only inside a
 nested compositor."""
+import os
+
 import gi
 
 gi.require_version("Gdk", "3.0")
@@ -51,7 +53,7 @@ def activate(app):
     provider.load_from_data(CSS)
     Gtk.StyleContext.add_provider_for_screen(
         Gdk.Screen.get_default(), provider, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
-    window = Gtk.ApplicationWindow(application=app, default_width=1100, default_height=680)
+    window = Gtk.ApplicationWindow(application=app, default_width=int(os.environ.get("DEMO_WIDTH", 1100)), default_height=int(os.environ.get("DEMO_HEIGHT", 680)))
     header = Gtk.HeaderBar(show_close_button=True, title="Garden Notes", subtitle="Spring planting")
     for name in ("list-add-symbolic", "edit-find-symbolic"):
         header.pack_start(Gtk.Button.new_from_icon_name(name, Gtk.IconSize.BUTTON))

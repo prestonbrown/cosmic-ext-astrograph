@@ -48,6 +48,7 @@ struct Run {
 }
 
 fn overlay(timings: bool) -> Overlay {
+    cosmic_ext_astrograph::testing::require_private_compositor();
     Overlay::connect(Config {
         timings,
         ..Config::default()
@@ -125,6 +126,7 @@ fn set_scale(name: &str, scale: f64) {
 }
 
 fn screen_name() -> String {
+    cosmic_ext_astrograph::testing::require_private_compositor();
     let mut capturer = capture::Capturer::connect().expect("connect");
     capturer.screens(false).unwrap().remove(0).0
 }
@@ -431,6 +433,7 @@ fn window_mode_picks_the_newest_window_and_tab_the_one_behind() {
     // The overlay connects before the windows exist, as the long-lived service does: a connection made later
     // needs a fraction of a second before the compositor describes its windows.
     let mut early = overlay(false);
+    cosmic_ext_astrograph::testing::require_private_compositor();
     let mut capturer = capture::Capturer::connect().unwrap();
     let behind = TestWindow::open(Options {
         seed: 11,
@@ -539,6 +542,7 @@ fn the_screen_shows_the_frozen_picture_upright_and_dimmed() {
     let mut run = Run::start(overlay(false), region_request());
     run.wait_pointer(960.0, 540.0);
     std::thread::sleep(Duration::from_millis(300));
+    cosmic_ext_astrograph::testing::require_private_compositor();
     let mut capturer = capture::Capturer::connect().expect("connect");
     let shown = capturer
         .screens(false)
@@ -712,6 +716,7 @@ fn an_open_gtk_menu_is_in_the_frozen_picture() {
             .spawn()
             .expect("start the GTK window"),
     );
+    cosmic_ext_astrograph::testing::require_private_compositor();
     let mut capturer = capture::Capturer::connect().unwrap();
     let deadline = Instant::now() + Duration::from_secs(10);
     while capturer.windows().unwrap().is_empty() {

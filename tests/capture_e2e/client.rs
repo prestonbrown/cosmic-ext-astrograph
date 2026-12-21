@@ -159,6 +159,7 @@ fn run(
     tx: std::sync::mpsc::Sender<Drawn>,
     fullscreen: Arc<Mutex<Option<bool>>>,
 ) {
+    cosmic_ext_astrograph::testing::require_private_compositor();
     let connection = Connection::connect_to_env().expect("test window: no compositor");
     let mut queue = connection.new_event_queue();
     let qh = queue.handle();

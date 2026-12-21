@@ -49,6 +49,8 @@ pub struct Config {
 /// How many times in a row the compositor may close a screen's surface before the thumbnails there are given up.
 const MAX_REFUSALS: u32 = 3;
 
+/// How often cards are checked against their files, while any is up.
+const STALE_CHECK_MS: u64 = 250;
 /// How many times a pin is opened again after its screen went away.
 const MAX_REOPENS: u8 = 3;
 
@@ -244,6 +246,7 @@ impl Shell {
             }
             self.handle_input();
             self.finish_actions();
+            self.send_stale_cards_away();
             self.update();
             // A drag outlives its card: the app may ask for the data long after the drop.
             if self.screens.is_empty() && self.pins.is_empty() && self.drags.is_empty() {
@@ -282,6 +285,9 @@ impl Shell {
                     sooner(ms);
                 }
             }
+        }
+        if !self.hidden && self.screens.iter().any(|s| !s.cards.is_empty()) {
+            sooner(STALE_CHECK_MS);
         }
         if self.retry || self.pins.iter().any(|p| p.dirty || p.keyboard_pending()) {
             sooner(16);
@@ -393,6 +399,7 @@ impl Shell {
                 return;
             }
         };
+        let stamp = crate::editor::io::FileStamp::of(&shot.file);
         let scale = shot.scale.max(1.0);
         let logical = (image.w as f64 / scale, image.h as f64 / scale);
         let place = picture_rect(
@@ -430,6 +437,8 @@ impl Shell {
             Card {
                 file: shot.file,
                 picture: Picture { logical, pixels },
+                stamp,
+                stale: false,
             },
         );
         log(&format!(
@@ -913,6 +922,27 @@ impl Shell {
     }
 
     /// Ends drags the compositor has finished with, opens and closes surfaces, ticks the stacks and draws.
+    /// Sends away every card whose file was replaced or removed since its picture was made, so a card never shows
+    /// pixels that are no longer in the file (the editor saves over the original, redactions included).
+    fn send_stale_cards_away(&mut self) {
+        let now = self.now();
+        for s in &mut self.screens {
+            let stale: Vec<u32> = s
+                .cards
+                .iter()
+                .filter(|(_, c)| !c.stale && actions::replaced(&c.file, c.stamp))
+                .map(|(id, _)| *id)
+                .collect();
+            for id in stale {
+                log("a card's file changed: the card goes");
+                if let Some(c) = s.cards.get_mut(&id) {
+                    c.stale = true;
+                }
+                s.stack.dismiss(id, now);
+            }
+        }
+    }
+
     fn update(&mut self) {
         let now = self.now();
         let mut i = 0;

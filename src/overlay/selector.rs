@@ -383,6 +383,16 @@ impl Bridge {
     }
 }
 
+/// The key a line of the keys report says is bound, for lines like "Super+Shift+s now runs `...`".
+fn bound_key(line: &str) -> Option<&str> {
+    if line.starts_with("The Screenshot action (Print Screen)") {
+        return Some("Print Screen");
+    }
+    [" now runs ", " already runs "]
+        .iter()
+        .find_map(|m| line.split_once(m).map(|(key, _)| key))
+}
+
 /// The lines the first-run offer shows after "Set up".
 pub fn keys_answer(result: Result<keys::Report, String>) -> Vec<String> {
     match result {
@@ -392,12 +402,19 @@ pub fn keys_answer(result: Result<keys::Report, String>) -> Vec<String> {
             "To undo, run: cosmic-ext-astrograph keys remove".to_owned(),
         ],
         Ok(report) => {
+            // What was bound comes first, so a taken key does not read as everything failing.
             let mut lines: Vec<String> = report
                 .lines
                 .iter()
-                .filter(|l| l.contains("not replaced"))
-                .map(|l| l.replace("; not replaced, use --replace to take it", " (kept)"))
+                .filter_map(|l| bound_key(l).map(|k| format!("{k} is set.")))
                 .collect();
+            lines.extend(
+                report
+                    .lines
+                    .iter()
+                    .filter(|l| l.contains("not replaced"))
+                    .map(|l| l.replace("; not replaced, use --replace to take it", " (kept)")),
+            );
             lines.push("Run `cosmic-ext-astrograph keys install --replace` to take it.".into());
             lines
         }
@@ -800,6 +817,29 @@ fn canceled() -> Selected {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_taken_key_is_listed_after_the_keys_that_were_set() {
+        let report = keys::Report {
+            lines: vec![
+                "Super+Shift+s now runs `cosmic-ext-astrograph region`".into(),
+                "Shift+Print is already bound to Spawn(\"x\") (your shortcuts); not replaced, use --replace to take it".into(),
+                "Alt+Print already runs `cosmic-ext-astrograph window --active`".into(),
+                "The Screenshot action (Print Screen) now runs `cosmic-ext-astrograph region`".into(),
+            ],
+            refused: true,
+        };
+        assert_eq!(
+            keys_answer(Ok(report)),
+            [
+                "Super+Shift+s is set.",
+                "Alt+Print is set.",
+                "Print Screen is set.",
+                "Shift+Print is already bound to Spawn(\"x\") (your shortcuts) (kept)",
+                "Run `cosmic-ext-astrograph keys install --replace` to take it.",
+            ]
+        );
+    }
+
     use super::*;
 
     use crate::notify::Recorder;
@@ -1012,6 +1052,8 @@ mod tests {
 
     #[test]
     fn the_service_is_told_once_when_the_compositor_does_not_come_back() {
+        // The test needs the connection to fail; a compositor in the environment would make it succeed.
+        crate::testing::require_no_compositor();
         let (told, heard) = std::sync::mpsc::channel();
         let timing = Timing {
             retry: Duration::from_millis(10),

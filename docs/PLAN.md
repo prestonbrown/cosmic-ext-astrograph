@@ -68,6 +68,17 @@ Hand-written test values (picture 20 x 10): a solid redaction from (2.5, 3.5) to
 x 2..=10, y 3..=6. A crop from (2.4, 1.6) to (7.5, 5.4) keeps x 2, y 2, width 6, height 3. Red at alpha 128 over
 gray 100 gives (178, 50, 50).
 
+## M4: thumbnail and editor together
+
+| Item | Contents | State |
+|---|---|---|
+| 4a Clipboard hand-over | Service request `hold SIZE` (PNG after the line, at most 64 MiB, same user only, two at a time); `editor::handover` decides where a copy or save goes: the service, else this process while the window is open, else the clipboard is emptied of the file as it was before a redacting save | done |
+| 4b Stale cards | A card whose file was replaced or removed goes within 250 ms; a card's Copy and Pin read the file as it is | done |
+| 4c Package | Third-party notices cover both programs and the modified `iced_graphics` copy; both build with `--locked` | done |
+| 4d Check | `tools/join-check.sh`: card, stopped, killed, two, gone | done |
+
+Decisions: the editor does not start the service; a pin has no copy action, so an old pin cannot copy old pixels.
+
 ## One-key captures
 
 `desktop [--copy]` and `window --active [--copy]` take a picture at once, no selection: `compose` (arranging and
@@ -76,8 +87,7 @@ timing joins the speed gate.
 
 ## Known, for later
 
-- Editor: a copy to the clipboard lasts while the editor window is open. The editor is not a clipboard holder after
-  it exits.
+- Editor: without the service, a copy lasts only while the editor window is open.
 - Editor: Open another file is not handled. Animated and 16-bit PNGs, WebP and GIF are saved as a new PNG beside the original. A color profile does not carry from JPEG to PNG or back.
 
 - `Screen::show` failing part-way drops the remaining `Pending` surfaces without destroying them.

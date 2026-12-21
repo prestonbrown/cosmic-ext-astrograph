@@ -122,6 +122,7 @@ struct St {
 }
 
 fn run(seen: Arc<Mutex<Seen>>, stop: Arc<AtomicBool>) {
+    cosmic_ext_astrograph::testing::require_private_compositor();
     let connection = Connection::connect_to_env().expect("probe: no compositor");
     let mut queue = connection.new_event_queue();
     let qh = queue.handle();

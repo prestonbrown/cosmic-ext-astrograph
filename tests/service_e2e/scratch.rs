@@ -29,6 +29,7 @@ pub struct Scratch {
 
 impl Scratch {
     pub fn new() -> Scratch {
+        cosmic_ext_astrograph::testing::require_private_compositor();
         let runtime = var("XDG_RUNTIME_DIR");
         assert!(
             !runtime.starts_with("/run/user"),

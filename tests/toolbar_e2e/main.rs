@@ -417,6 +417,7 @@ fn answered() -> Settings {
 
 fn set_scale(scale: f64) {
     let name = {
+        cosmic_ext_astrograph::testing::require_private_compositor();
         let mut c = cosmic_ext_astrograph::capture::Capturer::connect().expect("connect");
         c.screens(false).unwrap().remove(0).0
     };
@@ -750,6 +751,7 @@ fn a_remembered_region_from_a_screen_of_another_size_is_not_drawn() {
         ..answered()
     };
     let name = {
+        cosmic_ext_astrograph::testing::require_private_compositor();
         let mut c = cosmic_ext_astrograph::capture::Capturer::connect().expect("connect");
         c.screens(false).unwrap().remove(0).0
     };
