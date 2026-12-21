@@ -437,13 +437,13 @@ impl Host for Bridge {
                 None
             }
             Action::InstallKeys => {
-                crate::keys_offer::mark_answered(&self.settings_path);
+                crate::keys_offer::Offer::service().answered_in_selection(&self.settings_path);
                 let result =
                     keys::Setup::from_env().and_then(|setup| keys::install(&setup, false, false));
                 Some(keys_answer(result))
             }
             Action::DismissOffer => {
-                crate::keys_offer::mark_answered(&self.settings_path);
+                crate::keys_offer::Offer::service().answered_in_selection(&self.settings_path);
                 None
             }
         }
@@ -638,7 +638,9 @@ impl Worker {
                 began,
                 shown: false,
             };
+            crate::keys_offer::Offer::service().line_shown(request.offer_keys);
             let result = overlay.select_with(&request, &mut host);
+            crate::keys_offer::Offer::service().line_shown(false);
             match result {
                 Ok(done) if reopens(&done.ended, attempt) => {
                     attempt += 1;

@@ -116,10 +116,12 @@ files under `/usr`. A package built on a newer distribution needs that distribut
 ## Keys
 
 The first time the service starts, a notification asks "Use Super+Shift+S and Print Screen for
-this?". If you have not answered by the first time you open the selection, a line in the toolbar
-area asks the same. **Set up** does what `cosmic-ext-astrograph keys install` does; **Not now**
-never asks again, and answering in one place stops the other. Nothing is asked when the keys are
-already set up.
+screenshots?". COSMIC shows no buttons on it: clicking it opens a selection, where a line in the
+toolbar area asks the same with **Set up** and **Not now**. Closing the notification with its X
+counts as Not now; letting it expire does not. **Set up** does what
+`cosmic-ext-astrograph keys install` does; **Not now** never asks again. Answering in the
+selection removes the notification, and a selection that shows the line stops the notification.
+Nothing is asked when the keys are already set up.
 
 | Key | Runs |
 |---|---|

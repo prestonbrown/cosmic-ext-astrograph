@@ -112,9 +112,9 @@ arrows, Enter and Space keep their selection meaning (Tab still picks the window
 
 **Remember last selection** matches the screen by name and logical size. A screen that is gone or
 changed size shows no region. **Other folder** ends the selection and opens the folder chooser; press
-the key again afterward. **First run**: until answered, a notification when the service starts and a line in the toolbar area when a
-selection opens offer to set up Super+Shift+S and Print Screen. Both share `keys_offer_answered`, so the offer is
-made once; "Not now" never asks again, and `keys remove` undoes it.
+the key again afterward. **First run**: until answered, a notification when the service starts (its click opens a selection, since COSMIC draws no
+buttons on it) and a line in the toolbar area when a selection opens offer to set up Super+Shift+S and Print
+Screen. Both share `keys_offer_answered`, so the offer is made once; "Not now" never asks again, and `keys remove` undoes it.
 
 With a timer the frozen picture is dropped, the countdown shows on the live screen, and the
 capture happens at zero. The shortcut again, or `cancel`, stops it. Esc does not: the countdown
