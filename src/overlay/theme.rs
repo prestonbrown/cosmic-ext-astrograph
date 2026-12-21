@@ -82,17 +82,30 @@ pub const DIM_ALPHA: u8 = 102;
 /// Opacity of the label's background.
 pub const PANEL_ALPHA: u8 = 235;
 
+/// A color as COSMIC writes it: `"#RRGGBBAA"` in `v2` files, `(red, green, blue)` floats in `v1` files.
 #[derive(Deserialize)]
-struct Color {
-    red: f32,
-    green: f32,
-    blue: f32,
+#[serde(untagged)]
+enum Color {
+    Hex(String),
+    Floats { red: f32, green: f32, blue: f32 },
 }
 
 impl Color {
-    fn rgb(&self) -> Rgb {
-        let q = |v: f32| (v.clamp(0.0, 1.0) * 255.0).round() as u8;
-        [q(self.red), q(self.green), q(self.blue)]
+    fn rgb(&self) -> Option<Rgb> {
+        match self {
+            Color::Hex(text) => {
+                let hex = text.strip_prefix('#')?;
+                let channel = |at: usize| u8::from_str_radix(hex.get(at..at + 2)?, 16).ok();
+                if hex.len() != 6 && hex.len() != 8 {
+                    return None;
+                }
+                Some([channel(0)?, channel(2)?, channel(4)?])
+            }
+            Color::Floats { red, green, blue } => {
+                let q = |v: &f32| (v.clamp(0.0, 1.0) * 255.0).round() as u8;
+                Some([q(red), q(green), q(blue)])
+            }
+        }
     }
 }
 
@@ -123,16 +136,22 @@ impl Theme {
     /// Reads the theme under a config home (`~/.config`).
     pub fn load(config_home: &Path) -> Theme {
         let read = |p: &str| std::fs::read_to_string(config_home.join("cosmic").join(p)).ok();
+        // The current format first; files an older COSMIC left behind are the fallback.
+        let read_theme = |mode: &str, file: &str| {
+            ["v2", "v1"]
+                .iter()
+                .find_map(|v| read(&format!("com.system76.CosmicTheme.{mode}/{v}/{file}")))
+        };
         let is_dark = read("com.system76.CosmicTheme.Mode/v1/is_dark");
         let mut theme = Theme::from_texts(
             is_dark.as_deref(),
-            |mode| read(&format!("com.system76.CosmicTheme.{mode}/v1/accent")),
-            |mode| read(&format!("com.system76.CosmicTheme.{mode}/v1/background")),
+            |mode| read_theme(mode, "accent"),
+            |mode| read_theme(mode, "background"),
             read("com.system76.CosmicTk/v1/interface_font").as_deref(),
         );
         let mode = if theme.dark { "Dark" } else { "Light" };
         theme.apply_shape(
-            read(&format!("com.system76.CosmicTheme.{mode}/v1/corner_radii")).as_deref(),
+            read_theme(mode, "corner_radii").as_deref(),
             read("com.system76.CosmicTk/v1/interface_density").as_deref(),
         );
         theme
@@ -165,11 +184,15 @@ impl Theme {
             theme.text = [0x1c, 0x1c, 0x1c];
         }
         if let Some(a) = accent(mode).and_then(|t| ron::from_str::<Accent>(&t).ok()) {
-            theme.accent = a.base.rgb();
+            if let Some(rgb) = a.base.rgb() {
+                theme.accent = rgb;
+            }
         }
         if let Some(b) = background(mode).and_then(|t| ron::from_str::<Background>(&t).ok()) {
-            theme.panel = b.base.rgb();
-            theme.text = b.on.rgb();
+            if let (Some(panel), Some(text)) = (b.base.rgb(), b.on.rgb()) {
+                theme.panel = panel;
+                theme.text = text;
+            }
         }
         if let Some(f) = font
             .and_then(|t| ron::from_str::<InterfaceFont>(t).ok())
@@ -302,5 +325,75 @@ mod tests {
         }
         assert_eq!(Theme::load(dir.path()).accent, [128, 255, 0]);
         assert_eq!(Theme::load(Path::new("/nonexistent")), Theme::default());
+    }
+
+    const ACCENT_V2: &str = "(\n    base: \"#FF7A00FF\",\n    hover: \"#E07514FF\",\n    on: \"#000000FF\",\n)";
+    const BACKGROUND_V2: &str = "(\n    base: \"#1B1B1BFF\",\n    component: (\n        base: \"#2E2E2EFF\",\n        on: \"#C0C0C0FF\",\n    ),\n    divider: \"#444444FF\",\n    on: \"#E7E7E7FF\",\n    small_widget: \"#27272740\",\n)";
+    const RADII_V2: &str = "(\n    radius_0: (0.0, 0.0, 0.0, 0.0),\n    radius_xs: (2.0, 2.0, 2.0, 2.0),\n    radius_s: (4.0, 4.0, 4.0, 4.0),\n    radius_m: (6.0, 6.0, 6.0, 6.0),\n    radius_l: (8.0, 8.0, 8.0, 8.0),\n    radius_xl: (160.0, 160.0, 160.0, 160.0),\n)";
+
+    #[test]
+    fn v2_hex_colors_give_the_accent_panel_and_text() {
+        let t = Theme::from_texts(
+            Some("true"),
+            |_| Some(ACCENT_V2.to_string()),
+            |_| Some(BACKGROUND_V2.to_string()),
+            None,
+        );
+        assert_eq!(t.accent, [0xff, 0x7a, 0x00]);
+        assert_eq!(t.panel, [0x1b, 0x1b, 0x1b]);
+        assert_eq!(t.text, [0xe7, 0xe7, 0xe7]);
+    }
+
+    #[test]
+    fn a_malformed_hex_color_keeps_the_default() {
+        for bad in ["\"FF7A00FF\"", "\"#FF7A\"", "\"#GG7A00FF\"", "\"#FF7A00FF00\""] {
+            let text = format!("(base: {bad})");
+            let t = Theme::from_texts(Some("true"), |_| Some(text.clone()), |_| None, None);
+            assert_eq!(t.accent, Theme::default().accent, "{bad}");
+        }
+    }
+
+    #[test]
+    fn the_corner_radius_is_read_from_a_v2_file() {
+        let mut t = Theme::default();
+        t.apply_shape(Some(RADII_V2), None);
+        assert_eq!(t.radius, 6.0);
+    }
+
+    #[test]
+    fn load_prefers_v2_files_over_stale_v1_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let base = dir.path().join("cosmic");
+        for (name, text) in [
+            ("com.system76.CosmicTheme.Mode/v1/is_dark", "true"),
+            ("com.system76.CosmicTheme.Dark/v1/accent", ACCENT),
+            ("com.system76.CosmicTheme.Dark/v2/accent", ACCENT_V2),
+            ("com.system76.CosmicTheme.Dark/v2/background", BACKGROUND_V2),
+            ("com.system76.CosmicTheme.Dark/v2/corner_radii", RADII_V2),
+        ] {
+            let p = base.join(name);
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            std::fs::write(p, text).unwrap();
+        }
+        let t = Theme::load(dir.path());
+        assert_eq!(t.accent, [0xff, 0x7a, 0x00]);
+        assert_eq!(t.panel, [0x1b, 0x1b, 0x1b]);
+        assert_eq!(t.radius, 6.0);
+    }
+
+    #[test]
+    fn the_light_mode_reads_the_light_v2_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let base = dir.path().join("cosmic");
+        for (name, text) in [
+            ("com.system76.CosmicTheme.Mode/v1/is_dark", "false"),
+            ("com.system76.CosmicTheme.Dark/v2/accent", ACCENT_V2),
+            ("com.system76.CosmicTheme.Light/v2/accent", "(base: \"#0000FFFF\")"),
+        ] {
+            let p = base.join(name);
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            std::fs::write(p, text).unwrap();
+        }
+        assert_eq!(Theme::load(dir.path()).accent, [0, 0, 255]);
     }
 }
