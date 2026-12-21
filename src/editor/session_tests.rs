@@ -479,7 +479,10 @@ fn the_selection_outline_takes_the_accent_color() {
         let px = &frame[(15 * 200 + 50) * 4..(15 * 200 + 50) * 4 + 3];
         let others: Vec<u8> = (0..3).filter(|c| *c != dominant).map(|c| px[c]).collect();
         assert_eq!(px[dominant], 255, "{accent:?}");
-        assert!(others[0] < 255 && others[0] == others[1], "{accent:?} {px:?}");
+        assert!(
+            others[0] < 255 && others[0] == others[1],
+            "{accent:?} {px:?}"
+        );
     }
 }
 

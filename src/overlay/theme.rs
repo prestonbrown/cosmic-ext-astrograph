@@ -183,16 +183,16 @@ impl Theme {
             theme.panel = [0xf0, 0xf0, 0xf0];
             theme.text = [0x1c, 0x1c, 0x1c];
         }
-        if let Some(a) = accent(mode).and_then(|t| ron::from_str::<Accent>(&t).ok()) {
-            if let Some(rgb) = a.base.rgb() {
-                theme.accent = rgb;
-            }
+        if let Some(a) = accent(mode).and_then(|t| ron::from_str::<Accent>(&t).ok())
+            && let Some(rgb) = a.base.rgb()
+        {
+            theme.accent = rgb;
         }
-        if let Some(b) = background(mode).and_then(|t| ron::from_str::<Background>(&t).ok()) {
-            if let (Some(panel), Some(text)) = (b.base.rgb(), b.on.rgb()) {
-                theme.panel = panel;
-                theme.text = text;
-            }
+        if let Some(b) = background(mode).and_then(|t| ron::from_str::<Background>(&t).ok())
+            && let (Some(panel), Some(text)) = (b.base.rgb(), b.on.rgb())
+        {
+            theme.panel = panel;
+            theme.text = text;
         }
         if let Some(f) = font
             .and_then(|t| ron::from_str::<InterfaceFont>(t).ok())
@@ -327,7 +327,8 @@ mod tests {
         assert_eq!(Theme::load(Path::new("/nonexistent")), Theme::default());
     }
 
-    const ACCENT_V2: &str = "(\n    base: \"#FF7A00FF\",\n    hover: \"#E07514FF\",\n    on: \"#000000FF\",\n)";
+    const ACCENT_V2: &str =
+        "(\n    base: \"#FF7A00FF\",\n    hover: \"#E07514FF\",\n    on: \"#000000FF\",\n)";
     const BACKGROUND_V2: &str = "(\n    base: \"#1B1B1BFF\",\n    component: (\n        base: \"#2E2E2EFF\",\n        on: \"#C0C0C0FF\",\n    ),\n    divider: \"#444444FF\",\n    on: \"#E7E7E7FF\",\n    small_widget: \"#27272740\",\n)";
     const RADII_V2: &str = "(\n    radius_0: (0.0, 0.0, 0.0, 0.0),\n    radius_xs: (2.0, 2.0, 2.0, 2.0),\n    radius_s: (4.0, 4.0, 4.0, 4.0),\n    radius_m: (6.0, 6.0, 6.0, 6.0),\n    radius_l: (8.0, 8.0, 8.0, 8.0),\n    radius_xl: (160.0, 160.0, 160.0, 160.0),\n)";
 
@@ -346,7 +347,12 @@ mod tests {
 
     #[test]
     fn a_malformed_hex_color_keeps_the_default() {
-        for bad in ["\"FF7A00FF\"", "\"#FF7A\"", "\"#GG7A00FF\"", "\"#FF7A00FF00\""] {
+        for bad in [
+            "\"FF7A00FF\"",
+            "\"#FF7A\"",
+            "\"#GG7A00FF\"",
+            "\"#FF7A00FF00\"",
+        ] {
             let text = format!("(base: {bad})");
             let t = Theme::from_texts(Some("true"), |_| Some(text.clone()), |_| None, None);
             assert_eq!(t.accent, Theme::default().accent, "{bad}");
@@ -388,7 +394,10 @@ mod tests {
         for (name, text) in [
             ("com.system76.CosmicTheme.Mode/v1/is_dark", "false"),
             ("com.system76.CosmicTheme.Dark/v2/accent", ACCENT_V2),
-            ("com.system76.CosmicTheme.Light/v2/accent", "(base: \"#0000FFFF\")"),
+            (
+                "com.system76.CosmicTheme.Light/v2/accent",
+                "(base: \"#0000FFFF\")",
+            ),
         ] {
             let p = base.join(name);
             std::fs::create_dir_all(p.parent().unwrap()).unwrap();
