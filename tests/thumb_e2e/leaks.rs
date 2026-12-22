@@ -96,7 +96,7 @@ fn two_hundred_captures_leak_nothing() {
 fn closed_pins_free_what_they_held() {
     let mut rig = Rig::start();
     let service = rig.svc.id();
-    let mut round = |rig: &mut Rig| {
+    let round = |rig: &mut Rig| {
         for _ in 0..4 {
             rig.capture();
             rig.input.send("wait 0.3");
