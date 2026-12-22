@@ -867,6 +867,8 @@ impl Application for App {
                 })
             }
             IcedEvent::Keyboard(keyboard::Event::ModifiersChanged(m)) => Some(Message::Mods(m)),
+            // The desktop's own way to close a window (Super+Q).
+            IcedEvent::Window(window::Event::CloseRequested) => Some(Message::CloseRequested),
             _ => None,
         })
     }
