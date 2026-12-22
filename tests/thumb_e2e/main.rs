@@ -10,6 +10,7 @@ mod behavior;
 #[allow(dead_code)]
 #[path = "../overlay_e2e/input.rs"]
 mod input;
+mod leaks;
 mod probe;
 #[allow(dead_code)]
 #[path = "../service_e2e/scratch.rs"]
