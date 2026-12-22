@@ -128,9 +128,15 @@ class Rig:
             open(os.path.join(mode, "is_dark"), "w").write("true" if dark else "false")
         state = os.path.join(WORK, "state")
         os.makedirs(state, exist_ok=True)
+        # About shows the installed icon: a data folder that holds it, before the system's.
+        data = os.path.join(WORK, "share")
+        icons = os.path.join(data, "icons", "hicolor", "scalable", "apps")
+        os.makedirs(icons, exist_ok=True)
+        shutil.copy(os.path.join(HERE, "..", "res", "io.github.prestonbrown.cosmic-ext-astrograph.svg"), icons)
+        dirs = f"{data}:{os.environ.get('XDG_DATA_DIRS') or '/usr/local/share:/usr/share'}"
         # vdesk shares the live XDG_RUNTIME_DIR: without its own socket path the editor would hand pictures to a
         # service running on the user's desktop. No service listens here, so copies stay in the virtual desktop.
-        env = ["env", f"XDG_CONFIG_HOME={cfg}", f"XDG_STATE_HOME={state}", f"ASTROGRAPH_SOCKET={NO_SERVICE}",
+        env = ["env", f"XDG_CONFIG_HOME={cfg}", f"XDG_STATE_HOME={state}", f"XDG_DATA_DIRS={dirs}", f"ASTROGRAPH_SOCKET={NO_SERVICE}",
                "ASTROGRAPH_EDITOR_TRACE=1"]
         if perf:
             env.append("ASTROGRAPH_EDITOR_PERF=1")
@@ -776,6 +782,25 @@ def scenario_help():
         _, _, ch, rows = read_png(r.shot(name))
         return px(rows, ch, *probe)
 
+    def until(r, name, ok, at=probe):
+        """Takes the screenshot again until the pixel at `at` satisfies `ok`: a busy machine draws late."""
+        for _ in range(12):
+            _, _, ch, rows = read_png(r.shot(name))
+            if ok(px(rows, ch, *at)):
+                return True
+            time.sleep(0.4)
+        return False
+
+    def about(r, shade):
+        """View, About: waits for the menu, whose top right corner covers the tools' empty row."""
+        spot = (300, 110)
+        r.send("move 130 60", settle=0.3)
+        _, _, ch, rows = read_png(r.shot(f"help-{shade}-menu.png"))
+        bare = px(rows, ch, *spot)
+        r.send("move 130 22", "down", "up")
+        check(until(r, f"help-{shade}-menu.png", lambda c: c != bare, spot), "the View menu opens")
+        r.send("move 150 202", "down", "up")
+
     for dark in (True, False):
         shade = "dark" if dark else "light"
         rig = Rig((1200, 800))
@@ -787,10 +812,12 @@ def scenario_help():
             check(at_probe(r, f"help-{shade}-keys.png") != plain, "Ctrl+? opens the list of keys")
             r.send("key esc", settle=0.8)
             check(at_probe(r, f"help-{shade}-closed.png") == plain, "Esc closes it")
-            r.send("move 184 22", "down", "up", settle=0.8)
-            r.shot(f"help-{shade}-menu.png")
-            r.send("move 184 96", "down", "up", settle=1.0)
-            check(at_probe(r, f"help-{shade}-about.png") != plain, "Help, About opens")
+            about(r, shade)
+            check(until(r, f"help-{shade}-about.png", lambda c: c != plain), "About, the last entry of View, opens")
+            about(r, shade)
+            check(until(r, f"help-{shade}-about-again.png", lambda c: c == plain), "About again closes it")
+            about(r, shade)
+            until(r, f"help-{shade}-about.png", lambda c: c != plain)
             check(r.running(), "using a menu leaves the editor running")
             r.send("key esc", settle=0.5)
             r.send("key r")

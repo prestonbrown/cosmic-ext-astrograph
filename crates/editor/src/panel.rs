@@ -301,7 +301,7 @@ pub fn content(app: &App) -> Element<'_, Message> {
             .push(widget::text::title3("Cannot open this file"))
             .push(widget::text::body(msg))
             .push(
-                widget::button::suggested("Open another picture...")
+                widget::button::suggested("Open another picture…")
                     .on_press(Message::Run(Cmd::Open)),
             )
             .push(widget::button::standard("Close").on_press(Message::CloseDiscard));

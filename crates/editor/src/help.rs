@@ -14,7 +14,10 @@ use cosmic_ext_astrograph::editor::keys::{Cmd, OTHER_KEYS, Press, SHORTCUTS, Too
 use crate::app::{App, Message};
 
 const REPOSITORY: &str = env!("CARGO_PKG_REPOSITORY");
-const ICON: &[u8] = include_bytes!("../../../res/io.github.prestonbrown.cosmic-ext-astrograph.svg");
+/// The name people see, in the menu and in About.
+const NAME: &str = "Astrograph";
+/// The installed icon, shared by both programs.
+const ICON: &str = "io.github.prestonbrown.cosmic-ext-astrograph";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Drawer {
@@ -43,12 +46,17 @@ impl menu::Action for Entry {
 
 pub fn about() -> About {
     About::default()
-        .name("Astrograph Markup")
-        .icon(widget::icon::from_svg_bytes(ICON))
+        .name(NAME)
+        .icon(widget::icon::from_name(ICON))
         .version(env!("CARGO_PKG_VERSION"))
+        .author("Preston Brown")
+        .comments("Take and mark up screenshots on the COSMIC™ desktop")
         .license(env!("CARGO_PKG_LICENSE"))
-        .license_url("https://www.gnu.org/licenses/gpl-3.0.html")
-        .links([("Repository", REPOSITORY)])
+        .license_url("https://spdx.org/licenses/GPL-3.0-or-later")
+        .links([
+            ("Repository", REPOSITORY),
+            ("Support", concat!(env!("CARGO_PKG_REPOSITORY"), "/issues")),
+        ])
 }
 
 /// The first table row of a command.
@@ -93,9 +101,9 @@ pub fn menu_bar<'a>(app: &App) -> Element<'a, Message> {
     let s = app.session.as_ref();
     let open = s.is_some();
     let file = vec![
-        item("Open...", Cmd::Open, true),
+        item("Open…", Cmd::Open, true),
         item("Save", Cmd::Save, open),
-        item("Save as...", Cmd::SaveAs, open),
+        item("Save as…", Cmd::SaveAs, open),
         menu::Item::Divider,
         item("Close", Cmd::Close, true),
     ];
@@ -111,10 +119,10 @@ pub fn menu_bar<'a>(app: &App) -> Element<'a, Message> {
         item("Fit the window", Cmd::ZoomFit, open),
         item("Zoom in", Cmd::ZoomIn, open),
         item("Zoom out", Cmd::ZoomOut, open),
-    ];
-    let help = vec![
-        item("Keyboard shortcuts", Cmd::Shortcuts, true),
-        menu::Item::Button("About Astrograph".to_owned(), None, Entry::About),
+        menu::Item::Divider,
+        item("Keyboard shortcuts…", Cmd::Shortcuts, true),
+        menu::Item::Divider,
+        menu::Item::Button(format!("About {NAME}…"), None, Entry::About),
     ];
     widget::responsive_menu_bar()
         .item_height(ItemHeight::Dynamic(40))
@@ -128,7 +136,6 @@ pub fn menu_bar<'a>(app: &App) -> Element<'a, Message> {
                 ("File".to_owned(), file),
                 ("Edit".to_owned(), edit),
                 ("View".to_owned(), view),
-                ("Help".to_owned(), help),
             ],
         )
 }

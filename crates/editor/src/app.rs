@@ -750,11 +750,11 @@ impl Application for App {
         Some(match self.drawer? {
             Drawer::Keys => context_drawer::context_drawer(help::keys_list(), Message::CloseDrawer)
                 .title("Keyboard shortcuts"),
-            Drawer::About => context_drawer::context_drawer(
-                widget::about(&self.about, |url| Message::OpenUrl(url.to_owned())),
+            Drawer::About => context_drawer::about(
+                &self.about,
+                |url| Message::OpenUrl(url.to_owned()),
                 Message::CloseDrawer,
-            )
-            .title("About"),
+            ),
         })
     }
 

@@ -279,7 +279,7 @@ pub static SHORTCUTS: &[Shortcut] = &[
     ctrl("View", "Zoom in", "Ctrl++", None, &['=', '+'], Cmd::ZoomIn),
     ctrl("View", "Zoom out", "Ctrl+-", None, &['-'], Cmd::ZoomOut),
     ctrl(
-        "Help",
+        "View",
         "Keyboard shortcuts",
         "Ctrl+?",
         None,
@@ -287,7 +287,7 @@ pub static SHORTCUTS: &[Shortcut] = &[
         Cmd::Shortcuts,
     ),
     bare(
-        "Help",
+        "View",
         "Keyboard shortcuts",
         "F1",
         Press::F1,
