@@ -1,4 +1,4 @@
-.TH COSMIC-EXT-ASTROGRAPH 1 "December 2026" "cosmic-ext-astrograph 0.1.0" "User Commands"
+.TH COSMIC-EXT-ASTROGRAPH 1 "December 2026" "cosmic-ext-astrograph 0.2.0" "User Commands"
 .SH NAME
 cosmic-ext-astrograph \- screenshots for the COSMIC desktop
 .SH SYNOPSIS
@@ -28,7 +28,8 @@ Open the selection in window mode. Starts the service if none is running.
 .TP
 .BR edit " " \fIFILE\fP
 Open a picture in the markup editor (the \fBcosmic-ext-astrograph-editor\fP program, which it starts).
-Saving writes the marks into the picture and replaces the file.
+Saving writes the marks into the picture and replaces the file. A WebP or GIF file, or an animated or
+16-bit PNG, is saved as a new PNG beside the original.
 .TP
 .BR screen " [" \fINAME\fP ]
 Capture a whole screen without showing a selection, and print what was saved.
@@ -57,13 +58,17 @@ Bind Super+Shift+S to
 and point COSMIC's Screenshot action (Print Screen) at it, remembering what was there.
 Print Screen runs Astrograph while it is installed and otherwise the command it ran before,
 or cosmic\-screenshot; a canceled selection does not start that command.
+It also binds Shift+Print Screen to
+.B desktop
+and Alt+Print Screen to
+.BR "window \-\-active" .
 A key that is already bound is left alone unless
 .B \-\-replace
 is given.
 Both shortcut files and the record are read before anything is written; if a write fails the
 files are put back.
 .B \-\-mac
-adds Super+Shift+3 (screen), 4 (region) and 5 (region).
+adds Super+Shift+3 (every screen), 4 (region) and 5 (region).
 .TP
 .B keys remove
 Give the keys back as they were before the first

@@ -113,8 +113,8 @@ window of its own.
 - **Crop** (C): drag the area to keep.
 - Scroll to zoom. Drag with the middle button to move around.
 
-**Save** (Ctrl+S) writes the marks into the file and copies the result. A WebP or GIF file, and some PNG files,
-are saved as a new PNG beside the original. **Save as** (Ctrl+Shift+S) writes another file; the name ends in
+**Save** (Ctrl+S) writes the marks into the file and copies the result. A WebP or GIF file, or an animated or
+16-bit PNG, is saved as a new PNG beside the original. **Save as** (Ctrl+Shift+S) writes another file; the name ends in
 `.png`, `.jpg` or `.jpeg`. **Copy** (Ctrl+C) copies the result without saving. Closing with unsaved marks asks
 whether to Save, Discard or Cancel.
 
@@ -175,7 +175,7 @@ With the keyboard on the toolbar, Tab, Shift+Tab and the arrows move, and Enter 
 | P H T N B C G | Pen, highlighter, text, step, redact, crop, copy text |
 
 While typing text: Esc or Ctrl+Enter finishes, Enter starts a new line, Ctrl+Z drops the typing,
-Ctrl+A selects all and Ctrl+V pastes.
+Ctrl+A selects all and Ctrl+V pastes. Tab does nothing until you finish.
 
 ## Command line
 
@@ -207,7 +207,7 @@ space, or pick another folder under Options.
 **Copy text says it needs Tesseract.** Install `tesseract-ocr` (and `tesseract-ocr-eng` if it asks for the
 English data).
 
-**Open or Other folder does nothing.** Install `xdg-desktop-portal-cosmic`, then log out and in.
+**The file or folder chooser does not open.** Install `xdg-desktop-portal-cosmic`, then log out and in.
 
 **Something else.** The log is in `~/.local/state/cosmic-ext-astrograph/`. `cosmic-ext-astrograph quit` stops
-the service; the next command starts it again.
+the service; the next command that takes a picture starts it again.
