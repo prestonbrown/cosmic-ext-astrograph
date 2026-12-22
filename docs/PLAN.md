@@ -86,10 +86,20 @@ Decisions: the editor does not start the service; a pin has no copy action, so a
 enlarging screens), `service::quick`, the keys Shift+Print Screen and Alt+Print Screen. State: done. The `tests/desktop_speed.rs`
 timing joins the speed gate.
 
+## M5: finishing
+
+| Item | Contents | State |
+|---|---|---|
+| 5a Help | editor menus, list of keys, About, Open; overlay list of keys (`?`, F1) and Copy to clipboard option | done |
+| 5b Errors | messages say what to do next; a full disk has its own | done |
+| 5c Docs | README, manual, pictures, man page, metainfo | done |
+
+Recording (DESIGN.md, release 2) is not started.
+
 ## Known, for later
 
 - Editor: without the service, a copy lasts only while the editor window is open.
-- Editor: Open another file is not handled. Animated and 16-bit PNGs, WebP and GIF are saved as a new PNG beside the original. A color profile does not carry from JPEG to PNG or back.
+- Editor: Open another file starts a second editor window. Animated and 16-bit PNGs, WebP and GIF are saved as a new PNG beside the original. A color profile does not carry from JPEG to PNG or back.
 
 - `Screen::show` failing part-way drops the remaining `Pending` surfaces without destroying them.
 - A selection in progress restarts on a screen change, not only one still opening.

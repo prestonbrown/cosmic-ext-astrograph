@@ -6,7 +6,7 @@
   <project_license>GPL-3.0-or-later</project_license>
 
   <name>Astrograph</name>
-  <summary>Screenshots for the COSMIC™ desktop</summary>
+  <summary>Take and mark up screenshots on the COSMIC™ desktop</summary>
 
   <developer id="io.github.prestonbrown">
     <name>Preston Brown</name>
@@ -22,12 +22,13 @@
       <li>Drag a region, or press Space to pick a window, over a frozen picture of the screen</li>
       <li>A toolbar sets a 5 or 10 second timer, the save folder, and whether the pointer is shown</li>
       <li>Hold Ctrl on release to copy without saving a file</li>
+      <li>A thumbnail to copy, drag into another app, pin or delete</li>
+      <li>A markup window: arrows, boxes, text, numbered steps, redaction and crop</li>
+      <li>Copies the text in a picture, read on your machine with Tesseract</li>
       <li>Offers to bind Super+Shift+S and Print Screen, and can undo it</li>
     </ul>
     <p>
-      This is an early version. It has been tested in a nested COSMIC
-      compositor and not yet on many real desktops. It makes no network
-      connections.
+      It makes no network connections. It does not record the screen.
     </p>
   </description>
 
@@ -40,15 +41,23 @@
   <screenshots>
     <screenshot type="default">
       <caption>A region selected, with the toolbar</caption>
-      <image>https://raw.githubusercontent.com/prestonbrown/cosmic-ext-astrograph/v0.1.0/docs/images/region.png</image>
+      <image>https://raw.githubusercontent.com/prestonbrown/cosmic-ext-astrograph/main/docs/images/region.png</image>
     </screenshot>
     <screenshot>
       <caption>Window mode</caption>
-      <image>https://raw.githubusercontent.com/prestonbrown/cosmic-ext-astrograph/v0.1.0/docs/images/window.png</image>
+      <image>https://raw.githubusercontent.com/prestonbrown/cosmic-ext-astrograph/main/docs/images/window.png</image>
     </screenshot>
     <screenshot>
       <caption>Options</caption>
-      <image>https://raw.githubusercontent.com/prestonbrown/cosmic-ext-astrograph/v0.1.0/docs/images/options.png</image>
+      <image>https://raw.githubusercontent.com/prestonbrown/cosmic-ext-astrograph/main/docs/images/options.png</image>
+    </screenshot>
+    <screenshot>
+      <caption>The thumbnail after a picture</caption>
+      <image>https://raw.githubusercontent.com/prestonbrown/cosmic-ext-astrograph/main/docs/images/thumbnail.png</image>
+    </screenshot>
+    <screenshot>
+      <caption>Marking up a picture</caption>
+      <image>https://raw.githubusercontent.com/prestonbrown/cosmic-ext-astrograph/main/docs/images/editor.png</image>
     </screenshot>
   </screenshots>
 

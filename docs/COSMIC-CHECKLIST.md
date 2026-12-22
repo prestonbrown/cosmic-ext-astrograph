@@ -54,3 +54,5 @@ checks need a real session. Each line says what to do and what should happen.
     Start again from a fresh state and close the notification with its X: the offer is never made again, in the
     notification or in a selection. Let it expire instead: it is asked again at the next service start, and after the
     third start that posted it, no more notifications (the selection line still asks).
+23. In the markup window, File, Open shows the desktop's file chooser; the chosen picture opens in a second window.
+    Open a menu and close it by clicking elsewhere: the window stays.

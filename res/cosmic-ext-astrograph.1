@@ -3,7 +3,7 @@
 cosmic-ext-astrograph \- screenshots for the COSMIC desktop
 .SH SYNOPSIS
 .B cosmic-ext-astrograph
-.RB [ serve | region | window | screen " [" \fINAME\fP "] | edit " \fIFILE\fP " | cancel | status | quit ]"
+.RB [ serve | region | window " [" \-\-active " [" \-\-copy "]] | screen [" \fINAME\fP "] | desktop [" \-\-copy "] | edit " \fIFILE\fP " | cancel | status | quit ]"
 .br
 .B cosmic-ext-astrograph keys
 .RB ( install " [" \-\-replace "] [" \-\-mac "] | " remove " | " status )
@@ -31,8 +31,16 @@ Open a picture in the markup editor (the \fBcosmic-ext-astrograph-editor\fP prog
 Saving writes the marks into the picture and replaces the file.
 .TP
 .BR screen " [" \fINAME\fP ]
-Capture a whole screen without showing a selection, and print the saved file's path.
+Capture a whole screen without showing a selection, and print what was saved.
 Without a name it takes the screen of the active window.
+.TP
+.BR desktop " [" \-\-copy ]
+Capture every screen in one picture, at once. With
+.B \-\-copy
+it is copied to the clipboard and no file is saved.
+.TP
+.BR "window \-\-active" " [" \-\-copy ]
+Capture the window that has the focus, at once.
 .TP
 .B cancel
 Close the selection. Does nothing if none is open.
@@ -76,6 +84,8 @@ Print the version.
 .TP
 .BR \-\-help ", " \-h
 Print the commands.
+.SH KEYS
+While selecting, ? or F1 lists the keys. In the markup window, Ctrl+? or F1 lists them.
 .SH EXIT STATUS
 0 done, 1 refused or failed, 2 unknown command, 3 no service is running and none could be started.
 .SH FILES

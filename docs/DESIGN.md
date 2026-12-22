@@ -4,8 +4,7 @@ Astrograph (`cosmic-ext-astrograph`) takes screenshots and screen recordings on 
 desktop, and marks them up. It follows the flow of the macOS Screenshot app. The name is the
 telescope built for taking photographs.
 
-Status: release 1 is partly built. Region, window and screen capture, the toolbar, options, the timer, the clipboard
-and the shortcuts exist; the thumbnail, editor and recording do not. Risks 1, 2 and 4 were tested on one nested screen
+Status: release 1 (stills, thumbnail and editor) is built; recording is not. Risks 1, 2 and 4 were tested on one nested screen
 with throwaway prototypes; the results are folded in below.
 
 ## Intent
@@ -70,8 +69,8 @@ Release 1 is stills, release 2 is recording.
   as an existing Alt + Shift + 4, follows along.
 - Shift + Print Screen and Alt + Print Screen are bound by `keys install` when free, like Super + Shift + S:
   never over an occupied key without `--replace`, and `keys remove` restores what was there.
-- **Mac-style keys** are a setting, off by default: Super + Shift + 3 (desktop), 4 (region),
-  5 (toolbar). COSMIC uses those to move a window to workspace 3, 4 or 5, and the setting says so.
+- **Mac-style keys** are bound by `keys install --mac`: Super + Shift + 3 (desktop), 4 (region),
+  5 (toolbar). COSMIC uses those to move a window to workspace 3, 4 or 5.
 
 While selecting:
 
@@ -84,6 +83,7 @@ While selecting:
 | Hold Ctrl on release or click | Copy only, save no file |
 | Arrows, Shift + arrows | Nudge a drawn region by 1 / 10 px |
 | Enter | Take the whole screen, or the region on show |
+| ?, F1 | Show the list of keys; also the **Keys** button in Options |
 | V | Switch between photo and video (release 2) |
 | Esc | Cancel |
 
@@ -103,7 +103,7 @@ While selecting:
    already drawn, and Enter takes it.
 
 **Options**: save to (Pictures/Screenshots, Desktop, Clipboard only, other folder), timer
-(none, 5, 10 s), show pointer, remember last selection, show thumbnail.
+(none, 5, 10 s), show pointer, remember last selection, show thumbnail, show magnifier, copy to clipboard.
 
 **Toolbar keys.** F6 moves the keyboard to the toolbar and back; O opens and closes Options. With the
 focus on the toolbar, Tab, Shift+Tab and the arrows move, Enter and Space press. With Options open
@@ -193,7 +193,10 @@ Tesseract the button explains which package to install.
 **Pin** keeps the picture above other windows. Drag to move, scroll to resize, double-click to close. Esc closes it
 after a click on it; the pin takes the keyboard only on a click.
 
-**Open** takes any image from disk, so the editor is also the markup tool for Previewer
+The window has File, Edit, View and Help menus. Help lists the keys (Ctrl+?) and holds About. The menus, the
+keys and the list come from one table (`editor/keys`). Tab moves between buttons.
+
+**Open** takes any image from disk, into a window of its own, so the editor is also the markup tool for Previewer
 ("Mark up" there opens the file here).
 
 ## Recording (release 2)
