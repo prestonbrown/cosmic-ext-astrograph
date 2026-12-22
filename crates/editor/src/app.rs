@@ -26,6 +26,7 @@ use cosmic_ext_astrograph::editor::thumbnails;
 use cosmic_ext_astrograph::overlay::text::Text;
 use cosmic_ext_astrograph::portal;
 
+use crate::exit::{ExitGate, leave};
 use crate::help::{self, Drawer, Entry};
 use crate::holders::hand_over_within_limit;
 use crate::panel;
@@ -176,6 +177,7 @@ pub struct App {
     pub menu_keys: std::collections::HashMap<widget::menu::KeyBind, Entry>,
     /// A file chooser is open.
     choosing: bool,
+    gate: ExitGate,
     /// ASTROGRAPH_EDITOR_TRACE is set: log pointer input (positions only).
     trace: bool,
 }
@@ -331,6 +333,9 @@ impl App {
                 if let Some(s) = &mut self.session {
                     s.grab = None;
                 }
+                if result.is_ok() {
+                    self.gate.hand_started();
+                }
                 match result {
                     Ok(text) => cosmic::task::future(async move {
                         let result = tokio::task::spawn_blocking(move || {
@@ -374,8 +379,16 @@ impl App {
         }
     }
 
+    /// Ends the process, or, while a picture or text is still going to the clipboard, does so when that answers.
     fn quit(&mut self) -> Task<Message> {
         self.cancel_reading();
+        if self.gate.ask() {
+            self.end();
+        }
+        Task::none()
+    }
+
+    fn end(&self) -> ! {
         if std::env::var_os("ASTROGRAPH_EDITOR_PERF").is_some()
             && let Some((n, p50, p95, max)) = redraw_summary()
         {
@@ -384,7 +397,7 @@ impl App {
                 stamp()
             );
         }
-        cosmic::iced::exit()
+        leave()
     }
 
     fn banner(&mut self, text: impl Into<String>, error: bool) {
@@ -400,11 +413,12 @@ impl App {
     }
 
     /// Draws and encodes the picture as it is now off the window's thread, then puts it on the clipboard.
-    fn copy_task(&self) -> Task<Message> {
+    fn copy_task(&mut self) -> Task<Message> {
         let Some(s) = &self.session else {
             return Task::none();
         };
         let job = s.render_job();
+        self.gate.hand_started();
         let kind = Kind {
             stays: true,
             record: true,
@@ -534,6 +548,7 @@ impl App {
                 if outcome.replaced_original {
                     self.opened = png.as_deref().map(io::digest);
                 }
+                self.gate.hand_started();
                 Self::hand_task(png, then == Then::Copy, replaced)
             }
             Err(e) => self.save_failed(e, to),
@@ -563,6 +578,7 @@ impl App {
             if closing(&result, kind.risky) == Closing::Quit {
                 return self.quit();
             }
+            self.gate.call_off();
             self.banner_with(
                 "The unredacted picture may still be on the clipboard. Copy something else, then close.",
                 true,
@@ -807,6 +823,7 @@ impl Application for App {
             about: help::about(),
             menu_keys: help::menu_keys(),
             choosing: false,
+            gate: ExitGate::default(),
             trace: std::env::var_os("ASTROGRAPH_EDITOR_TRACE").is_some(),
         };
         (app, Task::none())
@@ -856,7 +873,7 @@ impl Application for App {
 
     fn update(&mut self, message: Message) -> Task<Message> {
         let mut task = Task::none();
-        if self.saving && !handled_while_saving(&message) {
+        if (self.saving || self.gate.asked()) && !handled_while_saving(&message) {
             return Task::none();
         }
         match message {
@@ -922,7 +939,10 @@ impl Application for App {
             Message::Copy => task = self.cmd(Cmd::Copy),
             Message::CopyText => task = self.cmd(Cmd::CopyText),
             Message::TextRead(number, result) => task = self.text_read(number, result),
-            Message::TextHanded(result) => self.text_handed(result),
+            Message::TextHanded(result) => {
+                self.gate.hand_done();
+                self.text_handed(result);
+            }
             Message::Save => task = self.cmd(Cmd::Save),
             Message::SaveAsOpen => task = self.cmd(Cmd::SaveAs),
             Message::SaveAsText(t) => self.dialog = Some(Dialog::SaveAs(t)),
@@ -955,7 +975,10 @@ impl Application for App {
                     s.paste(&t);
                 }
             }
-            Message::Handed(result, kind) => task = self.handed(result, kind),
+            Message::Handed(result, kind) => {
+                self.gate.hand_done();
+                task = self.handed(result, kind);
+            }
             Message::CloseRequested => {
                 if let Some(s) = &mut self.session {
                     s.finish_drag();
@@ -1003,6 +1026,9 @@ impl Application for App {
             Message::DismissBanner => self.banner = None,
             Message::ToggleStyle => self.style_open = !self.style_open,
         }
+        if self.gate.ready() {
+            self.end();
+        }
         self.drop_stale_reading();
         self.refresh();
         task
@@ -1025,8 +1051,8 @@ impl App {
     }
 }
 
-/// Whether `message` is acted on while a save runs. The picture is not edited then: it is about to be replaced by the
-/// saved one.
+/// Whether `message` is acted on while a save runs or the window is closing. The picture is not edited then: it is
+/// about to be replaced by the saved one, or to be gone.
 fn handled_while_saving(message: &Message) -> bool {
     matches!(
         message,

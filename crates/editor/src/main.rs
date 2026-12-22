@@ -1,6 +1,7 @@
 //! cosmic-ext-astrograph-editor FILE: the markup editor window. `cosmic-ext-astrograph edit FILE` starts it.
 
 mod app;
+mod exit;
 mod help;
 mod holders;
 mod icons;
