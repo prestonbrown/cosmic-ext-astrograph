@@ -6,7 +6,8 @@ Scenarios: marks (draw, select, move, delete, undo, redact, crop, save, reopen),
 narrow (600 px wide, light and dark), perf (pointer event to redraw on a 5120x2160 picture), text, scale,
 safety (save notes, Save as onto an existing file, the clipboard after Close with Save),
 ocr (Copy text: whole picture, a dragged area, redactions never read, no Tesseract, closing mid-read),
-help (menus, the list of keys, About, a dialog answered by keys, a 360 wide window).
+help (menus, the list of keys, About, a dialog answered by keys, a 360 wide window),
+menus (File, Save by pointer, Tab while typing, closing beside an open file chooser).
 """
 import importlib.util
 import os
@@ -20,7 +21,7 @@ import time
 import zlib
 
 BIN, WORK, SHOTS = sys.argv[1], sys.argv[2], sys.argv[3]
-SCENARIOS = sys.argv[4:] or ["marks", "close", "narrow", "perf", "scale", "text", "safety", "ocr", "help"]
+SCENARIOS = sys.argv[4:] or ["marks", "close", "narrow", "perf", "scale", "text", "safety", "ocr", "help", "menus"]
 HERE = os.path.dirname(os.path.abspath(__file__))
 NAME = os.environ.get("VDESK_NAME", "astroedit")
 RUN = f"/run/user/{os.getuid()}/vdesk-{NAME}"
@@ -816,6 +817,75 @@ def scenario_help():
             check(not r.running(), "Ctrl+W closes a window with no picture")
         finally:
             rig.stop()
+
+
+def scenario_menus():
+    """Saving from the menu closes the menu, Tab while typing leaves the text alone, and an open file chooser does not
+    keep a closed editor on screen."""
+    print("== menus", flush=True)
+    d = os.path.join(WORK, "menus")
+    shutil.rmtree(d, ignore_errors=True)
+    os.makedirs(d)
+    path, other = os.path.join(d, "a.png"), os.path.join(d, "other.png")
+    sh("python3", "-I", os.path.join(HERE, "editor-fixture.py"), path, "1600", "900")
+    shutil.copy(path, other)
+    pic = (1600, 900)
+    in_menu = (150, 120)
+
+    def pixel(r, name, at):
+        _, _, ch, rows = read_png(r.shot(name))
+        return px(rows, ch, *at)
+
+    r = Rig((1200, 800))
+    try:
+        r.launch(path)
+        r.send("move 600 500", settle=0.3)
+        plain = pixel(r, "menus-plain.png", in_menu)
+        r.send("key r")
+        r.drag((900, 500), (1200, 700), pic)
+        before = open(path, "rb").read()
+        r.send("move 40 22", "down", "up", settle=0.8)
+        check(pixel(r, "menus-file.png", in_menu) != plain, "the File menu opens")
+        r.send("move 60 96", "down", "up", settle=2.0)
+        check(open(path, "rb").read() != before, "File, Save saves")
+        # The banner covers this point after a save, in the color of the panel at the right.
+        _, _, ch, rows = read_png(r.shot("menus-after-save.png"))
+        check(px(rows, ch, *in_menu) == px(rows, ch, 1000, 600), "the menu is gone after Save")
+        r.close_editor()
+
+        # Tab does nothing to a text being typed: the same keys with and without it give the same picture.
+        saved = []
+        for keys in (["text ab", "key enter", "text cd"], ["text ab", "key tab", "wait 0.3", "key enter", "text cd"]):
+            shutil.copy(other, path)
+            r.launch(path)
+            r.send("key t")
+            r.click((800, 450), pic)
+            r.send(*keys, settle=0.3)
+            r.send("chord ctrl+s", settle=1.0)
+            check(r.wait_log("saved \\d+x\\d+"), "the text is saved")
+            saved.append(open(path, "rb").read())
+            r.close_editor()
+        check(saved[0] == saved[1], "Tab while typing leaves the text and the buttons alone")
+    finally:
+        r.stop()
+
+    r = Rig((1200, 800))
+    try:
+        # The real dialog, with an empty home folder so it lists none of the user's files.
+        home = os.path.join(d, "home")
+        os.makedirs(home)
+        fresh = dict(os.environ, HOME=home, XDG_DATA_HOME=f"{home}/data", XDG_CACHE_HOME=f"{home}/cache")
+        sh("vdesk", "portal", "--gtk", env=fresh)
+        r.launch(path)
+        r.send("chord ctrl+o", settle=2.5)
+        # The dialog has the right half and the keyboard: a click on the editor gives it back.
+        r.send("move 300 700", "down", "up", settle=0.5)
+        check(r.running(), "the editor runs beside the dialog")
+        r.send("chord ctrl+w", settle=3.0)
+        r.shot("menus-chooser-closed.png")
+        check(not r.running(), "closing the window ends the editor while the file chooser is open")
+    finally:
+        r.stop()
 
 
 def scenario_readme():

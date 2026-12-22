@@ -643,13 +643,16 @@ impl App {
         if std::mem::replace(&mut self.choosing, true) {
             return Task::none();
         }
+        // A thread of its own: the runtime waits for its blocking tasks when the window closes, and the dialog may
+        // stay open for as long as the user likes.
+        let (answer, answered) = cosmic::iced::futures::channel::oneshot::channel();
+        std::thread::spawn(move || {
+            let _ = answer.send(portal::choose_file("Open a picture", CHOOSER_LIMIT));
+        });
         cosmic::task::future(async move {
-            let result = tokio::task::spawn_blocking(|| {
-                portal::choose_file("Open a picture", CHOOSER_LIMIT)
-            })
-            .await
-            .map_err(|e| e.to_string())
-            .and_then(|r| r);
+            let result = answered
+                .await
+                .unwrap_or_else(|_| Err("the chooser's thread ended".to_owned()));
             Message::Chosen(result)
         })
     }
@@ -682,8 +685,11 @@ impl App {
     ) -> Task<Message> {
         let mods = mods_of(modifiers);
         self.mods = mods;
-        // Tab walks the buttons, in the window and in a dialog.
+        // Tab walks the buttons, in the window and in a dialog. Not while typing: the next Enter would press one.
         if matches!(key, IcedKey::Named(Named::Tab)) {
+            if self.dialog.is_none() && self.session.as_ref().is_some_and(|s| s.editing_text()) {
+                return Task::none();
+            }
             return if mods.shift {
                 cosmic::iced::widget::operation::focus_previous()
             } else {
@@ -850,19 +856,7 @@ impl Application for App {
 
     fn update(&mut self, message: Message) -> Task<Message> {
         let mut task = Task::none();
-        // While a save runs the picture is not edited: it is about to be replaced by the saved one.
-        let idle = matches!(
-            &message,
-            Message::Saved(_)
-                | Message::Mods(_)
-                | Message::WindowScale(_)
-                | Message::Handed(..)
-                | Message::TextRead(..)
-                | Message::TextHanded(..)
-                | Message::DismissBanner
-                | Message::Input(Input::Resized(_))
-        );
-        if self.saving && !idle {
+        if self.saving && !handled_while_saving(&message) {
             return Task::none();
         }
         match message {
@@ -1031,6 +1025,24 @@ impl App {
     }
 }
 
+/// Whether `message` is acted on while a save runs. The picture is not edited then: it is about to be replaced by the
+/// saved one.
+fn handled_while_saving(message: &Message) -> bool {
+    matches!(
+        message,
+        Message::Saved(_)
+            | Message::Mods(_)
+            | Message::WindowScale(_)
+            | Message::Handed(..)
+            | Message::TextRead(..)
+            | Message::TextHanded(..)
+            | Message::DismissBanner
+            | Message::Chosen(_)
+            | Message::Surface(_)
+            | Message::Input(Input::Resized(_))
+    )
+}
+
 /// Starts `program` and collects it when it ends.
 fn start<A: AsRef<std::ffi::OsStr>>(
     program: impl AsRef<std::ffi::OsStr>,
@@ -1057,4 +1069,20 @@ pub fn surface(app: &App) -> Element<'_, Message> {
     .width(cosmic::iced::Length::Fill)
     .height(cosmic::iced::Length::Fill);
     Surface::new(image, Message::Input).into()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_save_holds_back_edits_but_not_answers_that_come_once() {
+        assert!(!handled_while_saving(&Message::Undo));
+        assert!(!handled_while_saving(&Message::Run(Cmd::Undo)));
+        // Dropping these would lose the picked file and block Open, or leave a menu on screen.
+        assert!(handled_while_saving(&Message::Chosen(Ok(None))));
+        assert!(handled_while_saving(&Message::Surface(
+            cosmic::surface::action::destroy_popup(window::Id::unique())
+        )));
+    }
 }
