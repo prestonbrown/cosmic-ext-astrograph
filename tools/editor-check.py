@@ -5,7 +5,8 @@ usage: editor-check.py EDITOR_BINARY WORKDIR SHOTDIR [scenario ...]
 Scenarios: marks (draw, select, move, delete, undo, redact, crop, save, reopen), close (the unsaved-marks prompt),
 narrow (600 px wide, light and dark), perf (pointer event to redraw on a 5120x2160 picture), text, scale,
 safety (save notes, Save as onto an existing file, the clipboard after Close with Save),
-ocr (Copy text: whole picture, a dragged area, redactions never read, no Tesseract, closing mid-read).
+ocr (Copy text: whole picture, a dragged area, redactions never read, no Tesseract, closing mid-read),
+help (menus, the list of keys, About, a dialog answered by keys, a 360 wide window).
 """
 import importlib.util
 import os
@@ -19,7 +20,7 @@ import time
 import zlib
 
 BIN, WORK, SHOTS = sys.argv[1], sys.argv[2], sys.argv[3]
-SCENARIOS = sys.argv[4:] or ["marks", "close", "narrow", "perf", "scale", "text", "safety", "ocr"]
+SCENARIOS = sys.argv[4:] or ["marks", "close", "narrow", "perf", "scale", "text", "safety", "ocr", "help"]
 HERE = os.path.dirname(os.path.abspath(__file__))
 NAME = os.environ.get("VDESK_NAME", "astroedit")
 RUN = f"/run/user/{os.getuid()}/vdesk-{NAME}"
@@ -753,6 +754,66 @@ def scenario_theme():
             rig.send("key s")
             rig.click((500, 300), pic)
             rig.shot(f"theme-{tag}-{profile}.png")
+        finally:
+            rig.stop()
+
+
+def scenario_help():
+    """The menus, the list of keys, About, a dialog answered by keys alone, and a 360 wide window."""
+    print("== help", flush=True)
+    d = os.path.join(WORK, "help")
+    shutil.rmtree(d, ignore_errors=True)
+    os.makedirs(d)
+    path = os.path.join(d, "a.png")
+    sh("python3", "-I", os.path.join(HERE, "editor-fixture.py"), path, "1600", "900")
+    before = open(path, "rb").read()
+    pic = (1600, 900)
+    # The drawer covers the right of the window, where this pixel then has the drawer's color.
+    probe = (1100, 400)
+
+    def at_probe(r, name):
+        _, _, ch, rows = read_png(r.shot(name))
+        return px(rows, ch, *probe)
+
+    for dark in (True, False):
+        shade = "dark" if dark else "light"
+        rig = Rig((1200, 800))
+        try:
+            r = rig
+            r.launch(path, dark=dark)
+            plain = at_probe(r, f"help-{shade}-plain.png")
+            r.send("chord ctrl+shift+slash", settle=1.0)
+            check(at_probe(r, f"help-{shade}-keys.png") != plain, "Ctrl+? opens the list of keys")
+            r.send("key esc", settle=0.8)
+            check(at_probe(r, f"help-{shade}-closed.png") == plain, "Esc closes it")
+            r.send("move 184 22", "down", "up", settle=0.8)
+            r.shot(f"help-{shade}-menu.png")
+            r.send("move 184 96", "down", "up", settle=1.0)
+            check(at_probe(r, f"help-{shade}-about.png") != plain, "Help, About opens")
+            check(r.running(), "using a menu leaves the editor running")
+            r.send("key esc", settle=0.5)
+            r.send("key r")
+            r.drag((100, 500), (300, 650), pic)
+            r.send("chord ctrl+w", settle=0.8)
+            r.send("key tab", settle=0.4)
+            r.shot(f"help-{shade}-dialog-focus.png")
+            r.send("key enter", settle=1.0)
+            check(not r.running(), "Tab and Enter answer the close dialog")
+            check(open(path, "rb").read() == before, "the first button is Discard")
+        finally:
+            rig.stop()
+        rig = Rig((360, 720))
+        try:
+            r = rig
+            r.launch(path, dark=dark)
+            r.shot(f"help-{shade}-360.png")
+            r.send("key f1", settle=1.0)
+            r.shot(f"help-{shade}-360-keys.png")
+            r.close_editor()
+            r.launch(os.path.join(d, "none.png"), dark=dark, opens=False)
+            r.shot(f"help-{shade}-360-error.png")
+            r.send("chord ctrl+w", settle=1.0)
+            check(not r.running(), "Ctrl+W closes a window with no picture")
         finally:
             rig.stop()
 
