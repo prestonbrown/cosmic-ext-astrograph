@@ -422,7 +422,7 @@ fn version_and_help_print_and_exit_0_without_a_service() {
     let env = Env::new();
     let out = env.run(&["--version"]);
     assert_eq!(out.status.code(), Some(0));
-    assert_eq!(text(&out.stdout), "cosmic-ext-astrograph 0.1.0\n");
+    assert_eq!(text(&out.stdout), "cosmic-ext-astrograph 0.2.0\n");
     let out = env.run(&["--help"]);
     assert_eq!(out.status.code(), Some(0));
     assert!(text(&out.stdout).starts_with("usage:"));

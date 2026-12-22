@@ -1,3 +1,21 @@
+cosmic-ext-astrograph (0.2.0) unstable; urgency=medium
+
+  * A thumbnail in the corner after each picture: copy it, drag it into
+    another app, pin it above other windows, delete it, or click to mark it up.
+  * A markup window with arrows, lines, boxes, pen, highlighter, text, numbered
+    steps, redaction and crop. It also opens picture files.
+  * Copy text reads the words in a picture with Tesseract, on your machine.
+  * Shift+Print Screen takes all screens in one picture; Alt+Print Screen takes
+    the focused window. "keys install" binds both.
+  * The magnifier is off at first. Press Z, or turn it on under Options.
+  * New options: show thumbnail, show magnifier, copy to clipboard.
+  * Press ? or F1 while selecting for the list of keys.
+  * The offer to set up the keys also comes as a notification.
+  * The selection follows the colors and font of current COSMIC themes.
+  * Error messages say what to do next.
+
+ -- Preston Brown <7024735+prestonbrown@users.noreply.github.com>  Tue, 22 Dec 2026 12:00:00 -0500
+
 cosmic-ext-astrograph (0.1.0) unstable; urgency=medium
 
   * First public release.

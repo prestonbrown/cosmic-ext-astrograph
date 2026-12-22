@@ -73,6 +73,19 @@
   </provides>
 
   <releases>
+    <release version="0.2.0" date="2026-12-22">
+      <description>
+        <ul>
+          <li>A thumbnail after each picture, to copy, drag into another app, pin, delete or mark up</li>
+          <li>A markup window with arrows, boxes, pen, text, numbered steps, redaction and crop</li>
+          <li>Copy the text in a picture, read on your machine with Tesseract</li>
+          <li>Shift+Print Screen takes all screens; Alt+Print Screen takes the focused window</li>
+          <li>The magnifier is off at first; press Z or turn it on under Options</li>
+          <li>A list of keys while selecting (? or F1), and new options for the thumbnail, magnifier and clipboard</li>
+          <li>Error messages say what to do next</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.1.0" date="2026-12-19">
       <description>
         <p>First release.</p>
