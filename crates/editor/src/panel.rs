@@ -5,7 +5,7 @@ use cosmic::iced::{Alignment, Background, Border, Color as IcedColor, Length};
 use cosmic::widget::{self, popover};
 use cosmic::{Element, theme};
 
-use cosmic_ext_astrograph::editor::keys::Tool;
+use cosmic_ext_astrograph::editor::keys::{Cmd, Tool};
 use cosmic_ext_astrograph::editor::marks::{RedactStyle, Shape};
 use cosmic_ext_astrograph::editor::session::Session;
 
@@ -189,13 +189,22 @@ fn toolbar<'a>(app: &'a App, s: &'a Session) -> Element<'a, Message> {
         } else {
             b
         };
-        let tip = format!("{}  ({})", icons::name(t), t.key().to_ascii_uppercase());
+        let tip = format!("{}  ({})", t.name(), t.key().to_ascii_uppercase());
         row = row.push(widget::tooltip(
             b,
             widget::text::body(tip),
             widget::tooltip::Position::Bottom,
         ));
     }
+    // In a very narrow window the actions take a row of their own.
+    let tools = app.two_rows.then(|| {
+        std::mem::replace(
+            &mut row,
+            widget::row::with_capacity(8)
+                .align_y(Alignment::Center)
+                .padding([0, 4, 4, 4]),
+        )
+    });
     row = row.push(widget::Space::new().width(Length::Fill));
     if app.narrow {
         let button = widget::button::text("Style").on_press(Message::ToggleStyle);
@@ -251,7 +260,13 @@ fn toolbar<'a>(app: &'a App, s: &'a Session) -> Element<'a, Message> {
             "Save as  (Ctrl+Shift+S)",
             Some(Message::SaveAsOpen),
         ));
-    row.into()
+    match tools {
+        Some(tools) => widget::column::with_capacity(2)
+            .push(tools)
+            .push(row)
+            .into(),
+        None => row.into(),
+    }
 }
 
 fn banner(app: &App) -> Option<Element<'_, Message>> {
@@ -279,16 +294,21 @@ fn banner(app: &App) -> Option<Element<'_, Message>> {
 pub fn content(app: &App) -> Element<'_, Message> {
     let Some(s) = &app.session else {
         let msg = app.open_error.clone().unwrap_or_default();
-        return widget::container(
-            widget::column::with_capacity(8)
-                .spacing(12)
-                .align_x(Alignment::Center)
-                .push(widget::text::title3("Cannot open this file"))
-                .push(widget::text::body(msg))
-                .push(widget::button::standard("Close").on_press(Message::CloseDiscard)),
-        )
-        .center(Length::Fill)
-        .into();
+        let mut col = widget::column::with_capacity(8)
+            .spacing(12)
+            .padding(16)
+            .align_x(Alignment::Center)
+            .push(widget::text::title3("Cannot open this file"))
+            .push(widget::text::body(msg))
+            .push(
+                widget::button::suggested("Open another picture...")
+                    .on_press(Message::Run(Cmd::Open)),
+            )
+            .push(widget::button::standard("Close").on_press(Message::CloseDiscard));
+        if let Some(b) = banner(app) {
+            col = col.push(b);
+        }
+        return widget::container(col).center(Length::Fill).into();
     };
     let mut col = widget::column::with_capacity(8).push(toolbar(app, s));
     if let Some(b) = banner(app) {

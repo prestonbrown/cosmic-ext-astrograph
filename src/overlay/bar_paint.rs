@@ -1,7 +1,8 @@
 //! Draws the toolbar into a pixel buffer from its layout and state, in the theme's colors.
 
 use super::bar_layout::{
-    Dest, Item, Label, Layout, TextKind, bar_label, save_label, timer_label, tooltip, tooltip_rect,
+    Dest, Item, KEYS_BUTTON, Label, Layout, TextKind, bar_label, save_label, timer_label, tooltip,
+    tooltip_rect,
 };
 use super::canvas::{Canvas, FRect, Rgba};
 use super::icons::{Icon, Icons};
@@ -106,6 +107,7 @@ impl Painter<'_> {
             TextKind::Heading => (SMALL_PX, alpha(self.theme.text, 190)),
             TextKind::Body => (BODY_PX, alpha(self.theme.text, 255)),
             TextKind::Muted => (SMALL_PX, alpha(self.theme.text, 170)),
+            TextKind::Key => (SMALL_PX, alpha(self.theme.text, 255)),
         };
         self.put_text(c, &l.text, r, Some(r.x), size, color);
     }
@@ -146,7 +148,7 @@ impl Painter<'_> {
             };
             let is_button = matches!(
                 item,
-                Item::Options | Item::SetUp | Item::NotNow | Item::Close
+                Item::Options | Item::Keys | Item::SetUp | Item::NotNow | Item::Close
             );
             let state = if tb.pressed() == Some(*item) {
                 Some(pressed)
@@ -198,6 +200,16 @@ impl Painter<'_> {
                 Item::SetUp => self.put_text(c, "Set up", fr, None, BODY_PX, ink),
                 Item::NotNow => self.put_text(c, "Not now", fr, None, BODY_PX, ink),
                 Item::Close => self.put_text(c, "OK", fr, None, BODY_PX, ink),
+                Item::CopyToClipboard => self.row(
+                    c,
+                    fr,
+                    "Copy to clipboard",
+                    tb.options.copy_to_clipboard,
+                    false,
+                    icons,
+                    tb,
+                ),
+                Item::Keys => self.put_text(c, KEYS_BUTTON, fr, None, SMALL_PX, ink),
                 Item::Save(d) => {
                     let on = Dest::of(&tb.options.save_to) == *d;
                     let label = save_label(*d, folder_name(&tb.options.save_to).as_deref());

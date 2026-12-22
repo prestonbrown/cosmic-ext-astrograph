@@ -145,6 +145,7 @@ impl Default for Options {
             remember: false,
             show_thumbnail: true,
             show_magnifier: false,
+            copy_to_clipboard: true,
         }
     }
 }

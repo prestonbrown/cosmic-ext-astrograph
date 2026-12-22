@@ -433,6 +433,7 @@ impl Host for Bridge {
                     s.remember_selection = o.remember;
                     s.show_thumbnail = o.show_thumbnail;
                     s.show_magnifier = o.show_magnifier;
+                    s.copy_to_clipboard = o.copy_to_clipboard;
                 });
                 None
             }
@@ -623,6 +624,7 @@ impl Worker {
                     remember: settings.remember_selection,
                     show_thumbnail: settings.show_thumbnail,
                     show_magnifier: settings.show_magnifier,
+                    copy_to_clipboard: settings.copy_to_clipboard,
                 },
                 offer_keys: crate::keys_offer::due(
                     settings,

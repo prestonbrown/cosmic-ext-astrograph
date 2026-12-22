@@ -653,9 +653,26 @@ impl Session {
             Cmd::Paste => return Some(cmd),
             Cmd::FinishText => self.finish_text(),
             Cmd::CancelText => self.cancel_text(),
-            Cmd::Copy | Cmd::CopyText | Cmd::Save | Cmd::SaveAs => return Some(cmd),
+            Cmd::ZoomFit => self
+                .viewport
+                .fit(self.picture().width, self.picture().height),
+            Cmd::ZoomIn => self.zoom(3.0),
+            Cmd::ZoomOut => self.zoom(-3.0),
+            Cmd::Copy
+            | Cmd::CopyText
+            | Cmd::Save
+            | Cmd::SaveAs
+            | Cmd::Open
+            | Cmd::Close
+            | Cmd::Shortcuts => return Some(cmd),
         }
         None
+    }
+
+    /// Zooms about the middle of the window by `lines` of the wheel.
+    fn zoom(&mut self, lines: f32) {
+        let (w, h) = (self.viewport.width, self.viewport.height);
+        self.wheel(w / 2.0, h / 2.0, lines);
     }
 
     pub fn undo(&mut self) {

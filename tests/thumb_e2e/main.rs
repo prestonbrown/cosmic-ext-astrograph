@@ -316,6 +316,7 @@ fn with_the_setting_off_no_thumbnail_appears_but_the_file_is_saved() {
     let mut rig = Rig::start_with(&Settings {
         show_thumbnail: false,
         show_magnifier: false,
+        copy_to_clipboard: true,
         ..Settings::default()
     });
     rig.run("screen");
@@ -712,6 +713,7 @@ fn typing_in_another_window_is_not_disturbed_by_a_thumbnail() {
     let mut rig = Rig::start_with(&Settings {
         show_thumbnail: std::env::var_os("NOTHUMB").is_none(),
         show_magnifier: false,
+        copy_to_clipboard: true,
         ..Settings::default()
     });
     // Give the window the keyboard with a click, as a user working in it would have.

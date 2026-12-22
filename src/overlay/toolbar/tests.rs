@@ -18,6 +18,7 @@ fn options() -> Options {
         remember: false,
         show_thumbnail: true,
         show_magnifier: false,
+        copy_to_clipboard: true,
     }
 }
 
@@ -128,21 +129,21 @@ fn the_surface_covers_the_bar_the_panel_and_the_room_for_a_hint_and_never_resize
 
 #[test]
 fn the_panel_and_the_first_run_line_stack_above_the_bar_inside_the_screen() {
-    let mut t = bar_on((1000, 700), true);
+    let mut t = bar_on((1000, 800), true);
     t.key(Nav::Options);
-    t.relayout((1000, 700), &body, &small);
+    t.relayout((1000, 800), &body, &small);
     let l = t.layout();
     let offer = l.offer.expect("offer");
     let panel = l.panel.expect("panel");
     assert_eq!(offer.bottom(), l.bar.y - 8);
     assert_eq!(panel.bottom(), offer.y - 8);
-    assert!(panel.inside(&IRect::new(0, 0, 1000, 700)));
+    assert!(panel.inside(&IRect::new(0, 0, 1000, 800)));
     assert!(l.bounds.y <= panel.y && offer.inside(&l.bounds));
 }
 
 #[test]
 fn on_a_screen_too_short_for_both_the_first_run_line_steps_aside_while_the_panel_is_open() {
-    // 600 high: the bar is at 496, the line at 364..488, so a 452 high panel would start at -96.
+    // 600 high: the bar is at 496, the line at 364..488, so a 488 high panel does not fit above the line.
     let mut t = bar_on((1000, 600), true);
     assert!(t.layout().offer.is_some());
     t.key(Nav::Options);
@@ -295,6 +296,11 @@ fn every_option_row_changes_exactly_its_own_field() {
         click(&mut t, Item::ShowMagnifier),
         vec![Effect::Changed(want.clone())]
     );
+    want.copy_to_clipboard = false;
+    assert_eq!(
+        click(&mut t, Item::CopyToClipboard),
+        vec![Effect::Changed(want.clone())]
+    );
     want.show_pointer = false;
     assert_eq!(
         click(&mut t, Item::ShowPointer),
@@ -420,17 +426,17 @@ fn o_opens_the_options_on_the_current_choice_and_the_arrows_walk_the_rows() {
     assert_eq!(t.focus(), Some(Item::Remember));
     t.key(Nav::Down);
     assert_eq!(t.focus(), Some(Item::ShowThumbnail));
-    t.key(Nav::Down);
-    t.key(Nav::Down);
+    for _ in 0..3 {
+        t.key(Nav::Down);
+    }
     assert_eq!(
         t.focus(),
-        Some(Item::ShowMagnifier),
+        Some(Item::CopyToClipboard),
         "the last row stays last"
     );
-    t.key(Nav::Up);
-    t.key(Nav::Up);
-    t.key(Nav::Up);
-    t.key(Nav::Up);
+    for _ in 0..5 {
+        t.key(Nav::Up);
+    }
     assert_eq!(t.focus(), Some(Item::Timer(Timer::None)));
 }
 
@@ -440,7 +446,7 @@ fn tab_inside_the_options_visits_every_row_and_wraps() {
     t.key(Nav::Options);
     t.relayout((1000, 700), &body, &small);
     let mut seen = vec![t.focus().unwrap()];
-    for _ in 0..11 {
+    for _ in 0..13 {
         t.key(Nav::Tab);
         seen.push(t.focus().unwrap());
     }
@@ -458,11 +464,13 @@ fn tab_inside_the_options_visits_every_row_and_wraps() {
             Item::Remember,
             Item::ShowThumbnail,
             Item::ShowMagnifier,
+            Item::CopyToClipboard,
+            Item::Keys,
             Item::Save(Dest::Screenshots),
         ]
     );
     t.key(Nav::BackTab);
-    assert_eq!(t.focus(), Some(Item::ShowMagnifier));
+    assert_eq!(t.focus(), Some(Item::Keys));
 }
 
 #[test]
@@ -644,4 +652,38 @@ fn the_panel_and_the_offer_count_as_the_toolbar_where_no_button_is() {
 fn sizes_round_up_to_a_multiple_of_four() {
     use crate::overlay::bar_layout::up4;
     assert_eq!([0, 1, 4, 5, 13, 16].map(up4), [0, 4, 4, 8, 16, 16]);
+}
+
+#[test]
+fn the_list_of_keys_opens_over_the_bar_and_escape_closes_it_before_canceling() {
+    let mut t = bar_on((1000, 700), false);
+    assert!(t.key(Nav::Keys).used);
+    t.relayout((1000, 700), &body, &small);
+    let l = t.layout();
+    let panel = l.panel.expect("the list is shown");
+    assert!(panel.y >= 0 && panel.bottom() <= l.bar.y);
+    assert!(l.labels.iter().any(|x| x.text == "Keys"));
+    assert!(l.labels.iter().any(|x| x.text == "Copy only, save no file"));
+    assert!(l.rect_of(Item::ShowPointer).is_none(), "not the options");
+    assert!(t.key(Nav::Enter).used, "the selection does not see keys");
+    assert!(t.key(Nav::Escape).used);
+    t.relayout((1000, 700), &body, &small);
+    assert!(t.layout().panel.is_none());
+    assert!(!t.key(Nav::Escape).used, "the next one cancels");
+}
+
+#[test]
+fn the_key_for_the_list_toggles_it_and_the_options_row_opens_it() {
+    let mut t = bar_on((1000, 700), false);
+    t.key(Nav::Keys);
+    t.key(Nav::Keys);
+    assert!(!t.panel_open());
+    t.key(Nav::Options);
+    t.relayout((1000, 700), &body, &small);
+    assert!(click(&mut t, Item::Keys).is_empty());
+    t.relayout((1000, 700), &body, &small);
+    assert!(t.layout().labels.iter().any(|x| x.text == "Keys"));
+    t.key(Nav::Options);
+    t.relayout((1000, 700), &body, &small);
+    assert!(t.layout().panel.is_none(), "O closes the list too");
 }

@@ -90,8 +90,6 @@ pub struct Settings {
     pub last_region: Option<RememberedRegion>,
     pub show_thumbnail: bool,
     pub copy_to_clipboard: bool,
-    /// Super + Shift + 3, 4 and 5 as on a Mac.
-    pub mac_keys: bool,
     /// The first-run offer to set up the keys was answered (set up or declined).
     pub keys_offer_answered: bool,
     /// The magnifier beside the pointer during selection. Off by default; the Z key flips it for one selection.
@@ -108,7 +106,6 @@ impl Default for Settings {
             last_region: None,
             show_thumbnail: true,
             copy_to_clipboard: true,
-            mac_keys: false,
             keys_offer_answered: false,
             show_magnifier: false,
         }
@@ -206,7 +203,6 @@ impl Settings {
         read!(last_region);
         read!(show_thumbnail);
         read!(copy_to_clipboard);
-        read!(mac_keys);
         read!(keys_offer_answered);
         read!(show_magnifier);
         (s, problems)
@@ -387,7 +383,6 @@ mod tests {
             ),
             show_thumbnail: false,
             copy_to_clipboard: false,
-            mac_keys: true,
             keys_offer_answered: true,
             show_magnifier: true,
         }
@@ -405,7 +400,6 @@ mod tests {
         assert!(!s.keys_offer_answered);
         assert!(!s.show_magnifier);
         assert!(s.copy_to_clipboard);
-        assert!(!s.mac_keys);
     }
 
     #[test]
@@ -483,12 +477,12 @@ mod tests {
 
     #[test]
     fn missing_fields_take_their_defaults_without_complaint() {
-        let (s, problems) = Settings::parse("(timer: Secs5, mac_keys: true)");
+        let (s, problems) = Settings::parse("(timer: Secs5, show_magnifier: true)");
         assert_eq!(
             s,
             Settings {
                 timer: Timer::Secs5,
-                mac_keys: true,
+                show_magnifier: true,
                 ..Settings::default()
             }
         );
@@ -507,7 +501,7 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let path = settings_path(tmp.path());
         fs::create_dir_all(path.parent().unwrap()).unwrap();
-        let text = "(\n    save_to: Desktop,\n    timer: Banana,\n    show_pointer: true,\n    show_thumbnail: 7,\n    mac_keys: true,\n)";
+        let text = "(\n    save_to: Desktop,\n    timer: Banana,\n    show_pointer: true,\n    show_thumbnail: 7,\n    show_magnifier: true,\n)";
         fs::write(&path, text).unwrap();
         let loaded = Settings::load(&path);
         assert_eq!(
@@ -515,7 +509,7 @@ mod tests {
             Settings {
                 save_to: SaveTo::Desktop,
                 show_pointer: true,
-                mac_keys: true,
+                show_magnifier: true,
                 ..Settings::default()
             }
         );
@@ -528,7 +522,7 @@ mod tests {
     #[test]
     fn commas_and_colons_inside_values_do_not_split_fields() {
         let text = r#"(save_to: Folder("/odd, name: here)"), timer: Secs5, // note: x, y
-            last_region: Some((screen: "A, B", x: 1.0, y: 2.0, w: 3.0, h: 4.0)), /* a, b: c */ mac_keys: true)"#;
+            last_region: Some((screen: "A, B", x: 1.0, y: 2.0, w: 3.0, h: 4.0)), /* a, b: c */ show_magnifier: true)"#;
         let (s, problems) = Settings::parse(text);
         assert!(problems.is_empty(), "{problems:?}");
         assert_eq!(s.save_to, SaveTo::Folder("/odd, name: here)".into()));
@@ -537,7 +531,7 @@ mod tests {
             s.last_region,
             Some(RememberedRegion::new("A, B", Rect::new(1.0, 2.0, 3.0, 4.0)))
         );
-        assert!(s.mac_keys);
+        assert!(s.show_magnifier);
     }
 
     #[test]

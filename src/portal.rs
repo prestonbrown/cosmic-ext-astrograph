@@ -1,5 +1,5 @@
-//! The folder chooser of the desktop portal (`org.freedesktop.portal.FileChooser`). The portal's window cannot
-//! open above our selection screen, so callers close the selection first.
+//! The file and folder chooser of the desktop portal (`org.freedesktop.portal.FileChooser`). The portal's window
+//! cannot open above our selection screen, so the overlay closes the selection first.
 
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -12,17 +12,26 @@ const PATH: &str = "/org/freedesktop/portal/desktop";
 
 /// Asks the user for a folder and gives up after `limit`. `Ok(None)` when they cancel.
 pub fn choose_folder(title: &str, limit: Duration) -> Result<Option<PathBuf>, String> {
+    choose(title, true, limit)
+}
+
+/// Asks the user for a file, like [`choose_folder`].
+pub fn choose_file(title: &str, limit: Duration) -> Result<Option<PathBuf>, String> {
+    choose(title, false, limit)
+}
+
+fn choose(title: &str, directory: bool, limit: Duration) -> Result<Option<PathBuf>, String> {
     let conn = Connection::session().map_err(|e| format!("no session bus: {e}"))?;
     let title = title.to_owned();
     let asking = conn.clone();
-    let answer = with_limit(limit, move || choose_folder_on(&asking, &title));
+    let answer = with_limit(limit, move || choose_on(&asking, &title, directory));
     match answer {
         Some(result) => result,
         None => {
             // Closing the connection ends the wait of the thread that is still listening.
             conn.graceful_shutdown();
             Err(format!(
-                "the folder chooser gave no answer in {} s",
+                "the chooser gave no answer in {} s",
                 limit.as_secs()
             ))
         }
@@ -45,7 +54,7 @@ pub fn with_limit<T: Send + 'static>(
     result.recv_timeout(limit).ok()
 }
 
-pub fn choose_folder_on(conn: &Connection, title: &str) -> Result<Option<PathBuf>, String> {
+fn choose_on(conn: &Connection, title: &str, directory: bool) -> Result<Option<PathBuf>, String> {
     let sender = conn
         .unique_name()
         .map(|n| n.as_str().trim_start_matches(':').replace('.', "_"))
@@ -72,11 +81,11 @@ pub fn choose_folder_on(conn: &Connection, title: &str) -> Result<Option<PathBuf
     .map_err(|e| e.to_string())?;
     let mut options: HashMap<&str, Value> = HashMap::new();
     options.insert("handle_token", Value::from(token));
-    options.insert("directory", Value::from(true));
+    options.insert("directory", Value::from(directory));
     options.insert("modal", Value::from(false));
     let _handle: OwnedObjectPath = chooser
         .call("OpenFile", &("", title, options))
-        .map_err(|e| format!("the folder chooser is not available: {e}"))?;
+        .map_err(|e| format!("the chooser is not available: {e}"))?;
     let message = responses
         .next()
         .ok_or("the chooser closed without an answer")?;

@@ -12,5 +12,5 @@ repository = "https://github.com/prestonbrown/cosmic-ext-astrograph"
 cosmic-ext-astrograph = { path = "../.." }
 chrono = { version = "0.4", default-features = false, features = ["std", "clock"] }
 # Software renderer only: the GPU renderer starts later and uses more memory.
-libcosmic = { git = "https://github.com/pop-os/libcosmic.git", default-features = false, features = ["winit", "wayland", "tokio", "multi-window"] }
+libcosmic = { git = "https://github.com/pop-os/libcosmic.git", default-features = false, features = ["winit", "wayland", "tokio", "multi-window", "about"] }
 tokio = { version = "1", features = ["rt"] }

@@ -16,6 +16,8 @@ pub struct Options {
     pub show_thumbnail: bool,
     /// Whether selection starts with the magnifier beside the pointer.
     pub show_magnifier: bool,
+    /// Whether a saved picture also goes to the clipboard.
+    pub copy_to_clipboard: bool,
 }
 
 /// What the overlay must do because of something the toolbar saw.
@@ -51,6 +53,8 @@ pub enum Nav {
     Focus,
     /// O: open or close the options.
     Options,
+    /// ? or F1: show or hide the list of keys.
+    Keys,
 }
 
 /// What a key or a click did.
@@ -70,6 +74,8 @@ pub struct Toolbar {
     offer: Offer,
     reserve_offer: bool,
     panel: bool,
+    /// The open panel is the list of keys.
+    keys: bool,
     hover: Option<Item>,
     focus: Option<Item>,
     pressed: Option<Item>,
@@ -100,6 +106,7 @@ impl Toolbar {
             reserve_offer: offer != Offer::None,
             offer,
             panel: false,
+            keys: false,
             hover: None,
             focus: None,
             pressed: None,
@@ -173,6 +180,7 @@ impl Toolbar {
                 screen,
                 offer: &self.offer,
                 panel_open: self.panel,
+                keys_open: self.keys,
                 reserve_offer: self.reserve_offer,
                 folder_name: self.folder_name.as_deref(),
             },
@@ -267,6 +275,13 @@ impl Toolbar {
 
     fn close_panel(&mut self) {
         self.panel = false;
+        self.keys = false;
+        self.focus = None;
+    }
+
+    fn open_keys(&mut self) {
+        self.panel = true;
+        self.keys = true;
         self.focus = None;
     }
 
@@ -325,6 +340,14 @@ impl Toolbar {
                 self.options.show_magnifier = !self.options.show_magnifier;
                 vec![Effect::Changed(self.options.clone())]
             }
+            Item::CopyToClipboard => {
+                self.options.copy_to_clipboard = !self.options.copy_to_clipboard;
+                vec![Effect::Changed(self.options.clone())]
+            }
+            Item::Keys => {
+                self.open_keys();
+                vec![]
+            }
             Item::SetUp => vec![Effect::InstallKeys],
             Item::NotNow => {
                 self.offer = Offer::None;
@@ -357,6 +380,8 @@ impl Toolbar {
                     | Item::Remember
                     | Item::ShowThumbnail
                     | Item::ShowMagnifier
+                    | Item::CopyToClipboard
+                    | Item::Keys
             )
         };
         self.layout
@@ -417,6 +442,17 @@ impl Toolbar {
                 }
                 used
             }
+            Nav::Keys => {
+                if self.hidden {
+                    return Handled::default();
+                }
+                if self.keys {
+                    self.close_panel();
+                } else {
+                    self.open_keys();
+                }
+                used
+            }
             Nav::Escape => {
                 if self.panel {
                     self.close_panel();
@@ -473,7 +509,8 @@ impl Toolbar {
 
     /// Up and Down inside the options: rows in order, the timer's three buttons count as one row.
     fn move_vertically(&mut self, down: bool) {
-        let rows: [Vec<Item>; 9] = [
+        let rows: [Vec<Item>; 11] = [
+            vec![Item::Keys],
             vec![Item::Save(Dest::Screenshots)],
             vec![Item::Save(Dest::Desktop)],
             vec![Item::Save(Dest::Clipboard)],
@@ -487,12 +524,13 @@ impl Toolbar {
             vec![Item::Remember],
             vec![Item::ShowThumbnail],
             vec![Item::ShowMagnifier],
+            vec![Item::CopyToClipboard],
         ];
         let at = self
             .focus
             .and_then(|f| rows.iter().position(|r| r.contains(&f)));
         let next = match (at, down) {
-            (None, _) => 0,
+            (None, _) => 1,
             (Some(i), true) => (i + 1).min(rows.len() - 1),
             (Some(i), false) => i.saturating_sub(1),
         };

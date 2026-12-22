@@ -1,6 +1,7 @@
 //! Where every part of the toolbar goes, in logical pixels on the screen that shows it. Pure arithmetic on whole
 //! pixels in multiples of four, so edges land on real pixels at scales 1, 1.25, 1.5 and 2.
 
+use super::keys::HELP;
 use super::layout::IRect;
 use crate::geometry::Point;
 use crate::settings::{SaveTo, Timer};
@@ -38,6 +39,9 @@ pub enum Item {
     Remember,
     ShowThumbnail,
     ShowMagnifier,
+    CopyToClipboard,
+    /// Opens the list of keys.
+    Keys,
     SetUp,
     NotNow,
     Close,
@@ -59,6 +63,8 @@ pub enum TextKind {
     Heading,
     Body,
     Muted,
+    /// A key's name in the list of keys.
+    Key,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -130,6 +136,8 @@ pub struct Inputs<'a> {
     pub offer: &'a Offer,
     /// Whether the options panel is open.
     pub panel_open: bool,
+    /// Whether the open panel is the list of keys instead of the options.
+    pub keys_open: bool,
     /// The first-run line is reserved in the surface even when it is closed again, so the surface keeps its size.
     pub reserve_offer: bool,
     pub folder_name: Option<&'a str>,
@@ -196,6 +204,8 @@ pub fn timer_label(t: Timer) -> &'static str {
     }
 }
 
+pub const KEYS_BUTTON: &str = "Keys  ?";
+const HELP_LINE: i32 = 20;
 pub const OFFER_QUESTION: &str = "Use Super+Shift+S and Print Screen for this?";
 pub const OFFER_KEYS: &str = "Shift+Print Screen: desktop. Alt+Print Screen: window.";
 pub const OFFER_UNDO: &str = "Undo any time with: cosmic-ext-astrograph keys remove";
@@ -357,6 +367,7 @@ pub fn layout(
         "Remember last selection",
         "Show thumbnail",
         "Show magnifier",
+        "Copy to clipboard",
     ];
     let toggle_w = toggles.iter().map(|t| width(t)).max().unwrap_or(0);
     let panel_w = up4((2 * m.panel_pad + radio + m.gap + row_text_w.max(toggle_w))
@@ -373,12 +384,18 @@ pub fn layout(
         + heading_h
         + m.row_h
         + m.stack_gap
-        + 4 * m.row_h
+        + 5 * m.row_h
         + m.stack_gap
         + note_h
         + m.panel_pad;
+    // The list of keys: a heading and one line a key, in two columns.
+    let help_key_w = HELP.iter().map(|(k, _)| small(k)).max().unwrap_or(0);
+    let help_what_w = HELP.iter().map(|(_, w)| small(w)).max().unwrap_or(0);
+    let sheet_w = up4((2 * m.panel_pad + help_key_w + m.x_pad + help_what_w).min(max_w.max(160)));
+    let sheet_h = 2 * m.panel_pad + heading_h + HELP_LINE * HELP.len() as i32;
+    let shown_h = if input.keys_open { sheet_h } else { panel_h };
     // On a screen too short for the panel above the line, the line steps aside while the panel is open.
-    let offer_shown = show_offer && !(input.panel_open && offer_rect.y - m.stack_gap - panel_h < 0);
+    let offer_shown = show_offer && !(input.panel_open && offer_rect.y - m.stack_gap - shown_h < 0);
     if offer_shown {
         items.extend(offer_items);
         labels.extend(offer_labels);
@@ -440,10 +457,22 @@ pub fn layout(
             Item::Remember,
             Item::ShowThumbnail,
             Item::ShowMagnifier,
+            Item::CopyToClipboard,
         ] {
             panel_items.push((item, IRect::new(px, y, inner_w, m.row_h)));
             y += m.row_h;
         }
+        // The list of keys opens from the corner beside the first heading.
+        let keys_w = up4(width(KEYS_BUTTON) + 2 * m.x_pad);
+        panel_items.push((
+            Item::Keys,
+            IRect::new(
+                panel_rect.right() - m.panel_pad - keys_w,
+                panel_rect.y + m.panel_pad,
+                keys_w,
+                heading_h,
+            ),
+        ));
         y += m.stack_gap;
         for line in note_lines {
             panel_labels.push(Label {
@@ -454,8 +483,43 @@ pub fn layout(
             y += 16;
         }
     }
-    let panel = input.panel_open.then_some(panel_rect);
-    if input.panel_open {
+    let sheet_rect = IRect::new(
+        (bar.right() - sheet_w).clamp(0, (sw - sheet_w).max(0)) / 4 * 4,
+        (stack_top - m.stack_gap - sheet_h).max(0),
+        sheet_w,
+        sheet_h,
+    );
+    let shown_rect = if input.keys_open {
+        sheet_rect
+    } else {
+        panel_rect
+    };
+    let panel = input.panel_open.then_some(shown_rect);
+    if input.panel_open && input.keys_open {
+        let x = sheet_rect.x + m.panel_pad;
+        let mut y = sheet_rect.y + m.panel_pad;
+        let inner = sheet_w - 2 * m.panel_pad;
+        labels.push(Label {
+            text: "Keys".into(),
+            rect: IRect::new(x, y, inner, heading_h),
+            kind: TextKind::Heading,
+        });
+        y += heading_h;
+        let what_x = x + help_key_w + m.x_pad;
+        for (key, what) in HELP {
+            labels.push(Label {
+                text: (*key).into(),
+                rect: IRect::new(x, y, help_key_w, HELP_LINE),
+                kind: TextKind::Key,
+            });
+            labels.push(Label {
+                text: (*what).into(),
+                rect: IRect::new(what_x, y, (sheet_rect.right() - what_x).max(0), HELP_LINE),
+                kind: TextKind::Muted,
+            });
+            y += HELP_LINE;
+        }
+    } else if input.panel_open {
         items.extend(panel_items);
         labels.extend(panel_labels);
     }
@@ -469,6 +533,7 @@ pub fn layout(
         bounds = IRect::new(x0, y0, x1 - x0, y1 - y0);
     };
     extend(&panel_rect);
+    extend(&sheet_rect);
     if input.reserve_offer || offer_shown {
         extend(&offer_rect);
     }
@@ -488,7 +553,9 @@ pub fn layout(
         panel,
         items,
         labels,
-        timer_row: input.panel_open.then_some(timer_row).flatten(),
+        timer_row: (input.panel_open && !input.keys_open)
+            .then_some(timer_row)
+            .flatten(),
         icons_only,
     }
 }

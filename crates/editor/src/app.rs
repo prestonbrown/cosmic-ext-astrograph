@@ -3,12 +3,12 @@
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
-use cosmic::app::{Core, Task};
+use cosmic::app::{Core, Task, context_drawer};
 use cosmic::iced::core::keyboard::{Key as IcedKey, Modifiers, key::Named};
 use cosmic::iced::event::{self, Event as IcedEvent};
 use cosmic::iced::widget::image::Handle;
 use cosmic::iced::{Limits, Size, Subscription, keyboard, window};
-use cosmic::widget;
+use cosmic::widget::{self, about::About};
 use cosmic::{Application, Element};
 
 use cosmic_ext_astrograph::editor::handover::{
@@ -24,7 +24,9 @@ use cosmic_ext_astrograph::editor::session::{SaveDone, Session};
 use cosmic_ext_astrograph::editor::textedit::Motion;
 use cosmic_ext_astrograph::editor::thumbnails;
 use cosmic_ext_astrograph::overlay::text::Text;
+use cosmic_ext_astrograph::portal;
 
+use crate::help::{self, Drawer, Entry};
 use crate::holders::hand_over_within_limit;
 use crate::panel;
 use crate::surface::{Input, Surface, redraw_summary};
@@ -32,6 +34,10 @@ use crate::surface::{Input, Surface, redraw_summary};
 pub const APP_ID: &str = "io.github.prestonbrown.cosmic-ext-astrograph.editor";
 /// Below this window width the style controls move into a popover.
 pub const NARROW: f32 = 700.0;
+/// Below this width the tools and the actions take a row each.
+pub const TWO_ROWS: f32 = 600.0;
+/// How long the file chooser may stay open.
+const CHOOSER_LIMIT: std::time::Duration = std::time::Duration::from_secs(3600);
 /// What a read that the document outran says.
 const STALE_READ: &str = "The picture changed while its text was being read, so nothing was copied. Copy the text again.";
 
@@ -71,11 +77,21 @@ pub enum Message {
     /// The compositor's scale for the window.
     WindowScale(f32),
     CloseRequested,
+    /// The compositor asked for a window or a popup to close.
+    WindowClosing(window::Id),
     CloseSave,
     CloseDiscard,
     DialogCancel,
     DismissBanner,
     ToggleStyle,
+    Surface(cosmic::surface::Action),
+    /// A command chosen from a menu or a button.
+    Run(Cmd),
+    Show(Drawer),
+    CloseDrawer,
+    OpenUrl(String),
+    /// The file chooser answered.
+    Chosen(Result<Option<PathBuf>, String>),
 }
 
 /// What a hand-over was for.
@@ -154,6 +170,12 @@ pub struct App {
     reads_started: u32,
     pub narrow: bool,
     pub style_open: bool,
+    pub two_rows: bool,
+    drawer: Option<Drawer>,
+    about: About,
+    pub menu_keys: std::collections::HashMap<widget::menu::KeyBind, Entry>,
+    /// A file chooser is open.
+    choosing: bool,
     /// ASTROGRAPH_EDITOR_TRACE is set: log pointer input (positions only).
     trace: bool,
 }
@@ -199,6 +221,7 @@ fn key_of<'a>(key: &'a IcedKey, text: &'a Option<String>) -> Key<'a> {
         IcedKey::Named(Named::ArrowDown) => Key::Arrow(Motion::Down),
         IcedKey::Named(Named::Home) => Key::Arrow(Motion::Home),
         IcedKey::Named(Named::End) => Key::Arrow(Motion::End),
+        IcedKey::Named(Named::F1) => Key::F1,
         IcedKey::Character(c) => Key::Char {
             typed: text.as_deref().unwrap_or(""),
             letter: c
@@ -344,7 +367,10 @@ impl App {
             remember_copy(&mut self.copies, report.digest, true);
             self.banner_with("Text copied.", false, false);
         } else {
-            self.banner("The text could not be copied to the clipboard.", true);
+            self.banner(
+                "The text could not be copied to the clipboard. Copy the text again.",
+                true,
+            );
         }
     }
 
@@ -549,7 +575,10 @@ impl App {
                 self.banner("Copied.", false);
             }
         } else {
-            self.banner("The picture could not be copied to the clipboard.", true);
+            self.banner(
+                "The picture could not be copied to the clipboard. Try again, or save it with Ctrl+S.",
+                true,
+            );
         }
         Task::none()
     }
@@ -576,7 +605,72 @@ impl App {
                 self.dialog = Some(Dialog::SaveAs(path));
                 Task::none()
             }
+            Cmd::Open => self.open_another(),
+            Cmd::Close => cosmic::task::message(Message::CloseRequested),
+            Cmd::Shortcuts => {
+                self.show(Drawer::Keys);
+                Task::none()
+            }
             _ => Task::none(),
+        }
+    }
+
+    /// Runs a command from a menu or a button, as its key would.
+    fn run_command(&mut self, cmd: Cmd) -> Task<Message> {
+        match (&mut self.session, cmd) {
+            (Some(s), cmd) => match s.apply(cmd) {
+                Some(outward) => self.cmd(outward),
+                None => Task::none(),
+            },
+            (None, cmd @ (Cmd::Open | Cmd::Close | Cmd::Shortcuts)) => self.cmd(cmd),
+            (None, _) => Task::none(),
+        }
+    }
+
+    /// Opens the drawer on `what`, or closes it when it already shows that.
+    fn show(&mut self, what: Drawer) {
+        if self.drawer == Some(what) && self.core.window.show_context {
+            self.core.window.show_context = false;
+            self.drawer = None;
+        } else {
+            self.drawer = Some(what);
+            self.core.window.show_context = true;
+        }
+    }
+
+    /// Asks for another picture. It opens in a window of its own, so this one's marks are never at risk.
+    fn open_another(&mut self) -> Task<Message> {
+        if std::mem::replace(&mut self.choosing, true) {
+            return Task::none();
+        }
+        cosmic::task::future(async move {
+            let result = tokio::task::spawn_blocking(|| {
+                portal::choose_file("Open a picture", CHOOSER_LIMIT)
+            })
+            .await
+            .map_err(|e| e.to_string())
+            .and_then(|r| r);
+            Message::Chosen(result)
+        })
+    }
+
+    fn chosen(&mut self, result: Result<Option<PathBuf>, String>) {
+        self.choosing = false;
+        match result {
+            Ok(Some(path)) => {
+                if let Err(e) = start_editor(&path) {
+                    eprintln!("{} another window did not start: {:?}", stamp(), e.kind());
+                    self.banner("Another window did not start. Try again.", true);
+                }
+            }
+            Ok(None) => {}
+            Err(e) => {
+                eprintln!("{} file chooser: {e}", stamp());
+                self.banner(
+                    "The file chooser did not open. Install xdg-desktop-portal-cosmic, or run cosmic-ext-astrograph edit FILE.",
+                    true,
+                );
+            }
         }
     }
 
@@ -588,50 +682,34 @@ impl App {
     ) -> Task<Message> {
         let mods = mods_of(modifiers);
         self.mods = mods;
+        // Tab walks the buttons, in the window and in a dialog.
+        if matches!(key, IcedKey::Named(Named::Tab)) {
+            return if mods.shift {
+                cosmic::iced::widget::operation::focus_previous()
+            } else {
+                cosmic::iced::widget::operation::focus_next()
+            };
+        }
+        let escape = matches!(key, IcedKey::Named(Named::Escape));
         if self.dialog.is_some() {
-            if matches!(key, IcedKey::Named(Named::Escape)) {
+            if escape {
                 self.dialog = None;
             }
             return Task::none();
         }
-        let k = key_of(&key, &text);
-        if mods.ctrl
-            && matches!(
-                k,
-                Key::Char {
-                    letter: 'q' | 'w',
-                    ..
-                }
-            )
-        {
-            return cosmic::task::message(Message::CloseRequested);
-        }
-        let Some(session) = &mut self.session else {
+        if escape && self.core.window.show_context {
+            self.core.window.show_context = false;
+            self.drawer = None;
             return Task::none();
-        };
-        if mods.ctrl && !session.editing_text() {
-            match k {
-                Key::Char { letter: '0', .. } => {
-                    session
-                        .viewport
-                        .fit(session.picture().width, session.picture().height);
-                    return Task::none();
-                }
-                Key::Char {
-                    letter: '=' | '+', ..
-                } => {
-                    let (w, h) = (session.viewport.width, session.viewport.height);
-                    session.wheel(w / 2.0, h / 2.0, 3.0);
-                    return Task::none();
-                }
-                Key::Char { letter: '-', .. } => {
-                    let (w, h) = (session.viewport.width, session.viewport.height);
-                    session.wheel(w / 2.0, h / 2.0, -3.0);
-                    return Task::none();
-                }
-                _ => {}
-            }
         }
+        let k = key_of(&key, &text);
+        let Some(session) = &mut self.session else {
+            // With no picture open, only the keys that need none work.
+            return cosmic_ext_astrograph::editor::keys::route(false, mods, k)
+                .into_iter()
+                .next()
+                .map_or_else(Task::none, |c| self.run_command(c));
+        };
         let outward = session.key(mods, k);
         let mut tasks = Vec::new();
         for cmd in outward {
@@ -653,6 +731,29 @@ impl Application for App {
 
     fn core_mut(&mut self) -> &mut Core {
         &mut self.core
+    }
+
+    fn header_start(&self) -> Vec<Element<'_, Message>> {
+        vec![help::menu_bar(self)]
+    }
+
+    fn context_drawer(&self) -> Option<context_drawer::ContextDrawer<'_, Message>> {
+        if !self.core.window.show_context {
+            return None;
+        }
+        Some(match self.drawer? {
+            Drawer::Keys => context_drawer::context_drawer(help::keys_list(), Message::CloseDrawer)
+                .title("Keyboard shortcuts"),
+            Drawer::About => context_drawer::context_drawer(
+                widget::about(&self.about, |url| Message::OpenUrl(url.to_owned())),
+                Message::CloseDrawer,
+            )
+            .title("About"),
+        })
+    }
+
+    fn on_close_requested(&self, id: window::Id) -> Option<Message> {
+        Some(Message::WindowClosing(id))
     }
 
     fn init(mut core: Core, flags: Flags) -> (Self, Task<Message>) {
@@ -695,6 +796,11 @@ impl Application for App {
             opened: std::fs::read(&flags.file).ok().map(|b| io::digest(&b)),
             narrow: false,
             style_open: false,
+            two_rows: false,
+            drawer: None,
+            about: help::about(),
+            menu_keys: help::menu_keys(),
+            choosing: false,
             trace: std::env::var_os("ASTROGRAPH_EDITOR_TRACE").is_some(),
         };
         (app, Task::none())
@@ -714,6 +820,7 @@ impl Application for App {
 
     fn on_window_resize(&mut self, _id: window::Id, width: f32, _height: f32) {
         self.narrow = width < NARROW;
+        self.two_rows = width < TWO_ROWS;
     }
 
     fn on_app_exit(&mut self) -> Option<Message> {
@@ -737,7 +844,6 @@ impl Application for App {
                 })
             }
             IcedEvent::Keyboard(keyboard::Event::ModifiersChanged(m)) => Some(Message::Mods(m)),
-            IcedEvent::Window(window::Event::CloseRequested) => Some(Message::CloseRequested),
             _ => None,
         })
     }
@@ -867,6 +973,33 @@ impl Application for App {
                     task = self.quit();
                 }
             }
+            Message::WindowClosing(id) => {
+                // Menu popups close through here too; only the window itself ends the editor.
+                if Some(id) == self.core.main_window_id() {
+                    task = cosmic::task::message(Message::CloseRequested);
+                }
+            }
+            Message::Surface(a) => {
+                return cosmic::task::message(cosmic::Action::Cosmic(
+                    cosmic::app::Action::Surface(a),
+                ));
+            }
+            Message::Run(cmd) => task = self.run_command(cmd),
+            Message::Show(what) => self.show(what),
+            Message::CloseDrawer => {
+                self.core.window.show_context = false;
+                self.drawer = None;
+            }
+            Message::OpenUrl(url) => {
+                if let Err(e) = start("xdg-open", [url.as_str()]) {
+                    eprintln!("{} xdg-open: {:?}", stamp(), e.kind());
+                    self.banner(
+                        format!("Could not open a browser. The address is {url}"),
+                        true,
+                    );
+                }
+            }
+            Message::Chosen(result) => self.chosen(result),
             Message::CloseSave => {
                 self.dialog = None;
                 task = self.start_save(None, false, Then::Close);
@@ -896,6 +1029,20 @@ impl App {
             s.restyle(change);
         }
     }
+}
+
+/// Starts `program` and collects it when it ends.
+fn start<A: AsRef<std::ffi::OsStr>>(
+    program: impl AsRef<std::ffi::OsStr>,
+    args: impl IntoIterator<Item = A>,
+) -> std::io::Result<()> {
+    let mut child = std::process::Command::new(program).args(args).spawn()?;
+    std::thread::spawn(move || child.wait());
+    Ok(())
+}
+
+fn start_editor(file: &std::path::Path) -> std::io::Result<()> {
+    start(std::env::current_exe()?, [file])
 }
 
 /// The picture area for `panel`.

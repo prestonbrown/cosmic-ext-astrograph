@@ -150,6 +150,7 @@ fn the_setting_turns_thumbnails_off_but_the_hiding_stays() {
         settings: Some(Settings {
             show_thumbnail: false,
             show_magnifier: false,
+            copy_to_clipboard: true,
             ..Settings::default()
         }),
         ..Setup::default()

@@ -36,9 +36,30 @@ pub fn nav_from_keysym(sym: u32) -> Option<Nav> {
         keysyms::KEY_Escape => Nav::Escape,
         keysyms::KEY_F6 => Nav::Focus,
         keysyms::KEY_o | keysyms::KEY_O => Nav::Options,
+        keysyms::KEY_question | keysyms::KEY_F1 => Nav::Keys,
         _ => return None,
     })
 }
+
+/// The keys of the open selection, as the list on the overlay shows them.
+pub const HELP: &[(&str, &str)] = &[
+    ("Drag", "Take that region"),
+    ("Space", "Region or window"),
+    ("Space while dragging", "Move the region"),
+    (
+        "Shift, Alt while dragging",
+        "Lock a direction, size from center",
+    ),
+    ("Ctrl on release", "Copy only, save no file"),
+    ("Arrows, Shift+arrows", "Nudge by 1 or 10 pixels"),
+    ("Enter", "Whole screen or drawn region"),
+    ("Tab", "Next window under the pointer"),
+    ("O", "Options"),
+    ("F6", "Move to the toolbar and back"),
+    ("Z", "Magnifier"),
+    ("?, F1", "This list"),
+    ("Esc", "Close, then cancel"),
+];
 
 /// Whether the key is Z on its own (Shift allowed), which shows or hides the magnifier for the open selection.
 /// Ctrl+Z and Alt+Z are not ours.
@@ -287,6 +308,8 @@ mod tests {
         assert_eq!(nav_from_keysym(keysyms::KEY_O), Some(Nav::Options));
         assert_eq!(nav_from_keysym(keysyms::KEY_KP_Enter), Some(Nav::Enter));
         assert_eq!(nav_from_keysym(keysyms::KEY_space), Some(Nav::Space));
+        assert_eq!(nav_from_keysym(keysyms::KEY_question), Some(Nav::Keys));
+        assert_eq!(nav_from_keysym(keysyms::KEY_F1), Some(Nav::Keys));
         assert_eq!(nav_from_keysym(keysyms::KEY_a), None);
     }
 }

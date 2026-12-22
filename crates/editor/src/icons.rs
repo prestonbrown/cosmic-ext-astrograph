@@ -47,23 +47,6 @@ pub fn tool(t: Tool) -> icon::Handle {
     }
 }
 
-pub fn name(t: Tool) -> &'static str {
-    match t {
-        Tool::Select => "Select",
-        Tool::Arrow => "Arrow",
-        Tool::Line => "Line",
-        Tool::Rect => "Rectangle",
-        Tool::Ellipse => "Ellipse",
-        Tool::Pen => "Pen",
-        Tool::Highlighter => "Highlighter",
-        Tool::Text => "Text",
-        Tool::Step => "Step number",
-        Tool::Redact => "Redact",
-        Tool::Crop => "Crop",
-        Tool::Grab => "Copy text from an area",
-    }
-}
-
 /// Lines of text inside corner brackets: Copy text.
 pub fn copy_text() -> icon::Handle {
     let s = STROKE;
