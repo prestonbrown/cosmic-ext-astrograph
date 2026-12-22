@@ -687,3 +687,19 @@ fn the_key_for_the_list_toggles_it_and_the_options_row_opens_it() {
     t.relayout((1000, 700), &body, &small);
     assert!(t.layout().panel.is_none(), "O closes the list too");
 }
+
+#[test]
+fn keys_pressed_over_the_list_of_keys_change_no_setting() {
+    for start in [Nav::Down, Nav::Up, Nav::Tab, Nav::BackTab] {
+        for press in [Nav::Enter, Nav::Space] {
+            let mut t = bar_on((1000, 700), false);
+            t.options.save_to = SaveTo::Clipboard;
+            t.key(Nav::Keys);
+            t.relayout((1000, 700), &body, &small);
+            t.key(start);
+            assert!(t.key(press).effects.is_empty(), "{start:?} {press:?}");
+            assert_eq!(t.options.save_to, SaveTo::Clipboard);
+            assert_eq!(t.focus(), None, "nothing in the list takes the focus");
+        }
+    }
+}

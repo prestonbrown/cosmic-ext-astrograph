@@ -467,6 +467,8 @@ impl Toolbar {
             }
             _ if self.hidden => Handled::default(),
             _ if !self.panel && self.focus.is_none() => Handled::default(),
+            // The list has nothing to focus or press.
+            _ if self.keys => used,
             Nav::Tab => Handled {
                 redraw: self.step(1),
                 used: true,
