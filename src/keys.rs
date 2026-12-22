@@ -76,12 +76,13 @@ pub fn command_base(exe: &Path, system_dirs: &[&str]) -> Result<String, String> 
         return Ok(BINARY.to_owned());
     }
     let text = canonical.to_string_lossy().into_owned();
-    if text
+    // The shortcut runs through a shell.
+    if !text
         .chars()
-        .any(|c| c.is_whitespace() || "\"'\\".contains(c))
+        .all(|c| c.is_alphanumeric() || "/._-+".contains(c))
     {
         return Err(format!(
-            "the program's path has spaces or quotes in it, which a shortcut command cannot hold; install it in {} instead",
+            "the program's path has spaces or other marks a shortcut cannot hold; install it in {} instead",
             SYSTEM_PATH[0]
         ));
     }
@@ -918,17 +919,15 @@ mod tests {
     }
 
     #[test]
-    fn a_path_with_a_space_cannot_be_a_shortcut_command() {
+    fn a_path_the_shell_would_misread_cannot_be_a_shortcut_command() {
         let dir = tempfile::tempdir().unwrap();
-        let odd = dir.path().join("my programs");
-        fs::create_dir(&odd).unwrap();
-        let exe = odd.join(BINARY);
-        fs::write(&exe, b"").unwrap();
-        assert!(
-            command_base(&exe, &[])
-                .unwrap_err()
-                .contains("spaces or quotes")
-        );
+        for name in ["my programs", "a;b", "$HOME", "a&b", "(a)"] {
+            let odd = dir.path().join(name);
+            fs::create_dir(&odd).unwrap();
+            let exe = odd.join(BINARY);
+            fs::write(&exe, b"").unwrap();
+            assert!(command_base(&exe, &[]).is_err(), "{name}");
+        }
     }
 
     #[test]
