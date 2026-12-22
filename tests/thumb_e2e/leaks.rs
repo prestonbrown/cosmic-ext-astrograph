@@ -28,6 +28,26 @@ fn held(pid: u32) -> Held {
     }
 }
 
+impl Held {
+    fn within(&self, was: &Held, fds: usize, threads: usize, kb: u64) -> bool {
+        self.fds <= was.fds + fds && self.threads <= was.threads + threads && self.kb < was.kb + kb
+    }
+}
+
+/// What `pid` holds once that is within the limits over `was`. A busy machine frees late; what is still held after
+/// 20 s is a leak.
+fn freed(who: &str, pid: u32, was: Held, fds: usize, threads: usize, kb: u64) -> Held {
+    let deadline = Instant::now() + Duration::from_secs(20);
+    loop {
+        let is = held(pid);
+        if is.within(&was, fds, threads, kb) {
+            return is;
+        }
+        assert!(Instant::now() < deadline, "{who}: {was:?} then {is:?}");
+        std::thread::sleep(Duration::from_millis(500));
+    }
+}
+
 fn compositor() -> u32 {
     std::env::var("ASTROGRAPH_COMP_PID")
         .expect("tools/thumb-check.sh sets ASTROGRAPH_COMP_PID")
@@ -61,20 +81,13 @@ fn two_hundred_captures_leak_nothing() {
     let before = (held(service), held(comp));
     rig.captures(200);
     rig.settle();
-    let after = (held(service), held(comp));
+    // One picture in ten kept would be twenty of them.
+    let kb = 10 * PICTURE_KB;
+    let after = (
+        freed("service", service, before.0, 2, 2, kb),
+        freed("compositor", comp, before.1, 2, 2, kb),
+    );
     println!("MEASURE 200 captures: service and compositor {before:?} then {after:?}");
-    for (who, was, is) in [
-        ("service", before.0, after.0),
-        ("compositor", before.1, after.1),
-    ] {
-        assert!(is.fds <= was.fds + 2, "{who}: {was:?} then {is:?}");
-        assert!(is.threads <= was.threads + 2, "{who}: {was:?} then {is:?}");
-        // One picture in ten kept would be twenty of them.
-        assert!(
-            is.kb < was.kb + 10 * PICTURE_KB,
-            "{who}: {was:?} then {is:?}"
-        );
-    }
     rig.finish();
 }
 
@@ -106,20 +119,12 @@ fn closed_pins_free_what_they_held() {
         (up, held(service))
     };
     let (up, first) = round(&mut rig);
-    let (_, second) = round(&mut rig);
-    println!("MEASURE pins: four up {up:?}, closed {first:?}, four more closed {second:?}");
     assert!(
         up.kb > first.kb + 2 * PICTURE_KB,
         "four pins hold pictures: {up:?}, closed {first:?}"
     );
-    assert!(second.fds <= first.fds + 1, "{first:?} then {second:?}");
-    assert!(
-        second.threads <= first.threads + 1,
-        "{first:?} then {second:?}"
-    );
-    assert!(
-        second.kb < first.kb + PICTURE_KB,
-        "{first:?} then {second:?}"
-    );
+    round(&mut rig);
+    let second = freed("service", service, first, 1, 1, PICTURE_KB);
+    println!("MEASURE pins: four up {up:?}, closed {first:?}, four more closed {second:?}");
     rig.finish();
 }
