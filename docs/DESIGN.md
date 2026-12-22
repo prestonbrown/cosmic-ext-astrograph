@@ -193,7 +193,7 @@ Tesseract the button explains which package to install.
 **Pin** keeps the picture above other windows. Drag to move, scroll to resize, double-click to close. Esc closes it
 after a click on it; the pin takes the keyboard only on a click.
 
-The window has File, Edit, View and Help menus. Help lists the keys (Ctrl+?) and holds About. The menus, the
+The window has File, Edit and View menus. View ends with the list of keys (Ctrl+?) and About. The menus, the
 keys and the list come from one table (`editor/keys`). Tab moves between buttons.
 
 **Open** takes any image from disk, into a window of its own, so the editor is also the markup tool for Previewer

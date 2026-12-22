@@ -112,6 +112,7 @@ window of its own.
 - **Step** (N): each click adds the next number. Deleting one renumbers the rest.
 - **Crop** (C): drag the area to keep.
 - Scroll to zoom. Drag with the middle button to move around.
+- The **View** menu has the zoom commands, the list of keys, and About with the version and links.
 
 **Save** (Ctrl+S) writes the marks into the file and copies the result. A WebP or GIF file, or an animated or
 16-bit PNG, is saved as a new PNG beside the original. **Save as** (Ctrl+Shift+S) writes another file; the name ends in

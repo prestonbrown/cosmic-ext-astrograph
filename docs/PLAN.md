@@ -90,7 +90,7 @@ timing joins the speed gate.
 
 | Item | Contents | State |
 |---|---|---|
-| F1 Help | editor menus, list of keys, About, Open; overlay list of keys (`?`, F1) and Copy to clipboard option | done |
+| F1 Help | editor menus with the list of keys and About under View, Open; overlay list of keys (`?`, F1) and Copy to clipboard option | done |
 | F2 Errors | messages say what to do next; a full disk has its own | done |
 | F3 Docs | README, manual, pictures, man page, metainfo | done |
 
