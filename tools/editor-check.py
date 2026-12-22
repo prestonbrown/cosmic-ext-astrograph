@@ -818,6 +818,32 @@ def scenario_help():
             rig.stop()
 
 
+def scenario_readme():
+    """docs/images/editor.png: marks on the picture in README_SOURCE. Only tools/readme-shots.sh runs this."""
+    print("== readme", flush=True)
+    d = os.path.join(WORK, "readme")
+    shutil.rmtree(d, ignore_errors=True)
+    os.makedirs(d)
+    path = os.path.join(d, "Screenshot.png")
+    shutil.copy(os.environ["README_SOURCE"], path)
+    pic = (1100, 720)
+    rig = Rig((1200, 800))
+    try:
+        r = rig
+        r.launch(path, profile=os.environ.get("README_PROFILE", "dark"))
+        r.send("key r")
+        r.drag((295, 285), (715, 378), pic)
+        r.send("key a")
+        r.drag((880, 450), (725, 355), pic)
+        r.send("key b")
+        r.drag((318, 238), (750, 253), pic)
+        r.send("key s")
+        r.shot(os.environ["README_OUT"])
+        r.close_editor()
+    finally:
+        rig.stop()
+
+
 for name in SCENARIOS:
     globals()["scenario_" + name]()
 print("editor-check: " + ("FAILED: " + "; ".join(failures) if failures else "ok"), flush=True)
