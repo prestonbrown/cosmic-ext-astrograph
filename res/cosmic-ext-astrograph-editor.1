@@ -1,0 +1,29 @@
+.TH COSMIC-EXT-ASTROGRAPH-EDITOR 1 "December 2026" "cosmic-ext-astrograph 0.2.0" "User Commands"
+.SH NAME
+cosmic-ext-astrograph-editor \- mark up a picture on the COSMIC desktop
+.SH SYNOPSIS
+.B cosmic-ext-astrograph-editor
+.I FILE
+.br
+.B cosmic-ext-astrograph-editor
+.RB [ \-\-version | \-\-help ]
+.SH DESCRIPTION
+Opens a picture in Astrograph's markup window, to draw on it, redact, crop, or copy the text in it.
+.B cosmic-ext-astrograph edit
+starts this program, and so does a click on the thumbnail after a screenshot.
+.PP
+Saving writes the marks into the picture and replaces the file. A WebP or GIF file, or an animated or
+16-bit PNG, is saved as a new PNG beside the original.
+.SH OPTIONS
+.TP
+.BR \-\-version ", " \-V
+Print the version.
+.TP
+.BR \-\-help ", " \-h
+Print the usage.
+.SH KEYS
+Ctrl+? or F1 lists the keys.
+.SH EXIT STATUS
+0 the window was closed, 1 it could not be opened, 2 wrong usage.
+.SH SEE ALSO
+.BR cosmic-ext-astrograph (1)
