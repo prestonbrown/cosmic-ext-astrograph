@@ -86,13 +86,13 @@ Decisions: the editor does not start the service; a pin has no copy action, so a
 enlarging screens), `service::quick`, the keys Shift+Print Screen and Alt+Print Screen. State: done. The `tests/desktop_speed.rs`
 timing joins the speed gate.
 
-## M5: finishing
+## Finishing release 1
 
 | Item | Contents | State |
 |---|---|---|
-| 5a Help | editor menus, list of keys, About, Open; overlay list of keys (`?`, F1) and Copy to clipboard option | done |
-| 5b Errors | messages say what to do next; a full disk has its own | done |
-| 5c Docs | README, manual, pictures, man page, metainfo | done |
+| F1 Help | editor menus, list of keys, About, Open; overlay list of keys (`?`, F1) and Copy to clipboard option | done |
+| F2 Errors | messages say what to do next; a full disk has its own | done |
+| F3 Docs | README, manual, pictures, man page, metainfo | done |
 
 Recording (DESIGN.md, release 2) is not started.
 
