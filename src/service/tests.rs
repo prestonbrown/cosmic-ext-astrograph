@@ -506,13 +506,16 @@ fn a_refused_capture_notifies_with_a_plain_sentence_and_saves_nothing() {
     let reply = r.service.handle(Request::Screen(None));
     assert_eq!(
         reply,
-        Reply::Error("The compositor refused to share the screen.".into())
+        Reply::Error(
+            "The compositor refused to share the screen. Run Astrograph outside a sandbox.".into()
+        )
     );
     assert_eq!(
         r.notices(),
         vec![(
             "Could not take the screenshot".to_owned(),
-            "The compositor refused to share the screen.".to_owned()
+            "The compositor refused to share the screen. Run Astrograph outside a sandbox."
+                .to_owned()
         )]
     );
     assert!(r.shots().is_empty());
@@ -529,7 +532,7 @@ fn a_missing_compositor_feature_is_named_in_the_notification() {
     r.service.handle(Request::Screen(None));
     assert_eq!(
         r.notices()[0].1,
-        "The compositor does not offer ext-image-copy-capture, which screenshots need."
+        "The compositor does not offer ext-image-copy-capture, which screenshots need. Update COSMIC, then try again."
     );
 }
 
@@ -546,7 +549,10 @@ fn a_folder_that_cannot_be_written_still_copies_and_reports() {
         text.starts_with("Could not save the screenshot: "),
         "{text}"
     );
-    assert!(text.ends_with("It is on the clipboard."), "{text}");
+    assert!(
+        text.contains("It is on the clipboard. Pick another folder under Options."),
+        "{text}"
+    );
     assert_eq!(r.copies().len(), 1);
     assert_eq!(decode(&r.copies()[0]).3, expected_rgb(0, 0, 6, 4));
     assert_eq!(r.notices().len(), 1);
@@ -573,7 +579,10 @@ fn failing_to_save_and_to_copy_says_the_picture_was_lost() {
     };
     assert!(text.contains("Could not save"), "{text}");
     assert!(text.contains("Could not copy"), "{text}");
-    assert!(text.ends_with("The picture was lost."), "{text}");
+    assert!(
+        text.contains("The picture was lost. Take it again."),
+        "{text}"
+    );
     assert_eq!(r.notices().len(), 1);
 }
 
@@ -915,8 +924,14 @@ fn a_failed_selection_notifies_and_the_service_keeps_working() {
     r.wait_idle();
     let n = r.notices();
     assert_eq!(n.len(), 2);
-    assert_eq!(n[0].1, "The compositor refused to share the screen.");
-    assert_eq!(n[1].1, "The selection screen failed to open.");
+    assert_eq!(
+        n[0].1,
+        "The compositor refused to share the screen. Run Astrograph outside a sandbox."
+    );
+    assert_eq!(
+        n[1].1,
+        "The selection screen failed to open. Press the key again."
+    );
     assert!(
         !n[1].1.contains("window system"),
         "internals stay in the log"

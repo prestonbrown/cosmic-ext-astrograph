@@ -214,7 +214,7 @@ fn with_no_focused_window_nothing_is_saved_and_a_notification_says_so() {
         r.notices(),
         vec![(
             "Nothing to capture".to_owned(),
-            "No window has the focus.".to_owned()
+            "No window has the focus. Click a window, then press the key again.".to_owned()
         )]
     );
 }

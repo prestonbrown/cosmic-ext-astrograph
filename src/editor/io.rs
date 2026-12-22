@@ -52,11 +52,15 @@ pub enum OpenError {
 impl fmt::Display for OpenError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            OpenError::Missing => f.write_str("This file is gone. It was moved or deleted."),
-            OpenError::NotAPicture => {
-                f.write_str("This file is not a picture the editor can open.")
+            OpenError::Missing => {
+                f.write_str("This file is gone. It was moved or deleted. Open another picture.")
             }
-            OpenError::Unreadable(why) => write!(f, "This file cannot be read: {why}."),
+            OpenError::NotAPicture => f.write_str(
+                "This file is not a picture the editor can open. It opens PNG, JPEG, WebP and GIF.",
+            ),
+            OpenError::Unreadable(why) => {
+                write!(f, "This file cannot be read: {why}. Check its permissions.")
+            }
         }
     }
 }
@@ -275,6 +279,8 @@ pub enum SaveError {
     BadName,
     /// The folder of the new name does not exist.
     NoFolder,
+    /// The disk has no room left.
+    Full,
     Other(String),
 }
 
@@ -291,7 +297,13 @@ impl fmt::Display for SaveError {
             SaveError::Exists => f.write_str("A file with this name already exists."),
             SaveError::BadName => f.write_str("The name must end in .png, .jpg or .jpeg."),
             SaveError::NoFolder => f.write_str("That folder does not exist. Pick another name."),
-            SaveError::Other(why) => write!(f, "Saving failed: {why}. Your marks are still here."),
+            SaveError::Full => f.write_str(
+                "There is no space left on the disk. Free some space and save again, or use Save as to save somewhere else. Your marks are still here.",
+            ),
+            SaveError::Other(why) => write!(
+                f,
+                "Saving failed: {why}. Your marks are still here; try Save as."
+            ),
         }
     }
 }
@@ -318,6 +330,7 @@ fn map_write_error(e: &io::Error, must_exist: bool) -> SaveError {
         io::ErrorKind::PermissionDenied | io::ErrorKind::ReadOnlyFilesystem => SaveError::ReadOnly,
         io::ErrorKind::NotFound if must_exist => SaveError::Vanished,
         io::ErrorKind::NotFound => SaveError::NoFolder,
+        io::ErrorKind::StorageFull | io::ErrorKind::QuotaExceeded => SaveError::Full,
         _ => SaveError::Other(plain(e)),
     }
 }
@@ -495,7 +508,10 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let e = open(&dir.path().join("none.png")).unwrap_err();
         assert!(matches!(e, OpenError::Missing));
-        assert_eq!(e.to_string(), "This file is gone. It was moved or deleted.");
+        assert_eq!(
+            e.to_string(),
+            "This file is gone. It was moved or deleted. Open another picture."
+        );
         let txt = dir.path().join("a.png");
         fs::write(&txt, "hello").unwrap();
         assert!(matches!(open(&txt).unwrap_err(), OpenError::NotAPicture));
@@ -571,5 +587,12 @@ mod tests {
         assert_eq!(format_for_name(Path::new("a.jpg")), Some(Format::Jpeg));
         assert_eq!(format_for_name(Path::new("a.webp")), None);
         assert_eq!(format_for_name(Path::new("a")), None);
+    }
+
+    #[test]
+    fn a_full_disk_says_to_free_space() {
+        let full = map_write_error(&io::Error::from_raw_os_error(libc::ENOSPC), false);
+        assert_eq!(full, SaveError::Full);
+        assert!(full.to_string().contains("Free some space"));
     }
 }

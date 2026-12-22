@@ -135,9 +135,10 @@ impl Worker {
         };
         let Some(window) = found else {
             crate::log!("active window: no window has the focus");
-            self.deps
-                .notifier
-                .failure("Nothing to capture", "No window has the focus.");
+            self.deps.notifier.failure(
+                "Nothing to capture",
+                "No window has the focus. Click a window, then press the key again.",
+            );
             return Reply::Error("no window has the focus".into());
         };
         let on = OnScreen {

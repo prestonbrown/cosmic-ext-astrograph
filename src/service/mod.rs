@@ -28,7 +28,7 @@ use crate::save::Pixels;
 use crate::select::{Mode, Outcome};
 use crate::settings::{RememberedRegion, Settings, settings_path};
 use crate::thumb::{NewShot, Thumbnails};
-use deliver::{Delivered, Plan, capture_code, describe_capture, describe_io};
+use deliver::{Delivered, Plan, capture_code, describe_capture, describe_io, io_advice};
 use protocol::{Reply, Request};
 use selector::{SelectError, Selected, Selector};
 
@@ -536,7 +536,7 @@ impl Worker {
                 crate::log!("selection failed: {why}");
                 self.deps.notifier.failure(
                     "Could not take the screenshot",
-                    "The selection screen failed to open.",
+                    "The selection screen failed to open. Press the key again.",
                 );
                 return;
             }
@@ -684,7 +684,7 @@ impl Worker {
                 crate::log!("encoding failed: {:?}", e.kind());
                 self.deps.notifier.failure(
                     "Could not take the screenshot",
-                    "The picture could not be encoded.",
+                    "The picture could not be encoded. Take it again.",
                 );
                 return Reply::Error("the picture could not be encoded".into());
             }
@@ -699,6 +699,7 @@ impl Worker {
             });
         }
         let mut problems = Vec::new();
+        let mut advice = None;
         if let Some(e) = &save_error {
             crate::log!(
                 "save failed: os error {:?}, {:?}",
@@ -706,6 +707,7 @@ impl Worker {
                 e.kind()
             );
             problems.push(format!("Could not save the screenshot: {}", describe_io(e)));
+            advice = Some(io_advice(e));
         }
         let mut copied = false;
         if copy {
@@ -721,9 +723,13 @@ impl Worker {
             let kept = match (&file, copied) {
                 (Some(_), _) => " It is saved in the folder.",
                 (None, true) => " It is on the clipboard.",
-                (None, false) => " The picture was lost.",
+                (None, false) => " The picture was lost. Take it again.",
             };
-            let text = format!("{}.{kept}", problems.join(". "));
+            let mut text = format!("{}.{kept}", problems.join(". "));
+            if let Some(advice) = advice {
+                text.push(' ');
+                text.push_str(advice);
+            }
             self.deps.notifier.failure("Screenshot problem", &text);
             return Reply::Error(text);
         }

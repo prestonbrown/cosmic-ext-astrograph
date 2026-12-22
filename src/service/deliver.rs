@@ -92,21 +92,35 @@ pub fn describe_io(e: &io::Error) -> &'static str {
     }
 }
 
+/// What to do about a write that failed.
+pub fn io_advice(e: &io::Error) -> &'static str {
+    if e.kind() == io::ErrorKind::StorageFull || e.raw_os_error() == Some(libc::EDQUOT) {
+        "Free some space, or pick another folder under Options."
+    } else {
+        "Pick another folder under Options."
+    }
+}
+
 /// A sentence for a capture failure.
 pub fn describe_capture(e: &capture::Error) -> String {
     use capture::Error::*;
     match e {
-        Connect(_) | Connection(_) => "Astrograph could not reach the compositor.".into(),
-        MissingProtocol(p) => {
-            format!("The compositor does not offer {p}, which screenshots need.")
+        Connect(_) | Connection(_) => {
+            "Astrograph could not reach the compositor. Try again, or log out and back in.".into()
         }
-        Refused => "The compositor refused to share the screen.".into(),
-        Stopped | Failed(_) => "The compositor stopped the capture.".into(),
-        TimedOut => "The compositor did not answer in time.".into(),
+        MissingProtocol(p) => format!(
+            "The compositor does not offer {p}, which screenshots need. Update COSMIC, then try again."
+        ),
+        Refused => {
+            "The compositor refused to share the screen. Run Astrograph outside a sandbox.".into()
+        }
+        Stopped | Failed(_) => "The compositor stopped the capture. Try again.".into(),
+        TimedOut => "The compositor did not answer in time. Try again.".into(),
         ScreenNotReady => "The screen was not ready. Try again.".into(),
-        NoSuchWindow => "That window is gone.".into(),
+        NoSuchWindow => "That window is gone. Pick another one.".into(),
         NoFormat | BadSize(_) | Memory(_) | BadTransform(_) | BadPicture(_) => {
-            "The compositor sent a picture Astrograph cannot read.".into()
+            "The compositor sent a picture Astrograph cannot read. Try again after updating COSMIC."
+                .into()
         }
     }
 }
@@ -340,14 +354,32 @@ mod tests {
     }
 
     #[test]
+    fn a_failed_write_says_what_to_do() {
+        let os = |c| io::Error::from_raw_os_error(c);
+        assert_eq!(
+            io_advice(&os(libc::ENOSPC)),
+            "Free some space, or pick another folder under Options."
+        );
+        for code in [
+            libc::EACCES,
+            libc::EROFS,
+            libc::ENOENT,
+            libc::ENOTDIR,
+            libc::EIO,
+        ] {
+            assert_eq!(io_advice(&os(code)), "Pick another folder under Options.");
+        }
+    }
+
+    #[test]
     fn capture_errors_name_the_missing_feature_without_internals() {
         assert_eq!(
             describe_capture(&capture::Error::MissingProtocol("ext-image-copy-capture")),
-            "The compositor does not offer ext-image-copy-capture, which screenshots need."
+            "The compositor does not offer ext-image-copy-capture, which screenshots need. Update COSMIC, then try again."
         );
         assert_eq!(
             describe_capture(&capture::Error::Refused),
-            "The compositor refused to share the screen."
+            "The compositor refused to share the screen. Run Astrograph outside a sandbox."
         );
         assert!(
             !describe_capture(&capture::Error::Failed("secret reason".into())).contains("secret")

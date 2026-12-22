@@ -73,11 +73,17 @@ impl Action {
     /// What the user is told when the action failed.
     fn failure(self) -> (&'static str, &'static str) {
         match self {
-            Action::CopyText => ("Could not copy text", "The text could not be read."),
-            Action::Copy => ("Could not copy", "The picture could not be copied."),
+            Action::CopyText => (
+                "Could not copy text",
+                "The text could not be read. Open the picture and try the Copy text tool.",
+            ),
+            Action::Copy => (
+                "Could not copy",
+                "The picture could not be copied. Open it and copy it from there.",
+            ),
             Action::Delete => (
                 "Could not delete",
-                "The picture could not be moved to the trash.",
+                "The picture could not be moved to the trash. Delete it in your file manager.",
             ),
         }
     }
@@ -704,7 +710,7 @@ impl Shell {
                                 log(&format!("the editor did not start: {:?}", e.kind()));
                                 self.notify_failure(
                                     "Could not open the editor",
-                                    "The editor did not start.",
+                                    "The editor did not start. Reinstall the cosmic-ext-astrograph package.",
                                 );
                             }
                         }
@@ -761,7 +767,7 @@ impl Shell {
                         } else {
                             self.notify_failure(
                                 "Could not pin",
-                                "The picture could not be pinned.",
+                                "The picture could not be pinned. Take it again.",
                             );
                         }
                     }
