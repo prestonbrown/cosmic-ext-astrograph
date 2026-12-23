@@ -1,5 +1,9 @@
 # Astrograph changelog
 
+## 0.2.1 (not released yet)
+
+- The package now includes the licenses of the fonts built into it.
+
 ## 0.2.0 (2026-12-22)
 
 - A thumbnail after each picture, to copy, drag into another app, pin, delete or mark up.
