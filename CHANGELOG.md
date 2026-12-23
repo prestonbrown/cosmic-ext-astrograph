@@ -2,6 +2,7 @@
 
 ## 0.2.1 (not released yet)
 
+- A shutter sound when you take a picture. Turn it off with **Shutter sound** under Options.
 - The package now includes the licenses of the fonts built into it.
 
 ## 0.2.0 (2026-12-22)

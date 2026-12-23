@@ -255,11 +255,22 @@ impl Selector for FakeSelector {
     }
 }
 
+/// Counts shutter sounds.
+#[derive(Default)]
+pub(crate) struct Clicks(std::sync::atomic::AtomicUsize);
+
+impl crate::sound::Shutter for Clicks {
+    fn click(&self) {
+        self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    }
+}
+
 pub(crate) struct Rig {
     pub(crate) service: Service,
     dir: tempfile::TempDir,
     clipboard: Arc<FakeClipboard>,
     notices: Arc<Recorder>,
+    shutter: Arc<Clicks>,
     selector: Option<Arc<FakeSelector>>,
     pub(crate) pointer_asked: Arc<Mutex<Vec<bool>>>,
     pub(crate) events: Events,
@@ -303,6 +314,7 @@ pub(crate) fn rig(setup: Setup) -> Rig {
         ..FakeClipboard::default()
     });
     let notices = Arc::new(Recorder::default());
+    let shutter = Arc::new(Clicks::default());
     let events = Events::default();
     let selector = setup.selector.map(|mut s| {
         s.events = events.clone();
@@ -337,6 +349,7 @@ pub(crate) fn rig(setup: Setup) -> Rig {
         }),
         clipboard: clipboard.clone(),
         notifier: notices.clone(),
+        shutter: shutter.clone(),
         thumbs: Arc::new(FakeThumbs(events.clone())),
         dirs,
         settings_path,
@@ -347,6 +360,7 @@ pub(crate) fn rig(setup: Setup) -> Rig {
         dir,
         clipboard,
         notices,
+        shutter,
         selector,
         pointer_asked,
         events,
@@ -375,6 +389,11 @@ impl Rig {
 
     pub(crate) fn copies(&self) -> Vec<Vec<u8>> {
         self.clipboard.got.lock().unwrap().clone()
+    }
+
+    /// How many shutter sounds were played.
+    pub(crate) fn clicks(&self) -> usize {
+        self.shutter.0.load(std::sync::atomic::Ordering::SeqCst)
     }
 
     pub(crate) fn wait_idle(&self) {
@@ -1100,4 +1119,79 @@ fn no_screens_is_an_error() {
         pick_screen(vec![], None, None, &hints(None, None)).unwrap_err(),
         "no screens"
     );
+}
+
+#[test]
+fn each_kind_of_picture_makes_one_shutter_sound() {
+    let shots = vec![
+        Ok(region(
+            0,
+            Rect::new(0.0, 0.0, 2.0, 2.0),
+            false,
+            vec![screen("DP-1", 6, 4, 1.0)],
+        )),
+        Ok(region(
+            0,
+            Rect::new(0.0, 0.0, 2.0, 2.0),
+            true,
+            vec![screen("DP-1", 6, 4, 1.0)],
+        )),
+    ];
+    let r = rig(Setup {
+        selector: Some(selector_with(shots)),
+        window_on: Some("DP-1"),
+        ..Setup::default()
+    });
+    r.service.handle(Request::Screen(None));
+    assert_eq!(r.clicks(), 1);
+    r.service.handle(Request::Desktop { copy: false });
+    assert_eq!(r.clicks(), 2);
+    std::thread::sleep(Duration::from_millis(700));
+    r.service.handle(Request::ActiveWindow { copy: false });
+    assert_eq!(r.clicks(), 3);
+    for want in [4, 5] {
+        r.service.handle(Request::Region);
+        r.wait_idle();
+        assert_eq!(r.clicks(), want);
+    }
+}
+
+#[test]
+fn a_canceled_selection_and_a_failed_capture_are_silent() {
+    let canceled = Selected {
+        outcome: Outcome::Cancel,
+        screens: vec![screen("DP-1", 6, 4, 1.0)],
+        window: None,
+    };
+    let r = rig(Setup {
+        selector: Some(selector_with(vec![Ok(canceled)])),
+        failing: Some("DP-1"),
+        ..Setup::default()
+    });
+    r.service.handle(Request::Region);
+    r.wait_idle();
+    assert!(matches!(
+        r.service.handle(Request::Screen(None)),
+        Reply::Error(_)
+    ));
+    assert!(matches!(
+        r.service.handle(Request::Desktop { copy: false }),
+        Reply::Error(_)
+    ));
+    assert_eq!(r.clicks(), 0);
+}
+
+#[test]
+fn the_shutter_sound_can_be_turned_off() {
+    let r = rig(Setup {
+        settings: Some(Settings {
+            shutter_sound: false,
+            ..Settings::default()
+        }),
+        ..Setup::default()
+    });
+    r.service.handle(Request::Screen(None));
+    r.service.handle(Request::Desktop { copy: false });
+    assert_eq!(r.shots().len(), 2);
+    assert_eq!(r.clicks(), 0);
 }

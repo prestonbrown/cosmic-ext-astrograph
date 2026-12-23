@@ -103,7 +103,8 @@ While selecting:
    already drawn, and Enter takes it.
 
 **Options**: save to (Pictures/Screenshots, Desktop, Clipboard only, other folder), timer
-(none, 5, 10 s), show pointer, remember last selection, show thumbnail, show magnifier, copy to clipboard.
+(none, 5, 10 s), show pointer, remember last selection, show thumbnail, show magnifier, copy to clipboard,
+shutter sound.
 
 **Toolbar keys.** F6 moves the keyboard to the toolbar and back; O opens and closes Options. With the
 focus on the toolbar, Tab, Shift+Tab and the arrows move, Enter and Space press. With Options open
@@ -123,6 +124,10 @@ setting up for the picture.
 
 **Window mode** highlights the window under the pointer. It captures the window's own contents,
 so anything covering it is left out. The shadow isn't included.
+
+**Shutter sound** plays as soon as the picture exists, before it is encoded and saved; a cancel or a failed capture is
+silent. It is the `screen-capture` sound of the installed freedesktop sound theme, played by `pw-play`, else `paplay`,
+as a short-lived program, so the service holds no audio connection. On by default; `shutter_sound` in `settings.ron`.
 
 **Region limits**: one region stays on one screen in release 1. Pictures are saved in the
 screen's real pixels, whatever its scale.

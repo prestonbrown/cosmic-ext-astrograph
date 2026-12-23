@@ -94,6 +94,8 @@ pub struct Settings {
     pub keys_offer_answered: bool,
     /// The magnifier beside the pointer during selection. Off by default; the Z key flips it for one selection.
     pub show_magnifier: bool,
+    /// A shutter sound when a picture is taken.
+    pub shutter_sound: bool,
 }
 
 impl Default for Settings {
@@ -108,6 +110,7 @@ impl Default for Settings {
             copy_to_clipboard: true,
             keys_offer_answered: false,
             show_magnifier: false,
+            shutter_sound: true,
         }
     }
 }
@@ -205,6 +208,7 @@ impl Settings {
         read!(copy_to_clipboard);
         read!(keys_offer_answered);
         read!(show_magnifier);
+        read!(shutter_sound);
         (s, problems)
     }
 
@@ -385,6 +389,7 @@ mod tests {
             copy_to_clipboard: false,
             keys_offer_answered: true,
             show_magnifier: true,
+            shutter_sound: false,
         }
     }
 
@@ -399,6 +404,7 @@ mod tests {
         assert!(s.show_thumbnail);
         assert!(!s.keys_offer_answered);
         assert!(!s.show_magnifier);
+        assert!(s.shutter_sound);
         assert!(s.copy_to_clipboard);
     }
 

@@ -74,6 +74,7 @@ Click **Options** or press O.
 - **Show thumbnail**: show the corner thumbnail after saving.
 - **Show magnifier**: show the magnifier in every selection.
 - **Copy to clipboard**: also copy each saved picture.
+- **Shutter sound**: play a camera sound when a picture is taken.
 
 **Keys** at the top of the panel, or `?`, lists the keys.
 

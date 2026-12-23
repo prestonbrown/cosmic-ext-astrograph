@@ -434,6 +434,7 @@ impl Host for Bridge {
                     s.show_thumbnail = o.show_thumbnail;
                     s.show_magnifier = o.show_magnifier;
                     s.copy_to_clipboard = o.copy_to_clipboard;
+                    s.shutter_sound = o.shutter_sound;
                 });
                 None
             }
@@ -625,6 +626,7 @@ impl Worker {
                     show_thumbnail: settings.show_thumbnail,
                     show_magnifier: settings.show_magnifier,
                     copy_to_clipboard: settings.copy_to_clipboard,
+                    shutter_sound: settings.shutter_sound,
                 },
                 offer_keys: crate::keys_offer::due(
                     settings,

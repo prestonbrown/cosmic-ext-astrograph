@@ -19,6 +19,7 @@ fn options() -> Options {
         show_thumbnail: true,
         show_magnifier: false,
         copy_to_clipboard: true,
+        shutter_sound: true,
     }
 }
 
@@ -143,17 +144,17 @@ fn the_panel_and_the_first_run_line_stack_above_the_bar_inside_the_screen() {
 
 #[test]
 fn on_a_screen_too_short_for_both_the_first_run_line_steps_aside_while_the_panel_is_open() {
-    // 600 high: the bar is at 496, the line at 364..488, so a 488 high panel does not fit above the line.
-    let mut t = bar_on((1000, 600), true);
+    // 636 high: the bar is at 532, the line at 400..524, so a 524 high panel does not fit above the line.
+    let mut t = bar_on((1000, 636), true);
     assert!(t.layout().offer.is_some());
     t.key(Nav::Options);
-    t.relayout((1000, 600), &body, &small);
+    t.relayout((1000, 636), &body, &small);
     let l = t.layout();
     assert_eq!(l.offer, None);
     assert!(l.rect_of(Item::SetUp).is_none());
     assert_eq!(l.panel.expect("panel").bottom(), l.bar.y - 8);
     t.key(Nav::Escape);
-    t.relayout((1000, 600), &body, &small);
+    t.relayout((1000, 636), &body, &small);
     assert!(
         t.layout().offer.is_some(),
         "the line is back when the panel closes"
@@ -301,6 +302,11 @@ fn every_option_row_changes_exactly_its_own_field() {
         click(&mut t, Item::CopyToClipboard),
         vec![Effect::Changed(want.clone())]
     );
+    want.shutter_sound = false;
+    assert_eq!(
+        click(&mut t, Item::ShutterSound),
+        vec![Effect::Changed(want.clone())]
+    );
     want.show_pointer = false;
     assert_eq!(
         click(&mut t, Item::ShowPointer),
@@ -426,15 +432,15 @@ fn o_opens_the_options_on_the_current_choice_and_the_arrows_walk_the_rows() {
     assert_eq!(t.focus(), Some(Item::Remember));
     t.key(Nav::Down);
     assert_eq!(t.focus(), Some(Item::ShowThumbnail));
-    for _ in 0..3 {
+    for _ in 0..4 {
         t.key(Nav::Down);
     }
     assert_eq!(
         t.focus(),
-        Some(Item::CopyToClipboard),
+        Some(Item::ShutterSound),
         "the last row stays last"
     );
-    for _ in 0..5 {
+    for _ in 0..6 {
         t.key(Nav::Up);
     }
     assert_eq!(t.focus(), Some(Item::Timer(Timer::None)));
@@ -446,7 +452,7 @@ fn tab_inside_the_options_visits_every_row_and_wraps() {
     t.key(Nav::Options);
     t.relayout((1000, 700), &body, &small);
     let mut seen = vec![t.focus().unwrap()];
-    for _ in 0..13 {
+    for _ in 0..14 {
         t.key(Nav::Tab);
         seen.push(t.focus().unwrap());
     }
@@ -465,6 +471,7 @@ fn tab_inside_the_options_visits_every_row_and_wraps() {
             Item::ShowThumbnail,
             Item::ShowMagnifier,
             Item::CopyToClipboard,
+            Item::ShutterSound,
             Item::Keys,
             Item::Save(Dest::Screenshots),
         ]

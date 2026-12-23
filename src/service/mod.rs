@@ -27,6 +27,7 @@ use crate::notify::Notifier;
 use crate::save::Pixels;
 use crate::select::{Mode, Outcome};
 use crate::settings::{RememberedRegion, Settings, settings_path};
+use crate::sound::Shutter;
 use crate::thumb::{NewShot, Thumbnails};
 use deliver::{Delivered, Plan, capture_code, describe_capture, describe_io, io_advice};
 use protocol::{Reply, Request};
@@ -54,6 +55,7 @@ pub struct Deps {
     pub screens: Box<dyn ScreenSource>,
     pub clipboard: Arc<dyn ClipboardSink>,
     pub notifier: Arc<dyn Notifier>,
+    pub shutter: Arc<dyn Shutter>,
     /// The corner thumbnails: hidden around every capture, one added per saved still.
     pub thumbs: Arc<dyn Thumbnails>,
     pub dirs: Dirs,
@@ -497,6 +499,7 @@ impl Worker {
                 return Reply::Error(why);
             }
         };
+        self.taken(&settings);
         let image = match to_rgb(&screen.picture) {
             Ok(i) => i,
             Err(e) => return self.capture_failed(&e),
@@ -558,6 +561,16 @@ impl Worker {
             window,
         } = selected;
         let copy_only = outcome.copy_only();
+        let has_picture = match &outcome {
+            Outcome::Cancel => false,
+            Outcome::Region { screen, .. } | Outcome::Screen { screen, .. } => {
+                screens.get(*screen).is_some()
+            }
+            Outcome::Window { .. } => window.is_some(),
+        };
+        if has_picture {
+            self.taken(settings);
+        }
         match outcome {
             Outcome::Cancel => {
                 crate::log!("selection canceled");
@@ -641,6 +654,13 @@ impl Worker {
                 self.finish((&image).into(), px, copy_only, settings, on)
             }
             Err(e) => self.capture_failed(&e),
+        }
+    }
+
+    /// The picture exists. The sound starts here, before encoding and saving, so it comes right after the key.
+    fn taken(&self, settings: &Settings) {
+        if settings.shutter_sound {
+            self.deps.shutter.click();
         }
     }
 

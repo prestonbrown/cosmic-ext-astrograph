@@ -540,7 +540,9 @@ fn options_changed_in_the_panel_are_saved_at_once_and_kept_after_a_restart() {
     rig.click_item(Item::Timer(Timer::Secs10), 1.0, true, false);
     rig.click_item(Item::ShowPointer, 1.0, true, false);
     rig.click_item(Item::Remember, 1.0, true, false);
+    rig.click_item(Item::ShutterSound, 1.0, true, false);
     let got = rig.saved();
+    assert!(!got.shutter_sound);
     assert_eq!(got.save_to, SaveTo::Clipboard);
     assert_eq!(got.timer, Timer::Secs10);
     assert!(got.show_pointer && got.remember_selection);

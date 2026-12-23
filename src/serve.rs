@@ -84,6 +84,7 @@ pub fn run() -> i32 {
         clipboard,
         thumbs,
         notifier,
+        shutter: Arc::new(crate::sound::SystemShutter::default()),
         settings_path: Deps::default_settings_path(&dirs),
         dirs,
         clock: || chrono::Local::now().naive_local(),

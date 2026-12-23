@@ -22,6 +22,7 @@ fn drawn(scale: f64, setup: impl FnOnce(&mut Toolbar)) -> (Toolbar, Vec<u8>, usi
             show_thumbnail: true,
             show_magnifier: false,
             copy_to_clipboard: true,
+            shutter_sound: true,
         },
         Mode::Region,
         false,

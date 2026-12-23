@@ -146,6 +146,7 @@ impl Default for Options {
             show_thumbnail: true,
             show_magnifier: false,
             copy_to_clipboard: true,
+            shutter_sound: true,
         }
     }
 }

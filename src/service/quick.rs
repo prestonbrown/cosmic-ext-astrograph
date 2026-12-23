@@ -87,6 +87,7 @@ impl Worker {
         let Some(chosen) = chosen else {
             return self.not_delivered("there is no screen to capture");
         };
+        self.taken(&settings);
         let images = match all_rgb(&screens) {
             Ok(i) => i,
             Err(e) => return self.capture_failed(&e),
@@ -141,6 +142,7 @@ impl Worker {
             );
             return Reply::Error("no window has the focus".into());
         };
+        self.taken(&settings);
         let on = OnScreen {
             name: window.info.screen.clone(),
             scale: window.scale,

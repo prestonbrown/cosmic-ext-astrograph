@@ -1,8 +1,8 @@
 //! Draws the toolbar into a pixel buffer from its layout and state, in the theme's colors.
 
 use super::bar_layout::{
-    Dest, Item, KEYS_BUTTON, Label, Layout, TextKind, bar_label, save_label, timer_label, tooltip,
-    tooltip_rect,
+    Dest, Item, KEYS_BUTTON, Label, Layout, SHUTTER_LABEL, TextKind, bar_label, save_label,
+    timer_label, tooltip, tooltip_rect,
 };
 use super::canvas::{Canvas, FRect, Rgba};
 use super::icons::{Icon, Icons};
@@ -205,6 +205,15 @@ impl Painter<'_> {
                     fr,
                     "Copy to clipboard",
                     tb.options.copy_to_clipboard,
+                    false,
+                    icons,
+                    tb,
+                ),
+                Item::ShutterSound => self.row(
+                    c,
+                    fr,
+                    SHUTTER_LABEL,
+                    tb.options.shutter_sound,
                     false,
                     icons,
                     tb,

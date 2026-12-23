@@ -151,6 +151,7 @@ fn the_setting_turns_thumbnails_off_but_the_hiding_stays() {
             show_thumbnail: false,
             show_magnifier: false,
             copy_to_clipboard: true,
+            shutter_sound: true,
             ..Settings::default()
         }),
         ..Setup::default()

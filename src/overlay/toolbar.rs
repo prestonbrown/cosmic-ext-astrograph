@@ -18,6 +18,7 @@ pub struct Options {
     pub show_magnifier: bool,
     /// Whether a saved picture also goes to the clipboard.
     pub copy_to_clipboard: bool,
+    pub shutter_sound: bool,
 }
 
 /// What the overlay must do because of something the toolbar saw.
@@ -344,6 +345,10 @@ impl Toolbar {
                 self.options.copy_to_clipboard = !self.options.copy_to_clipboard;
                 vec![Effect::Changed(self.options.clone())]
             }
+            Item::ShutterSound => {
+                self.options.shutter_sound = !self.options.shutter_sound;
+                vec![Effect::Changed(self.options.clone())]
+            }
             Item::Keys => {
                 self.open_keys();
                 vec![]
@@ -381,6 +386,7 @@ impl Toolbar {
                     | Item::ShowThumbnail
                     | Item::ShowMagnifier
                     | Item::CopyToClipboard
+                    | Item::ShutterSound
                     | Item::Keys
             )
         };
@@ -511,7 +517,7 @@ impl Toolbar {
 
     /// Up and Down inside the options: rows in order, the timer's three buttons count as one row.
     fn move_vertically(&mut self, down: bool) {
-        let rows: [Vec<Item>; 11] = [
+        let rows: [Vec<Item>; 12] = [
             vec![Item::Keys],
             vec![Item::Save(Dest::Screenshots)],
             vec![Item::Save(Dest::Desktop)],
@@ -527,6 +533,7 @@ impl Toolbar {
             vec![Item::ShowThumbnail],
             vec![Item::ShowMagnifier],
             vec![Item::CopyToClipboard],
+            vec![Item::ShutterSound],
         ];
         let at = self
             .focus

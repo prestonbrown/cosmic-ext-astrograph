@@ -40,12 +40,16 @@ pub enum Item {
     ShowThumbnail,
     ShowMagnifier,
     CopyToClipboard,
+    ShutterSound,
     /// Opens the list of keys.
     Keys,
     SetUp,
     NotNow,
     Close,
 }
+
+/// The switch for the sound of a picture being taken.
+pub const SHUTTER_LABEL: &str = "Shutter sound";
 
 /// What the first-run line says.
 #[derive(Clone, Debug, PartialEq)]
@@ -368,6 +372,7 @@ pub fn layout(
         "Show thumbnail",
         "Show magnifier",
         "Copy to clipboard",
+        SHUTTER_LABEL,
     ];
     let toggle_w = toggles.iter().map(|t| width(t)).max().unwrap_or(0);
     let panel_w = up4((2 * m.panel_pad + radio + m.gap + row_text_w.max(toggle_w))
@@ -384,7 +389,7 @@ pub fn layout(
         + heading_h
         + m.row_h
         + m.stack_gap
-        + 5 * m.row_h
+        + toggles.len() as i32 * m.row_h
         + m.stack_gap
         + note_h
         + m.panel_pad;
@@ -458,6 +463,7 @@ pub fn layout(
             Item::ShowThumbnail,
             Item::ShowMagnifier,
             Item::CopyToClipboard,
+            Item::ShutterSound,
         ] {
             panel_items.push((item, IRect::new(px, y, inner_w, m.row_h)));
             y += m.row_h;
