@@ -93,8 +93,7 @@ just package                       # builds ../cosmic-ext-astrograph_<version>_a
 `/usr`. `just test` runs the unit tests. The `tools/*-check.sh` scripts run end-to-end tests in a nested
 compositor or a virtual desktop. `tools/readme-shots.sh OUTDIR` retakes the pictures.
 
-The design is in [docs/DESIGN.md](docs/DESIGN.md), and checks that need a real session are in
-[docs/COSMIC-CHECKLIST.md](docs/COSMIC-CHECKLIST.md).
+The design is in [docs/DESIGN.md](docs/DESIGN.md).
 
 ## License
 

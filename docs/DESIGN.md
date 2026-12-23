@@ -381,7 +381,7 @@ The other budgets are still targets.
 - **Recording**: a pattern with a frame counter and a beep; read back the counter and
   the offset between them.
 - All of it runs in a virtual desktop, never the live one. GPU recording and several screens
-  can't be shown there, so they go on `COSMIC-CHECKLIST.md`.
+  can't be shown there, so they are checked by hand in a real session.
 
 ## Risks, in the order to prove them
 

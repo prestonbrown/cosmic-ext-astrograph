@@ -3,8 +3,7 @@
 Screenshots, markup and later screen recording for the COSMIC desktop, in Rust. One resident service that a tiny
 client talks to over a Unix socket.
 
-- `docs/DESIGN.md`: what it does and why. `docs/PLAN.md`: work items, their state, interfaces between modules and
-  hand-written test values. Update PLAN.md when an item lands.
+- `docs/DESIGN.md`: what it does and why.
 
 ## Build and check
 

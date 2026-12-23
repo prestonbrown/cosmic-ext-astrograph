@@ -195,7 +195,7 @@ fn a_drag_returns_the_exact_region_and_pixels_at_scales_1_1_25_1_5_and_2() {
     let name = screen_name();
     let mut input = Input::start();
     let mut overlay = overlay(false);
-    // (scale, logical from, logical to, expected pixels), from the rounding rule in docs/PLAN.md: left and top
+    // (scale, logical from, logical to, expected pixels), from the rounding rule: left and top
     // round down, right and bottom up. Every pointer position is a whole number of real pixels.
     type Case = (f64, (f64, f64), (f64, f64), PixelRect);
     let cases: [Case; 4] = [
