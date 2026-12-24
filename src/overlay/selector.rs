@@ -5,7 +5,9 @@
 //! the windows and their screens are current when a request comes in, and it answers whole-screen captures too.
 //! It makes a new connection when the old one is gone, and tells the service when the compositor stays away.
 
-use super::{Action, Config, Ended, Error, Finished, Host, Options, Overlay, Remembered, Request};
+use super::{
+    Action, Config, Ended, Error, Finished, Host, KeysDone, Options, Overlay, Remembered, Request,
+};
 use crate::capture::{self, ActiveScreens, ActiveWindow, Picture, ScreenResult};
 use crate::keys;
 use crate::notify::Notifier;
@@ -393,37 +395,76 @@ fn bound_key(line: &str) -> Option<&str> {
         .find_map(|m| line.split_once(m).map(|(key, _)| key))
 }
 
-/// The lines the first-run offer shows after "Set up".
-pub fn keys_answer(result: Result<keys::Report, String>) -> Vec<String> {
+/// A key as the shortcuts report names it, with its letter in capitals: "Super+Shift+S".
+fn key_name(key: &str) -> String {
+    match key.rsplit_once('+') {
+        Some((mods, last)) if last.len() == 1 => format!("{mods}+{}", last.to_ascii_uppercase()),
+        _ => key.to_owned(),
+    }
+}
+
+/// What to say after "Set up". `set` is whether the keys open this program now.
+pub fn keys_answer(result: Result<keys::Report, String>, set: bool) -> KeysDone {
     match result {
-        Ok(report) if !report.refused => vec![
-            "Done. Super+Shift+S and Print Screen open this.".to_owned(),
-            super::bar_layout::OFFER_KEYS.to_owned(),
-            "To undo, run: cosmic-ext-astrograph keys remove".to_owned(),
-        ],
+        Ok(report) if !report.refused => KeysDone {
+            text: "Keys set".to_owned(),
+            set,
+            undo: true,
+            failed: false,
+        },
         Ok(report) => {
-            // What was bound comes first, so a taken key does not read as everything failing.
-            let mut lines: Vec<String> = report
+            let undo = report.lines.iter().any(|l| bound_key(l).is_some());
+            let taken: Vec<String> = report
                 .lines
                 .iter()
-                .filter_map(|l| bound_key(l).map(|k| format!("{k} is set.")))
+                .filter_map(|l| {
+                    l.split_once(" is already bound to ")
+                        .map(|(k, _)| key_name(k))
+                })
                 .collect();
-            lines.extend(
-                report
-                    .lines
-                    .iter()
-                    .filter(|l| l.contains("not replaced"))
-                    .map(|l| l.replace("; not replaced, use --replace to take it", " (kept)")),
-            );
-            lines.push("Run `cosmic-ext-astrograph keys install --replace` to take it.".into());
-            lines
+            let verb = if taken.len() == 1 { "is" } else { "are" };
+            KeysDone {
+                text: format!("{} {verb} taken", taken.join(", ")),
+                set,
+                undo,
+                failed: true,
+            }
         }
-        Err(e) => vec![format!("Could not set up the keys: {e}")],
+        Err(e) => {
+            crate::log!("keys were not set up: {e}");
+            KeysDone {
+                text: "Could not set up the keys".to_owned(),
+                set,
+                undo: false,
+                failed: true,
+            }
+        }
+    }
+}
+
+/// Binds the keys, or gives them back, and says what came of it.
+fn change_keys(bind: bool) -> KeysDone {
+    let setup = match keys::Setup::from_env() {
+        Ok(setup) => setup,
+        Err(e) => return keys_answer(Err(e), false),
+    };
+    if bind {
+        let result = keys::install(&setup, false, false);
+        return keys_answer(result, keys::is_set_up(&setup));
+    }
+    let failed = keys::remove(&setup)
+        .inspect_err(|e| crate::log!("keys were not removed: {e}"))
+        .is_err();
+    KeysDone {
+        text: "Could not remove the keys".to_owned(),
+        set: keys::is_set_up(&setup),
+        undo: false,
+        failed,
     }
 }
 
 impl Host for Bridge {
-    fn act(&mut self, action: Action) -> Option<Vec<String>> {
+    fn act(&mut self, action: Action) -> Option<KeysDone> {
         match action {
             Action::Options(o) => {
                 self.keep(|s| {
@@ -440,10 +481,9 @@ impl Host for Bridge {
             }
             Action::InstallKeys => {
                 crate::keys_offer::Offer::service().answered_in_selection(&self.settings_path);
-                let result =
-                    keys::Setup::from_env().and_then(|setup| keys::install(&setup, false, false));
-                Some(keys_answer(result))
+                Some(change_keys(true))
             }
+            Action::RemoveKeys => Some(change_keys(false)),
             Action::DismissOffer => {
                 crate::keys_offer::Offer::service().answered_in_selection(&self.settings_path);
                 None
@@ -614,6 +654,7 @@ impl Worker {
                 latest = latest_settings(&self.settings_path, &job.settings);
                 &latest
             };
+            let keys_set = keys::Setup::from_env().is_ok_and(|s| keys::is_set_up(&s));
             let request = Request {
                 mode: job.mode,
                 pointer: settings.show_pointer,
@@ -628,10 +669,8 @@ impl Worker {
                     copy_to_clipboard: settings.copy_to_clipboard,
                     shutter_sound: settings.shutter_sound,
                 },
-                offer_keys: crate::keys_offer::due(
-                    settings,
-                    keys::Setup::from_env().is_ok_and(|s| keys::is_set_up(&s)),
-                ),
+                offer_keys: crate::keys_offer::due(settings, keys_set),
+                keys_set,
             };
             self.abort.begin(overlay.abort_handle());
             let began = Instant::now();
@@ -762,7 +801,7 @@ impl Host for Shown {
         }
     }
 
-    fn act(&mut self, action: Action) -> Option<Vec<String>> {
+    fn act(&mut self, action: Action) -> Option<KeysDone> {
         self.inner.act(action)
     }
 }
@@ -828,26 +867,45 @@ fn canceled() -> Selected {
 #[cfg(test)]
 mod tests {
     #[test]
-    fn a_taken_key_is_listed_after_the_keys_that_were_set() {
+    fn taken_keys_are_named_and_what_was_bound_can_be_undone() {
+        let taken = "Shift+Print is already bound to Spawn(\"x\") (your shortcuts); not replaced, use --replace to take it";
         let report = keys::Report {
             lines: vec![
-                "Super+Shift+s now runs `cosmic-ext-astrograph region`".into(),
-                "Shift+Print is already bound to Spawn(\"x\") (your shortcuts); not replaced, use --replace to take it".into(),
+                taken.into(),
                 "Alt+Print already runs `cosmic-ext-astrograph window --active`".into(),
-                "The Screenshot action (Print Screen) now runs `cosmic-ext-astrograph region`".into(),
             ],
             refused: true,
         };
-        assert_eq!(
-            keys_answer(Ok(report)),
-            [
-                "Super+Shift+s is set.",
-                "Alt+Print is set.",
-                "Print Screen is set.",
-                "Shift+Print is already bound to Spawn(\"x\") (your shortcuts) (kept)",
-                "Run `cosmic-ext-astrograph keys install --replace` to take it.",
-            ]
+        let done = keys_answer(Ok(report), true);
+        assert_eq!(done.text, "Shift+Print is taken");
+        assert!(done.failed && done.undo && done.set);
+
+        let report = keys::Report {
+            lines: vec![
+                "Super+Shift+s is already bound to Spawn(\"x\") (your shortcuts); not replaced, use --replace to take it".into(),
+                taken.into(),
+            ],
+            refused: true,
+        };
+        let done = keys_answer(Ok(report), false);
+        assert_eq!(done.text, "Super+Shift+S, Shift+Print are taken");
+        assert!(done.failed && !done.undo && !done.set);
+    }
+
+    #[test]
+    fn keys_that_were_all_bound_say_so_in_two_words() {
+        let done = keys_answer(
+            Ok(keys::Report {
+                lines: Vec::new(),
+                refused: false,
+            }),
+            true,
         );
+        assert_eq!(done.text, "Keys set");
+        assert!(done.set && done.undo && !done.failed);
+        let broken = keys_answer(Err("disk full".into()), false);
+        assert_eq!(broken.text, "Could not set up the keys");
+        assert!(broken.failed && !broken.undo);
     }
 
     use super::*;

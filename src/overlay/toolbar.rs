@@ -32,10 +32,25 @@ pub enum Effect {
     Changed(Options),
     /// End the selection and let the user pick a folder.
     ChooseFolder,
-    /// Run the key set-up. The answer comes back through [`Toolbar::offer_result`].
+    /// Run the key set-up. The answer comes back through [`Toolbar::keys_done`].
     InstallKeys,
+    /// Give the keys back. The answer comes back through [`Toolbar::keys_done`].
+    RemoveKeys,
     /// "Not now": never ask again.
     DismissOffer,
+}
+
+/// What setting up or removing the keys came to.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct KeysDone {
+    /// The words to show.
+    pub text: String,
+    /// The keys open this program now.
+    pub set: bool,
+    /// Something was bound that Undo can take back.
+    pub undo: bool,
+    /// Not everything that was asked for happened.
+    pub failed: bool,
 }
 
 /// Keys the toolbar reacts to.
@@ -83,6 +98,10 @@ pub struct Toolbar {
     /// A press went to the toolbar; its release must not reach the selection.
     swallowing: bool,
     hidden: bool,
+    /// Whether the shortcuts open this program: the switch under Options.
+    pub keys_set: bool,
+    /// What the switch says instead of its name after it did not work.
+    keys_note: Option<String>,
     layout: Layout,
     screen: (i32, i32),
     folder_name: Option<String>,
@@ -113,6 +132,8 @@ impl Toolbar {
             pressed: None,
             swallowing: false,
             hidden: false,
+            keys_set: false,
+            keys_note: None,
             layout: Layout {
                 bounds: Default::default(),
                 bar: Default::default(),
@@ -131,6 +152,11 @@ impl Toolbar {
 
     pub fn screen(&self) -> (i32, i32) {
         self.screen
+    }
+
+    /// The words on the keys switch.
+    pub fn keys_note(&self) -> &str {
+        self.keys_note.as_deref().unwrap_or(bar_layout::KEYS_SWITCH)
     }
 
     pub fn metrics(&self) -> &Metrics {
@@ -183,6 +209,7 @@ impl Toolbar {
                 panel_open: self.panel,
                 keys_open: self.keys,
                 reserve_offer: self.reserve_offer,
+                keys_note: self.keys_note.as_deref(),
                 folder_name: self.folder_name.as_deref(),
             },
             width,
@@ -353,7 +380,17 @@ impl Toolbar {
                 self.open_keys();
                 vec![]
             }
+            Item::KeysSwitch => vec![if self.keys_set {
+                Effect::RemoveKeys
+            } else {
+                Effect::InstallKeys
+            }],
             Item::SetUp => vec![Effect::InstallKeys],
+            Item::Undo => {
+                self.offer = Offer::None;
+                self.focus = None;
+                vec![Effect::RemoveKeys]
+            }
             Item::NotNow => {
                 self.offer = Offer::None;
                 self.focus = None;
@@ -367,10 +404,34 @@ impl Toolbar {
         }
     }
 
-    /// The text to show after the key set-up ran.
-    pub fn offer_result(&mut self, lines: Vec<String>) {
-        self.offer = Offer::Done(lines);
-        self.focus = None;
+    /// Takes in what setting up or removing the keys came to. The first-run line shows it; from the switch
+    /// under Options only a failure is shown, on the switch itself, so that nothing moves.
+    pub fn keys_done(&mut self, done: KeysDone) {
+        self.keys_set = done.set;
+        if self.offer == Offer::Ask && !self.panel {
+            self.offer = Offer::Done(done);
+            self.focus = None;
+        } else {
+            if self.offer == Offer::Ask {
+                self.offer = Offer::None;
+            }
+            self.keys_note = done.failed.then_some(done.text);
+        }
+    }
+
+    /// Whether the line says that everything worked, and so goes away by itself.
+    pub fn line_expires(&self) -> bool {
+        matches!(&self.offer, Offer::Done(done) if !done.failed)
+    }
+
+    /// Takes away a line that has been up long enough, unless the pointer or the keyboard is on it. True when it went.
+    pub fn expire_line(&mut self) -> bool {
+        let on_it = |item: Option<Item>| matches!(item, Some(Item::Undo | Item::Close));
+        if !self.line_expires() || on_it(self.hover) || on_it(self.focus) {
+            return false;
+        }
+        self.offer = Offer::None;
+        true
     }
 
     /// Items Tab visits now: the panel's when it is open (the toolbar is modal then), else the bar and the
@@ -387,6 +448,7 @@ impl Toolbar {
                     | Item::ShowMagnifier
                     | Item::CopyToClipboard
                     | Item::ShutterSound
+                    | Item::KeysSwitch
                     | Item::Keys
             )
         };

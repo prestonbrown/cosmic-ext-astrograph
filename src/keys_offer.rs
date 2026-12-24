@@ -7,7 +7,6 @@
 //! Only the buttons of daemons that draw them (`set-up`, `not-now`) and the user's own dismissal answer.
 
 use crate::keys;
-use crate::overlay::bar_layout::OFFER_UNDO;
 use crate::settings::{self, Settings};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -267,7 +266,7 @@ impl Offer {
                     0u32,
                     "camera-photo-symbolic",
                     SUMMARY,
-                    format!("Click to choose. {OFFER_UNDO}"),
+                    "",
                     vec![DEFAULT, "", SET_UP, "Set up", NOT_NOW, "Not now"],
                     hints,
                     -1i32,
@@ -452,7 +451,10 @@ pub fn offer_in_background(settings_path: PathBuf) {
                 let result = Offer::service().offer_once(
                     &settings_path,
                     &|| keys::is_set_up(&setup),
-                    || crate::overlay::keys_answer(keys::install(&setup, false, false)),
+                    || {
+                        let result = keys::install(&setup, false, false);
+                        vec![crate::overlay::keys_answer(result, keys::is_set_up(&setup)).text]
+                    },
                     open_selection,
                 );
                 match result {

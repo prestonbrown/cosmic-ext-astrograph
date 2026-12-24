@@ -8,6 +8,7 @@ use cosmic::iced::core::keyboard::{Key as IcedKey, Modifiers, key::Named};
 use cosmic::iced::event::{self, Event as IcedEvent};
 use cosmic::iced::widget::image::Handle;
 use cosmic::iced::{Limits, Size, Subscription, keyboard, window};
+use cosmic::widget::toaster::{Toast, ToastId, Toasts};
 use cosmic::widget::{self, about::About};
 use cosmic::{Application, Element};
 
@@ -18,11 +19,12 @@ use cosmic_ext_astrograph::editor::io;
 use cosmic_ext_astrograph::editor::io::SaveError;
 use cosmic_ext_astrograph::editor::keys::{Cmd, Key, Mods, Tool};
 use cosmic_ext_astrograph::editor::marks::{Color, Rect, RedactStyle};
-use cosmic_ext_astrograph::editor::notes::save_note;
+use cosmic_ext_astrograph::editor::notes::{close_body, save_note};
 use cosmic_ext_astrograph::editor::reading::{Finish, Reading};
 use cosmic_ext_astrograph::editor::session::{SaveDone, Session};
 use cosmic_ext_astrograph::editor::textedit::Motion;
 use cosmic_ext_astrograph::editor::thumbnails;
+use cosmic_ext_astrograph::ocr;
 use cosmic_ext_astrograph::overlay::text::Text;
 use cosmic_ext_astrograph::portal;
 
@@ -40,7 +42,18 @@ pub const TWO_ROWS: f32 = 600.0;
 /// How long the file chooser may stay open.
 const CHOOSER_LIMIT: std::time::Duration = std::time::Duration::from_secs(3600);
 /// What a read that the document outran says.
-const STALE_READ: &str = "The picture changed while its text was being read, so nothing was copied. Copy the text again.";
+const STALE_READ: &str = "The picture changed, so no text was copied";
+const NO_CHOOSER: &str = "The file chooser did not open. Install xdg-desktop-portal-cosmic.";
+/// The buttons of the question before closing, in the order Tab visits them.
+pub static CLOSE_DISCARD: std::sync::LazyLock<widget::Id> =
+    std::sync::LazyLock::new(|| widget::Id::new("close-discard"));
+pub static CLOSE_CANCEL: std::sync::LazyLock<widget::Id> =
+    std::sync::LazyLock::new(|| widget::Id::new("close-cancel"));
+pub static CLOSE_SAVE: std::sync::LazyLock<widget::Id> =
+    std::sync::LazyLock::new(|| widget::Id::new("close-save"));
+/// The button of the window that could not open its file.
+pub static OPEN_ANOTHER: std::sync::LazyLock<widget::Id> =
+    std::sync::LazyLock::new(|| widget::Id::new("open-another"));
 
 #[derive(Clone, Debug)]
 pub enum Message {
@@ -67,13 +80,10 @@ pub enum Message {
     TextHanded(Result<Report, String>),
     Save,
     SaveAsOpen,
-    SaveAsText(String),
-    SaveAsConfirm,
     /// A picture was handed to the clipboard. `true` when the window stays open.
     Handed(Result<Report, String>, Kind),
     /// A save finished on its worker thread.
     Saved(Finished),
-    ReplaceConfirm,
     Pasted(Option<String>),
     /// The compositor's scale for the window.
     WindowScale(f32),
@@ -84,6 +94,9 @@ pub enum Message {
     CloseDiscard,
     DialogCancel,
     DismissBanner,
+    CloseToast(ToastId),
+    /// The save chooser answered.
+    SaveChosen(Result<Option<PathBuf>, String>),
     ToggleStyle,
     Surface(cosmic::surface::Action),
     /// A command chosen from a menu or a button.
@@ -130,18 +143,12 @@ pub struct Flags {
     pub file: PathBuf,
 }
 
-pub enum Dialog {
-    Close,
-    SaveAs(String),
-    /// The Save as name is taken by another file.
-    Replace(PathBuf),
-}
-
-pub struct Banner {
-    pub text: String,
-    pub error: bool,
-    /// Something the user must be able to read: "Copied." does not replace it.
-    pub important: bool,
+/// The question before closing a window with marks that are not saved.
+pub struct CloseQuestion {
+    /// What Save does.
+    pub body: String,
+    /// The button with the keyboard, as an index into Discard, Cancel, Save.
+    focus: usize,
 }
 
 pub struct App {
@@ -152,8 +159,11 @@ pub struct App {
     pub open_error: Option<String>,
     pub handle: Option<Handle>,
     mods: Mods,
-    pub banner: Option<Banner>,
-    pub dialog: Option<Dialog>,
+    /// Something that failed, until it is dismissed.
+    pub banner: Option<String>,
+    /// Results, which go away by themselves.
+    pub toasts: Toasts<Message>,
+    pub dialog: Option<CloseQuestion>,
     /// A save is running on another thread. The picture is not edited until it is done.
     saving: bool,
     /// What to do when the running save is done.
@@ -288,7 +298,6 @@ impl App {
         let reading = Reading::start(number, &s.doc);
         let cancel = reading.cancel_flag();
         self.reading = Some(reading);
-        self.banner_with("Reading the text...", false, false);
         cosmic::task::future(async move {
             let result =
                 tokio::task::spawn_blocking(move || crate::text::read(&job, area, &cancel))
@@ -299,6 +308,11 @@ impl App {
         })
     }
 
+    /// Whether text is being read now.
+    pub fn reading_text(&self) -> bool {
+        self.reading.is_some()
+    }
+
     fn cancel_reading(&mut self) {
         if let Some(r) = self.reading.take() {
             r.cancel();
@@ -306,14 +320,15 @@ impl App {
     }
 
     /// Cancels the read when the document is no longer the one it started on.
-    fn drop_stale_reading(&mut self) {
+    fn drop_stale_reading(&mut self) -> Task<Message> {
         let (Some(r), Some(s)) = (&self.reading, &self.session) else {
-            return;
+            return Task::none();
         };
         if r.cancel_if_changed(&s.doc) {
             self.reading = None;
-            self.banner(STALE_READ, true);
+            return self.toast(STALE_READ, false);
         }
+        Task::none()
     }
 
     /// A read finished: its text is copied only if the document is still the one it was read from.
@@ -325,8 +340,7 @@ impl App {
             Finish::Ignore => Task::none(),
             Finish::Stale => {
                 self.reading = None;
-                self.banner(STALE_READ, true);
-                Task::none()
+                self.toast(STALE_READ, false)
             }
             Finish::Copy => {
                 self.reading = None;
@@ -346,8 +360,11 @@ impl App {
                         .and_then(|r| r);
                         Message::TextHanded(result)
                     }),
+                    Err(e) if e == ocr::Error::NoText.to_string() => {
+                        self.toast("No text found", false)
+                    }
                     Err(e) => {
-                        self.banner(e, true);
+                        self.banner(e);
                         Task::none()
                     }
                 }
@@ -355,7 +372,7 @@ impl App {
         }
     }
 
-    fn text_handed(&mut self, result: Result<Report, String>) {
+    fn text_handed(&mut self, result: Result<Report, String>) -> Task<Message> {
         let placed = match &result {
             Ok(report) => {
                 for f in &report.failures {
@@ -370,12 +387,10 @@ impl App {
         };
         if placed && let Ok(report) = &result {
             remember_copy(&mut self.copies, report.digest, true);
-            self.banner_with("Text copied.", false, false);
+            self.toast("Text copied", false)
         } else {
-            self.banner(
-                "The text could not be copied to the clipboard. Copy the text again.",
-                true,
-            );
+            self.banner("The text could not be copied to the clipboard.");
+            Task::none()
         }
     }
 
@@ -400,16 +415,34 @@ impl App {
         leave()
     }
 
-    fn banner(&mut self, text: impl Into<String>, error: bool) {
-        self.banner_with(text, error, error);
+    /// Says that something failed. It stays until dismissed.
+    fn banner(&mut self, text: impl Into<String>) {
+        self.banner = Some(text.into());
     }
 
-    fn banner_with(&mut self, text: impl Into<String>, error: bool, important: bool) {
-        self.banner = Some(Banner {
-            text: text.into(),
-            error,
-            important,
-        });
+    /// Says what was done, for a few seconds, or longer when there is something to read.
+    fn toast(&mut self, text: impl Into<String>, long: bool) -> Task<Message> {
+        let toast = Toast::new(text);
+        let toast = if long {
+            toast.duration(cosmic::widget::toaster::Duration::Long)
+        } else {
+            toast
+        };
+        self.toasts.push(toast).map(cosmic::Action::App)
+    }
+
+    /// Asks whether to save the marks before the window closes. The keyboard starts on Save.
+    fn ask_to_close(&mut self) -> Task<Message> {
+        let Some(s) = &self.session else {
+            return Task::none();
+        };
+        let body = match s.save_target() {
+            Ok((target, new_file)) => close_body(&s.path, &target, new_file),
+            Err(e) => e.to_string(),
+        };
+        self.style_open = false;
+        self.dialog = Some(CloseQuestion { body, focus: 2 });
+        cosmic::widget::button::focus(CLOSE_SAVE.clone())
     }
 
     /// Draws and encodes the picture as it is now off the window's thread, then puts it on the clipboard.
@@ -461,6 +494,7 @@ impl App {
         }
         // A read still running would put its text over the saved picture.
         self.cancel_reading();
+        self.banner = None;
         let Some(s) = &mut self.session else {
             return Task::none();
         };
@@ -471,7 +505,6 @@ impl App {
                 self.then = then;
                 self.saving_redaction = redacted;
                 self.saving_to = to;
-                self.banner_with("Saving...", false, true);
                 cosmic::task::future(async move {
                     let done = tokio::task::spawn_blocking(move || job.run())
                         .await
@@ -481,27 +514,17 @@ impl App {
                     Message::Saved(Finished(Arc::new(Mutex::new(Some(done)))))
                 })
             }
-            Err(e) => self.save_failed(e, to),
-        }
-    }
-
-    fn save_failed(&mut self, e: SaveError, to: Option<PathBuf>) -> Task<Message> {
-        match (e, to) {
-            (SaveError::Exists, Some(path)) => self.dialog = Some(Dialog::Replace(path)),
-            (e, to) => {
-                self.banner(e.to_string(), true);
-                if let Some(p) = to {
-                    self.dialog = Some(Dialog::SaveAs(p.display().to_string()));
-                }
+            Err(e) => {
+                self.banner(e.to_string());
+                Task::none()
             }
         }
-        Task::none()
     }
 
     /// Takes in a save that finished on the worker thread.
     fn saved(&mut self, done: SaveDone) -> Task<Message> {
         self.saving = false;
-        let to = self.saving_to.take();
+        self.saving_to = None;
         let then = self.then;
         let redacted = self.saving_redaction;
         let before = self.opened;
@@ -538,7 +561,8 @@ impl App {
                         t.write
                     );
                 }
-                self.banner_with(note.text, false, note.important);
+                let said = self.toast(note.text, note.important);
+                self.core.set_header_title(name);
                 // The clipboard may still hold the file as it was: that is what a redaction must not leave there.
                 let replaced =
                     digests_to_clear(before, &self.copies, redacted, outcome.replaced_original);
@@ -549,9 +573,12 @@ impl App {
                     self.opened = png.as_deref().map(io::digest);
                 }
                 self.gate.hand_started();
-                Self::hand_task(png, then == Then::Copy, replaced)
+                Task::batch([said, Self::hand_task(png, then == Then::Copy, replaced)])
             }
-            Err(e) => self.save_failed(e, to),
+            Err(e) => {
+                self.banner(e.to_string());
+                Task::none()
+            }
         }
     }
 
@@ -579,22 +606,16 @@ impl App {
                 return self.quit();
             }
             self.gate.call_off();
-            self.banner_with(
+            self.banner(
                 "The unredacted picture may still be on the clipboard. Copy something else, then close.",
-                true,
-                true,
             );
             return Task::none();
         }
-        if placed {
-            if !self.banner.as_ref().is_some_and(|b| b.important) {
-                self.banner("Copied.", false);
-            }
-        } else {
-            self.banner(
-                "The picture could not be copied to the clipboard. Try again, or save it with Ctrl+S.",
-                true,
-            );
+        if !placed {
+            self.banner("The picture could not be copied to the clipboard.");
+        } else if kind.record {
+            // A save's own hand-over says nothing: the save already has.
+            return self.toast("Copied", false);
         }
         Task::none()
     }
@@ -610,17 +631,7 @@ impl App {
                 cosmic::iced::clipboard::read().map(|t| cosmic::Action::App(Message::Pasted(t)))
             }
             Cmd::Save => self.start_save(None, false, Then::Copy),
-            Cmd::SaveAs => {
-                let path = match &mut self.session {
-                    Some(s) => {
-                        s.finish_drag();
-                        s.path.display().to_string()
-                    }
-                    None => String::new(),
-                };
-                self.dialog = Some(Dialog::SaveAs(path));
-                Task::none()
-            }
+            Cmd::SaveAs => self.save_as(),
             Cmd::Open => self.open_another(),
             Cmd::Close => cosmic::task::message(Message::CloseRequested),
             Cmd::Shortcuts => {
@@ -656,6 +667,17 @@ impl App {
 
     /// Asks for another picture. It opens in a window of its own, so this one's marks are never at risk.
     fn open_another(&mut self) -> Task<Message> {
+        self.ask_chooser(Message::Chosen, || {
+            portal::choose_file("Open a picture", CHOOSER_LIMIT)
+        })
+    }
+
+    /// Runs a file chooser, one at a time, and hands its answer to `then`.
+    fn ask_chooser(
+        &mut self,
+        then: fn(Result<Option<PathBuf>, String>) -> Message,
+        ask: impl FnOnce() -> Result<Option<PathBuf>, String> + Send + 'static,
+    ) -> Task<Message> {
         if std::mem::replace(&mut self.choosing, true) {
             return Task::none();
         }
@@ -663,14 +685,57 @@ impl App {
         // stay open for as long as the user likes.
         let (answer, answered) = cosmic::iced::futures::channel::oneshot::channel();
         std::thread::spawn(move || {
-            let _ = answer.send(portal::choose_file("Open a picture", CHOOSER_LIMIT));
+            let _ = answer.send(ask());
         });
         cosmic::task::future(async move {
             let result = answered
                 .await
                 .unwrap_or_else(|_| Err("the chooser's thread ended".to_owned()));
-            Message::Chosen(result)
+            then(result)
         })
+    }
+
+    /// Asks the system's chooser where to save.
+    fn save_as(&mut self) -> Task<Message> {
+        let Some(s) = &mut self.session else {
+            return Task::none();
+        };
+        s.finish_drag();
+        s.finish_text();
+        let Ok((target, _)) = s.save_target() else {
+            return Task::none();
+        };
+        let name = target
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        let folder = std::path::absolute(&target)
+            .ok()
+            .and_then(|p| p.parent().map(PathBuf::from))
+            .unwrap_or_default();
+        self.ask_chooser(Message::SaveChosen, move || {
+            portal::save_file("Save as", &name, &folder, CHOOSER_LIMIT)
+        })
+    }
+
+    fn save_chosen(&mut self, result: Result<Option<PathBuf>, String>) -> Task<Message> {
+        self.choosing = false;
+        match result {
+            Ok(Some(picked)) => {
+                match io::picked_target(&picked, |p| p.symlink_metadata().is_ok()) {
+                    Some((path, replace)) => {
+                        return self.start_save(Some(path), replace, Then::Copy);
+                    }
+                    None => self.banner(SaveError::BadName.to_string()),
+                }
+            }
+            Ok(None) => {}
+            Err(e) => {
+                eprintln!("{} file chooser: {e}", stamp());
+                self.banner(NO_CHOOSER);
+            }
+        }
+        Task::none()
     }
 
     fn chosen(&mut self, result: Result<Option<PathBuf>, String>) {
@@ -679,16 +744,13 @@ impl App {
             Ok(Some(path)) => {
                 if let Err(e) = start_editor(&path) {
                     eprintln!("{} another window did not start: {:?}", stamp(), e.kind());
-                    self.banner("Another window did not start. Try again.", true);
+                    self.banner("Another window did not start.");
                 }
             }
             Ok(None) => {}
             Err(e) => {
                 eprintln!("{} file chooser: {e}", stamp());
-                self.banner(
-                    "The file chooser did not open. Install xdg-desktop-portal-cosmic, or run cosmic-ext-astrograph edit FILE.",
-                    true,
-                );
+                self.banner(NO_CHOOSER);
             }
         }
     }
@@ -701,9 +763,17 @@ impl App {
     ) -> Task<Message> {
         let mods = mods_of(modifiers);
         self.mods = mods;
-        // Tab walks the buttons, in the window and in a dialog. Not while typing: the next Enter would press one.
+        // Tab stays among the buttons of the question while it is up.
+        if matches!(key, IcedKey::Named(Named::Tab))
+            && let Some(q) = &mut self.dialog
+        {
+            q.focus = (q.focus + if mods.shift { 2 } else { 1 }) % 3;
+            let id = [&CLOSE_DISCARD, &CLOSE_CANCEL, &CLOSE_SAVE][q.focus];
+            return cosmic::widget::button::focus((*id).clone());
+        }
+        // Tab walks the buttons of the window. Not while typing: the next Enter would press one.
         if matches!(key, IcedKey::Named(Named::Tab)) {
-            if self.dialog.is_none() && self.session.as_ref().is_some_and(|s| s.editing_text()) {
+            if self.session.as_ref().is_some_and(|s| s.editing_text()) {
                 return Task::none();
             }
             return if mods.shift {
@@ -716,7 +786,14 @@ impl App {
         if self.dialog.is_some() {
             if escape {
                 self.dialog = None;
+            } else if matches!(key, IcedKey::Named(Named::Enter)) {
+                // A focused button takes Enter itself; this is for when the focus is nowhere.
+                return cosmic::task::message(Message::CloseSave);
             }
+            return Task::none();
+        }
+        if escape && self.style_open {
+            self.style_open = false;
             return Task::none();
         }
         if escape && self.core.window.show_context {
@@ -807,6 +884,7 @@ impl Application for App {
             handle: None,
             mods: Mods::default(),
             banner: None,
+            toasts: Toasts::new(Message::CloseToast),
             dialog: None,
             saving: false,
             then: Then::Copy,
@@ -826,7 +904,12 @@ impl Application for App {
             gate: ExitGate::default(),
             trace: std::env::var_os("ASTROGRAPH_EDITOR_TRACE").is_some(),
         };
-        (app, Task::none())
+        let task = if app.session.is_none() {
+            cosmic::widget::button::focus(OPEN_ANOTHER.clone())
+        } else {
+            Task::none()
+        };
+        (app, task)
     }
 
     fn system_theme_update(
@@ -858,7 +941,7 @@ impl Application for App {
                 text,
                 ..
             }) => {
-                // Keys a text field took (the Save as path) are not ours.
+                // Keys a focused button took are not ours.
                 let taken = status == event::Status::Captured;
                 (!taken).then(|| Message::Key {
                     key,
@@ -943,23 +1026,12 @@ impl Application for App {
             Message::TextRead(number, result) => task = self.text_read(number, result),
             Message::TextHanded(result) => {
                 self.gate.hand_done();
-                self.text_handed(result);
+                task = self.text_handed(result);
             }
             Message::Save => task = self.cmd(Cmd::Save),
             Message::SaveAsOpen => task = self.cmd(Cmd::SaveAs),
-            Message::SaveAsText(t) => self.dialog = Some(Dialog::SaveAs(t)),
-            Message::SaveAsConfirm => {
-                if let Some(Dialog::SaveAs(path)) = self.dialog.take()
-                    && !path.trim().is_empty()
-                {
-                    task = self.start_save(Some(PathBuf::from(path.trim())), false, Then::Copy);
-                }
-            }
-            Message::ReplaceConfirm => {
-                if let Some(Dialog::Replace(path)) = self.dialog.take() {
-                    task = self.start_save(Some(path), true, Then::Copy);
-                }
-            }
+            Message::SaveChosen(result) => task = self.save_chosen(result),
+            Message::CloseToast(id) => self.toasts.remove(id),
             Message::Saved(Finished(slot)) => {
                 let done = slot.lock().ok().and_then(|mut s| s.take());
                 if let Some(done) = done {
@@ -987,7 +1059,7 @@ impl Application for App {
                     s.finish_text();
                 }
                 if self.session.as_ref().is_some_and(|s| s.dirty()) {
-                    self.dialog = Some(Dialog::Close);
+                    task = self.ask_to_close();
                 } else {
                     task = self.quit();
                 }
@@ -1012,10 +1084,7 @@ impl Application for App {
             Message::OpenUrl(url) => {
                 if let Err(e) = start("xdg-open", [url.as_str()]) {
                     eprintln!("{} xdg-open: {:?}", stamp(), e.kind());
-                    self.banner(
-                        format!("Could not open a browser. The address is {url}"),
-                        true,
-                    );
+                    self.banner(format!("Could not open a browser. The address is {url}"));
                 }
             }
             Message::Chosen(result) => self.chosen(result),
@@ -1031,9 +1100,9 @@ impl Application for App {
         if self.gate.ready() {
             self.end();
         }
-        self.drop_stale_reading();
+        let stale = self.drop_stale_reading();
         self.refresh();
-        task
+        Task::batch([task, stale])
     }
 
     fn dialog(&self) -> Option<Element<'_, Message>> {
@@ -1066,6 +1135,7 @@ fn handled_while_saving(message: &Message) -> bool {
             | Message::TextHanded(..)
             | Message::DismissBanner
             | Message::Chosen(_)
+            | Message::CloseToast(_)
             | Message::Surface(_)
             | Message::Input(Input::Resized(_))
     )

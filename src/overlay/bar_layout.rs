@@ -3,6 +3,7 @@
 
 use super::keys::HELP;
 use super::layout::IRect;
+use super::toolbar::KeysDone;
 use crate::geometry::Point;
 use crate::settings::{SaveTo, Timer};
 
@@ -41,11 +42,15 @@ pub enum Item {
     ShowMagnifier,
     CopyToClipboard,
     ShutterSound,
+    /// The switch for the shortcuts that open this program.
+    KeysSwitch,
     /// Opens the list of keys.
     Keys,
     SetUp,
     NotNow,
     Close,
+    /// Takes back the shortcuts that were just set.
+    Undo,
 }
 
 /// The switch for the sound of a picture being taken.
@@ -58,7 +63,7 @@ pub enum Offer {
     /// Asking whether to set up the keys.
     Ask,
     /// Showing what setting them up did.
-    Done(Vec<String>),
+    Done(KeysDone),
 }
 
 /// What a piece of text is for, which decides its size and color.
@@ -144,6 +149,8 @@ pub struct Inputs<'a> {
     pub keys_open: bool,
     /// The first-run line is reserved in the surface even when it is closed again, so the surface keeps its size.
     pub reserve_offer: bool,
+    /// What the keys switch says instead of its name.
+    pub keys_note: Option<&'a str>,
     pub folder_name: Option<&'a str>,
 }
 
@@ -211,25 +218,8 @@ pub fn timer_label(t: Timer) -> &'static str {
 pub const KEYS_BUTTON: &str = "Keys  ?";
 const HELP_LINE: i32 = 20;
 pub const OFFER_QUESTION: &str = "Use Super+Shift+S and Print Screen for this?";
-pub const OFFER_KEYS: &str = "Shift+Print Screen: desktop. Alt+Print Screen: window.";
-pub const OFFER_UNDO: &str = "Undo any time with: cosmic-ext-astrograph keys remove";
-pub const FOLDER_NOTE: &str =
-    "Other folder closes this screen to pick a folder. Press the key again afterward.";
-
-/// Breaks `text` into lines no wider than `max` by `width`, at spaces. A word wider than `max` gets a line.
-pub fn wrap(text: &str, max: i32, width: &dyn Fn(&str) -> i32) -> Vec<String> {
-    let mut lines: Vec<String> = Vec::new();
-    for word in text.split_whitespace() {
-        match lines.last_mut() {
-            Some(line) if width(&format!("{line} {word}")) <= max => {
-                line.push(' ');
-                line.push_str(word);
-            }
-            _ => lines.push(word.to_owned()),
-        }
-    }
-    lines
-}
+/// The name of the switch under Options.
+pub const KEYS_SWITCH: &str = "Super+Shift+S and Print Screen";
 
 /// Lays everything out. `width` is the logical width of body text; small text is measured with `small`.
 pub fn layout(
@@ -285,12 +275,14 @@ pub fn layout(
         IRect::new(segments.right() + m.gap, segments.y, options_w, segments.h),
     ));
 
-    // The first-run line sits right above the bar.
-    let offer_h = if m.item_h < 32 { 112 } else { 124 };
-    let offer_w = up4((width(OFFER_QUESTION)
-        .max(small(OFFER_UNDO))
-        .max(small(OFFER_KEYS))
-        + 2 * m.panel_pad)
+    // The first-run line sits right above the bar: a line of text over its buttons, the same height before and
+    // after the answer.
+    let offer_h = up4(2 * m.panel_pad + 20 + m.stack_gap + m.item_h);
+    let answer = match input.offer {
+        Offer::Done(done) => done.text.as_str(),
+        _ => "",
+    };
+    let offer_w = up4((width(OFFER_QUESTION).max(width(answer)) + 2 * m.panel_pad)
         .max(total_w)
         .min(max_w));
     let offer_rect = IRect::new(
@@ -304,53 +296,47 @@ pub fn layout(
     let mut offer_labels = Vec::new();
     if show_offer {
         let inner_w = offer_rect.w - 2 * m.panel_pad;
-        let lines: Vec<(String, TextKind)> = match input.offer {
-            Offer::Ask => vec![
-                (OFFER_QUESTION.to_owned(), TextKind::Body),
-                (OFFER_KEYS.to_owned(), TextKind::Muted),
-                (OFFER_UNDO.to_owned(), TextKind::Muted),
-            ],
-            Offer::Done(lines) => lines
-                .iter()
-                .take(3)
-                .flat_map(|l| wrap(l, inner_w, width))
-                .map(|l| (l, TextKind::Body))
-                .take(3)
-                .collect(),
+        let text = match input.offer {
+            Offer::Done(done) => done.text.clone(),
+            _ => OFFER_QUESTION.to_owned(),
+        };
+        offer_labels.push(Label {
+            text,
+            rect: IRect::new(
+                offer_rect.x + m.panel_pad,
+                offer_rect.y + m.panel_pad,
+                inner_w,
+                20,
+            ),
+            kind: TextKind::Body,
+        });
+        // The buttons, from the right edge.
+        let buttons: Vec<(Item, &str)> = match input.offer {
+            Offer::Ask => vec![(Item::SetUp, "Set up"), (Item::NotNow, "Not now")],
+            Offer::Done(done) => {
+                let mut b = Vec::new();
+                if done.failed {
+                    b.push((Item::Close, "OK"));
+                }
+                if done.undo {
+                    b.push((Item::Undo, "Undo"));
+                }
+                b
+            }
             Offer::None => Vec::new(),
         };
-        let mut y = offer_rect.y + m.panel_pad;
-        for (text, kind) in lines {
-            offer_labels.push(Label {
-                text,
-                rect: IRect::new(offer_rect.x + m.panel_pad, y, inner_w, 20),
-                kind,
-            });
-            y += 20;
-        }
         let by = offer_rect.bottom() - m.panel_pad - m.item_h;
-        match input.offer {
-            Offer::Ask => {
-                let (a, b) = (
-                    up4(width("Not now") + 2 * m.x_pad),
-                    up4(width("Set up") + 2 * m.x_pad),
-                );
-                let right = offer_rect.right() - m.panel_pad;
-                offer_items.push((
-                    Item::NotNow,
-                    IRect::new(right - b - m.gap - a, by, a, m.item_h),
-                ));
-                offer_items.push((Item::SetUp, IRect::new(right - b, by, b, m.item_h)));
-            }
-            Offer::Done(_) => {
-                let w = up4(width("OK") + 2 * m.x_pad).max(64);
-                offer_items.push((
-                    Item::Close,
-                    IRect::new(offer_rect.right() - m.panel_pad - w, by, w, m.item_h),
-                ));
-            }
-            Offer::None => {}
+        let mut right = offer_rect.right() - m.panel_pad;
+        // A lone Undo stays clear of where Set up was, so a double click cannot take the keys back.
+        if matches!(input.offer, Offer::Done(done) if !done.failed) {
+            right -= up4(width("Set up") + 2 * m.x_pad).max(64) + m.gap;
         }
+        for (item, label) in buttons {
+            let w = up4(width(label) + 2 * m.x_pad).max(64);
+            offer_items.push((item, IRect::new(right - w, by, w, m.item_h)));
+            right -= w + m.gap;
+        }
+        offer_items.reverse();
     }
 
     // The options panel sits above the first-run line, or above the bar when there is none.
@@ -373,15 +359,14 @@ pub fn layout(
         "Show magnifier",
         "Copy to clipboard",
         SHUTTER_LABEL,
+        input.keys_note.unwrap_or(KEYS_SWITCH),
     ];
     let toggle_w = toggles.iter().map(|t| width(t)).max().unwrap_or(0);
     let panel_w = up4((2 * m.panel_pad + radio + m.gap + row_text_w.max(toggle_w))
         .max(280)
         .min(max_w.max(160)));
     let inner_w = panel_w - 2 * m.panel_pad;
-    let note_lines = wrap(FOLDER_NOTE, inner_w, small);
     let heading_h = 24;
-    let note_h = 16 * note_lines.len() as i32;
     let panel_h = m.panel_pad
         + heading_h
         + 4 * m.row_h
@@ -390,8 +375,6 @@ pub fn layout(
         + m.row_h
         + m.stack_gap
         + toggles.len() as i32 * m.row_h
-        + m.stack_gap
-        + note_h
         + m.panel_pad;
     // The list of keys: a heading and one line a key, in two columns.
     let help_key_w = HELP.iter().map(|(k, _)| small(k)).max().unwrap_or(0);
@@ -464,6 +447,7 @@ pub fn layout(
             Item::ShowMagnifier,
             Item::CopyToClipboard,
             Item::ShutterSound,
+            Item::KeysSwitch,
         ] {
             panel_items.push((item, IRect::new(px, y, inner_w, m.row_h)));
             y += m.row_h;
@@ -479,15 +463,6 @@ pub fn layout(
                 heading_h,
             ),
         ));
-        y += m.stack_gap;
-        for line in note_lines {
-            panel_labels.push(Label {
-                text: line,
-                rect: IRect::new(px, y, inner_w, 16),
-                kind: TextKind::Muted,
-            });
-            y += 16;
-        }
     }
     let sheet_rect = IRect::new(
         (bar.right() - sheet_w).clamp(0, (sw - sheet_w).max(0)) / 4 * 4,

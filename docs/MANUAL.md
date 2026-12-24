@@ -20,9 +20,10 @@ see the [README](../README.md).
 
 The first time the service starts, a notification asks whether to use Super+Shift+S and Print Screen. Click
 it: a selection opens with **Set up** and **Not now** above the toolbar. Closing the notification counts as Not
-now.
+now. After **Set up**, **Undo** takes the keys back. The switch **Super+Shift+S and Print Screen** under
+[Options](#options) does the same at any time.
 
-You can set the keys up at any time:
+From a terminal:
 
 ```sh
 cosmic-ext-astrograph keys install
@@ -75,6 +76,7 @@ Click **Options** or press O.
 - **Show magnifier**: show the magnifier in every selection.
 - **Copy to clipboard**: also copy each saved picture.
 - **Shutter sound**: play a camera sound when a picture is taken.
+- **Super+Shift+S and Print Screen**: whether these keys open Astrograph.
 
 **Keys** at the top of the panel, or `?`, lists the keys.
 
@@ -116,9 +118,9 @@ window of its own.
 - The **View** menu has the zoom commands, the list of keys, and About with the version and links.
 
 **Save** (Ctrl+S) writes the marks into the file and copies the result. A WebP or GIF file, or an animated or
-16-bit PNG, is saved as a new PNG beside the original. **Save as** (Ctrl+Shift+S) writes another file; the name ends in
-`.png`, `.jpg` or `.jpeg`. **Copy** (Ctrl+C) copies the result without saving. Closing with unsaved marks asks
-whether to Save, Discard or Cancel.
+16-bit PNG, is saved as a new PNG beside the original. **Save as** (Ctrl+Shift+S) opens the file chooser to write
+another file, PNG or JPEG. **Copy** (Ctrl+C) copies the result without saving. Closing with unsaved marks asks
+whether to Save, Discard or Cancel, and says which file Save writes.
 
 ## Hiding private details
 

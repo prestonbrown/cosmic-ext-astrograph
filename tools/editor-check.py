@@ -4,10 +4,12 @@ and compares the saved file's pixels with hand-written expectations.
 usage: editor-check.py EDITOR_BINARY WORKDIR SHOTDIR [scenario ...]
 Scenarios: marks (draw, select, move, delete, undo, redact, crop, save, reopen), close (the unsaved-marks prompt),
 narrow (600 px wide, light and dark), perf (pointer event to redraw on a 5120x2160 picture), text, scale,
-safety (save notes, Save as onto an existing file, the clipboard after Close with Save),
+safety (save notes, the clipboard after Close with Save),
 ocr (Copy text: whole picture, a dragged area, redactions never read, no Tesseract, closing mid-read),
 help (menus, the list of keys, About, a dialog answered by keys, a 360 wide window),
-menus (File, Save by pointer, Tab while typing, closing beside an open file chooser).
+menus (File, Save by pointer, Tab while typing, closing beside an open file chooser),
+dialogs (the close question by keys, Save as through the system chooser, toasts, drawers and the style popover,
+dark and light at 100 % and 125 %).
 """
 import importlib.util
 import os
@@ -17,11 +19,13 @@ import socket
 import struct
 import subprocess
 import sys
+import tempfile
 import time
 import zlib
 
 BIN, WORK, SHOTS = sys.argv[1], sys.argv[2], sys.argv[3]
-SCENARIOS = sys.argv[4:] or ["marks", "close", "narrow", "perf", "scale", "text", "safety", "ocr", "help", "menus"]
+SCENARIOS = sys.argv[4:] or ["marks", "close", "narrow", "perf", "scale", "text", "safety", "ocr", "help", "menus",
+                             "dialogs"]
 HERE = os.path.dirname(os.path.abspath(__file__))
 NAME = os.environ.get("VDESK_NAME", "astroedit")
 RUN = f"/run/user/{os.getuid()}/vdesk-{NAME}"
@@ -91,10 +95,13 @@ def read_png(path):
 
 
 class Rig:
-    def __init__(self, size, config=None):
+    def __init__(self, size, config=None, scale=1.0):
+        # `w` and `h` are logical, as pointer positions are; the output has `scale` times as many pixels.
         self.w, self.h = size
         sh("vdesk", "stop", check=False)
-        sh("vdesk", "start", f"{self.w}x{self.h}")
+        sh("vdesk", "start", f"{round(self.w * scale)}x{round(self.h * scale)}")
+        if scale != 1.0:
+            sh("vdesk", "sh", "swaymsg", "output", "HEADLESS-1", "scale", str(scale))
         wl = sh("vdesk", "sh", "sh", "-c", "echo $XDG_RUNTIME_DIR/$WAYLAND_DISPLAY").stdout.strip()
         assert wl != f"/run/user/{os.getuid()}/wayland-1", "refusing the live session"
         self.sock = os.path.join(WORK, "vinput.sock")
@@ -109,9 +116,17 @@ class Rig:
             time.sleep(0.1)
         self.config = config
         self.cursor = None
+        # A runtime folder of the editor's own, holding only the virtual desktop's Wayland socket: vdesk's own
+        # runtime folder is the live session's, with the sockets of the user's running programs.
+        self.runtime = tempfile.mkdtemp(prefix="astro-run-")
+        os.symlink(wl, os.path.join(self.runtime, os.path.basename(wl)))
+        self.home = os.path.join(WORK, "home")
+        for sub_ in ("Pictures", "data", "cache"):
+            os.makedirs(os.path.join(self.home, sub_), exist_ok=True)
 
     def stop(self):
         self.vinput.terminate()
+        shutil.rmtree(self.runtime, ignore_errors=True)
         # vdesk stop deletes its folder; the editor's log stays in the work folder for a failure to be read.
         if os.path.exists(f"{RUN}/run.log"):
             shutil.copy(f"{RUN}/run.log", os.path.join(WORK, "run.log"))
@@ -136,7 +151,8 @@ class Rig:
         dirs = f"{data}:{os.environ.get('XDG_DATA_DIRS') or '/usr/local/share:/usr/share'}"
         # vdesk shares the live XDG_RUNTIME_DIR: without its own socket path the editor would hand pictures to a
         # service running on the user's desktop. No service listens here, so copies stay in the virtual desktop.
-        env = ["env", f"XDG_CONFIG_HOME={cfg}", f"XDG_STATE_HOME={state}", f"XDG_DATA_DIRS={dirs}", f"ASTROGRAPH_SOCKET={NO_SERVICE}",
+        env = ["env", f"XDG_RUNTIME_DIR={self.runtime}", f"HOME={self.home}", f"XDG_DATA_HOME={self.home}/data",
+               f"XDG_CACHE_HOME={self.home}/cache", f"XDG_CONFIG_HOME={cfg}", f"XDG_STATE_HOME={state}", f"XDG_DATA_DIRS={dirs}", f"ASTROGRAPH_SOCKET={NO_SERVICE}",
                "ASTROGRAPH_EDITOR_TRACE=1"]
         if perf:
             env.append("ASTROGRAPH_EDITOR_PERF=1")
@@ -145,6 +161,10 @@ class Rig:
         out = sh("vdesk", "run", *env, binary or BIN, path).stdout
         self.pid = int(re.search(r"started pid (\d+)", out)[1])
         self.wait_log("opened|open failed")
+        with open(f"/proc/{self.pid}/environ", "rb") as f:
+            seen = dict(v.split("=", 1) for v in f.read().decode(errors="replace").split("\0") if "=" in v)
+        assert seen["XDG_RUNTIME_DIR"] == self.runtime and seen["HOME"] == self.home, "the editor's folders"
+        assert seen["DBUS_SESSION_BUS_ADDRESS"] != f"unix:path=/run/user/{os.getuid()}/bus", "the live bus"
         if not opens:
             time.sleep(0.5)
             return
@@ -566,10 +586,7 @@ def scenario_safety():
     os.makedirs(d)
     shutil.rmtree(os.path.join(WORK, "state"), ignore_errors=True)
     path = os.path.join(d, "a.png")
-    taken = os.path.join(d, "taken.png")
     sh("python3", "-I", os.path.join(HERE, "editor-fixture.py"), path, "1600", "900")
-    shutil.copy(path, taken)
-    taken_bytes = open(taken, "rb").read()
     rig = Rig((1200, 800))
     try:
         r = rig
@@ -582,13 +599,6 @@ def scenario_safety():
         sd = os.path.join(WORK, "state", "cosmic-ext-astrograph")
         check(os.path.exists(os.path.join(sd, "editor-notice-seen")), "the first-save marker is written")
         check(os.path.exists(os.path.join(sd, "editor-redaction-notice-seen")), "the redaction marker is written")
-        # Save as onto a file that exists: a prompt, and the file is not touched until it is answered.
-        r.send("chord ctrl+shift+s", settle=0.6)
-        r.send("move 600 408", "down", "up", "key end", *["key backspace"] * 5, "text taken", "key period", "text png", "key enter", settle=0.8)
-        r.shot("safety-replace.png")
-        check(open(taken, "rb").read() == taken_bytes, "Save as onto an existing file waits for an answer")
-        r.send("key esc", settle=0.4)
-        check(open(taken, "rb").read() == taken_bytes, "cancelling leaves the other file alone")
         r.close_editor()
 
         # Close with Save: a clipboard that still holds the opened picture is emptied.
@@ -882,9 +892,7 @@ def scenario_menus():
         check(pixel(r, "menus-file.png", in_menu) != plain, "the File menu opens")
         r.send("move 60 96", "down", "up", settle=2.0)
         check(open(path, "rb").read() != before, "File, Save saves")
-        # The banner covers this point after a save, in the color of the panel at the right.
-        _, _, ch, rows = read_png(r.shot("menus-after-save.png"))
-        check(px(rows, ch, *in_menu) == px(rows, ch, 1000, 600), "the menu is gone after Save")
+        check(pixel(r, "menus-after-save.png", in_menu) == plain, "the menu is gone after Save")
         r.close_editor()
 
         # Tab does nothing to a text being typed: the same keys with and without it give the same picture.
@@ -920,6 +928,98 @@ def scenario_menus():
         check(not r.running(), "closing the window ends the editor while the file chooser is open")
     finally:
         r.stop()
+
+
+def scenario_dialogs():
+    """Pictures of every dialog, toast and drawer, dark and light, at 100 % and 125 %, and the keys that answer them."""
+    print("== dialogs", flush=True)
+    d = os.path.join(WORK, "dialogs")
+    shutil.rmtree(d, ignore_errors=True)
+    os.makedirs(d)
+    path = os.path.join(d, "a.png")
+    pic = (1600, 900)
+    for scale in (1.0, 1.25):
+        for dark in (True, False):
+            tag = f"{'dark' if dark else 'light'}-{int(scale * 100)}"
+            shutil.rmtree(os.path.join(WORK, "state"), ignore_errors=True)
+            sh("python3", "-I", os.path.join(HERE, "editor-fixture.py"), path, "1600", "900")
+            before = open(path, "rb").read()
+            rig = Rig((960, 640), scale=scale)
+            try:
+                r = rig
+                sh("vdesk", "portal")
+                r.launch(path, dark=dark)
+                r.send("key r"); r.drag((100, 500), (300, 650), pic)
+                r.send("chord ctrl+q", settle=1.0)
+                r.shot(f"close-{tag}.png")
+                r.send("key esc", settle=0.5)
+                check(r.running() and open(path, "rb").read() == before, f"{tag}: Esc keeps the window and the file")
+                r.send("chord ctrl+q", settle=0.8)
+                r.send("key tab", settle=0.2)
+                r.shot(f"close-{tag}-tab.png")
+                r.send("key tab", "key tab", "key tab", settle=0.3)
+                r.send("key enter", settle=1.2)
+                check(not r.running() and open(path, "rb").read() == before, f"{tag}: Tab goes round the three buttons to Discard")
+                r.launch(path, dark=dark)
+                r.send("key r"); r.drag((100, 500), (300, 650), pic)
+                r.send("chord ctrl+q", settle=0.8)
+                r.send("key enter", settle=1.5)
+                check(not r.running() and open(path, "rb").read() != before, f"{tag}: Enter saves and closes")
+
+                # Save as: the system's chooser, and a toast. Cancel changes nothing.
+                sh("python3", "-I", os.path.join(HERE, "editor-fixture.py"), path, "1600", "900")
+                chosen = os.path.join(d, f"chosen-{tag}.png")
+                log = f"{RUN}/chooser.log"
+                sh("vdesk", "choose", "--cancel")
+                r.launch(path, dark=dark)
+                r.send("chord ctrl+shift+s", settle=1.5)
+                asked = open(log).read().splitlines()[-1] if os.path.exists(log) else ""
+                check('"SaveFile"' in asked and '"current_name": "a.png"' in asked and f'"current_folder": "{d}"' in asked,
+                      f"{tag}: Save as asks the system chooser, starting at the file")
+                check(not os.path.exists(chosen), f"{tag}: a canceled chooser writes nothing")
+                sh("vdesk", "choose", chosen)
+                r.send("chord ctrl+shift+s", settle=1.5)
+                r.shot(f"saved-toast-{tag}.png")
+                check(os.path.exists(chosen) and open(path, "rb").read() == before, f"{tag}: Save as writes the chosen file")
+                # A file the chooser answers with is replaced: it has asked already.
+                r.send("key r"); r.drag((100, 500), (300, 650), pic)
+                first = open(chosen, "rb").read()
+                r.send("chord ctrl+shift+s", settle=1.5)
+                check(open(chosen, "rb").read() != first, f"{tag}: the chosen existing file is replaced")
+                r.shot(f"after-replace-{tag}.png")
+                r.send("chord ctrl+c", settle=1.0)
+                r.shot(f"copied-toast-{tag}.png")
+                r.send("chord ctrl+shift+c", settle=4.0)
+                r.shot(f"text-toast-{tag}.png")
+                r.send("chord ctrl+shift+slash", settle=1.0)
+                r.shot(f"keys-{tag}.png")
+                r.send("key esc", settle=0.8)
+                r.send("move 130 22", "down", "up", settle=0.8)
+                r.shot(f"view-menu-{tag}.png")
+                r.send("move 150 202", "down", "up", settle=1.0)
+                r.shot(f"about-{tag}.png")
+                r.send("key esc", settle=0.5)
+                r.close_editor()
+                r.launch(os.path.join(d, "none.png"), dark=dark, opens=False)
+                r.shot(f"cannot-open-{tag}.png")
+                r.close_editor()
+            finally:
+                rig.stop()
+        for dark in (True, False):
+            tag = f"{'dark' if dark else 'light'}-{int(scale * 100)}"
+            rig = Rig((600, 700), scale=scale)
+            try:
+                sh("python3", "-I", os.path.join(HERE, "editor-fixture.py"), path, "1600", "900")
+                rig.launch(path, dark=dark)
+                rig.send("key r", settle=0.3)
+                rig.shot(f"narrow-{tag}.png")
+                rig.send(f"move {600 - 150} 60", "down", "up", settle=0.8)
+                rig.shot(f"style-{tag}.png")
+                rig.send("key esc", settle=0.8)
+                rig.shot(f"style-closed-{tag}.png")
+                rig.close_editor()
+            finally:
+                rig.stop()
 
 
 def scenario_readme():

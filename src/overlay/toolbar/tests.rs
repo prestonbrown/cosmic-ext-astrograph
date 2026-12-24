@@ -1,5 +1,5 @@
 use super::*;
-use crate::overlay::bar_layout::{Offer, wrap};
+use crate::overlay::bar_layout::Offer;
 use crate::overlay::layout::IRect;
 
 /// Eight pixels a character for body text and six for small text, so every size below is worked out by hand.
@@ -144,7 +144,7 @@ fn the_panel_and_the_first_run_line_stack_above_the_bar_inside_the_screen() {
 
 #[test]
 fn on_a_screen_too_short_for_both_the_first_run_line_steps_aside_while_the_panel_is_open() {
-    // 636 high: the bar is at 532, the line at 400..524, so a 524 high panel does not fit above the line.
+    // 636 high: the bar is at 532, the line at 440..524, so a 520 high panel does not fit above the line.
     let mut t = bar_on((1000, 636), true);
     assert!(t.layout().offer.is_some());
     t.key(Nav::Options);
@@ -452,7 +452,7 @@ fn tab_inside_the_options_visits_every_row_and_wraps() {
     t.key(Nav::Options);
     t.relayout((1000, 700), &body, &small);
     let mut seen = vec![t.focus().unwrap()];
-    for _ in 0..14 {
+    for _ in 0..15 {
         t.key(Nav::Tab);
         seen.push(t.focus().unwrap());
     }
@@ -472,6 +472,7 @@ fn tab_inside_the_options_visits_every_row_and_wraps() {
             Item::ShowMagnifier,
             Item::CopyToClipboard,
             Item::ShutterSound,
+            Item::KeysSwitch,
             Item::Keys,
             Item::Save(Dest::Screenshots),
         ]
@@ -536,8 +537,10 @@ fn the_first_run_line_offers_two_buttons_and_not_now_is_final() {
     assert_eq!(*t.offer(), Offer::Ask);
     let l = t.layout();
     assert!(l.rect_of(Item::SetUp).is_some() && l.rect_of(Item::NotNow).is_some());
-    // The offer box is 124 high, directly above the bar with an 8 gap.
-    assert_eq!(l.offer.unwrap().h, 124);
+    // The offer box is 84 high (12 + a 20 line + 8 + 32 of buttons + 12), directly above the bar with an 8 gap.
+    assert_eq!(l.offer.unwrap().h, 84);
+    let texts: Vec<&str> = l.labels.iter().map(|l| l.text.as_str()).collect();
+    assert_eq!(texts, vec!["Use Super+Shift+S and Print Screen for this?"]);
     assert_eq!(l.offer.unwrap().bottom(), l.bar.y - 8);
     assert_eq!(click(&mut t, Item::NotNow), vec![Effect::DismissOffer]);
     assert_eq!(*t.offer(), Offer::None);
@@ -546,20 +549,91 @@ fn the_first_run_line_offers_two_buttons_and_not_now_is_final() {
     assert!(t.layout().offer.is_none());
 }
 
+fn done(text: &str, undo: bool, failed: bool) -> KeysDone {
+    KeysDone {
+        text: text.into(),
+        set: undo,
+        undo,
+        failed,
+    }
+}
+
+fn texts(t: &Toolbar) -> Vec<&str> {
+    t.layout().labels.iter().map(|l| l.text.as_str()).collect()
+}
+
 #[test]
-fn set_up_asks_the_host_and_then_shows_its_answer_with_one_button_to_close_it() {
+fn set_up_shows_keys_set_with_undo_clear_of_where_set_up_was() {
     let mut t = bar_on((1000, 700), true);
+    let set_up = t.layout().rect_of(Item::SetUp).unwrap();
+    let box_before = t.layout().offer.unwrap();
     assert_eq!(click(&mut t, Item::SetUp), vec![Effect::InstallKeys]);
-    t.offer_result(vec![
-        "Super+Shift+S: bound".into(),
-        "Print Screen: taken".into(),
-    ]);
+    t.keys_done(done("Keys set", true, false));
     t.relayout((1000, 700), &body, &small);
-    assert!(matches!(t.offer(), Offer::Done(l) if l.len() == 2));
-    assert!(t.layout().rect_of(Item::SetUp).is_none());
-    let texts: Vec<&str> = t.layout().labels.iter().map(|l| l.text.as_str()).collect();
-    assert_eq!(texts, vec!["Super+Shift+S: bound", "Print Screen: taken"]);
+    assert_eq!(texts(&t), vec!["Keys set"]);
+    assert_eq!(t.layout().offer, Some(box_before), "nothing moves");
+    let undo = t.layout().rect_of(Item::Undo).expect("Undo");
+    assert!(undo.right() <= set_up.x, "{undo:?} is under {set_up:?}");
+    assert!(t.layout().rect_of(Item::Close).is_none());
+    assert_eq!(click(&mut t, Item::Undo), vec![Effect::RemoveKeys]);
+    assert_eq!(*t.offer(), Offer::None);
+}
+
+#[test]
+fn a_line_that_says_keys_set_goes_by_itself_but_not_from_under_the_pointer() {
+    let mut t = bar_on((1000, 700), true);
+    click(&mut t, Item::SetUp);
+    t.keys_done(done("Keys set", true, false));
+    t.relayout((1000, 700), &body, &small);
+    assert!(t.line_expires());
+    let at = center(&t, Item::Undo);
+    t.pointer(Some(at));
+    assert!(!t.expire_line(), "the pointer is on Undo");
+    t.pointer(None);
+    assert!(t.expire_line());
+    assert_eq!(*t.offer(), Offer::None);
+}
+
+#[test]
+fn a_taken_key_stays_on_the_line_until_ok() {
+    let mut t = bar_on((1000, 700), true);
+    click(&mut t, Item::SetUp);
+    t.keys_done(done("Shift+Print is taken", false, true));
+    t.relayout((1000, 700), &body, &small);
+    assert_eq!(texts(&t), vec!["Shift+Print is taken"]);
+    assert!(!t.line_expires());
+    assert!(!t.expire_line());
+    assert!(t.layout().rect_of(Item::Undo).is_none());
     assert!(click(&mut t, Item::Close).is_empty());
+    assert_eq!(*t.offer(), Offer::None);
+}
+
+#[test]
+fn the_keys_switch_binds_and_gives_back_and_shows_a_failure_on_itself() {
+    let mut t = bar_on((1000, 700), false);
+    click(&mut t, Item::Options);
+    t.relayout((1000, 700), &body, &small);
+    assert_eq!(t.keys_note(), "Super+Shift+S and Print Screen");
+    assert_eq!(click(&mut t, Item::KeysSwitch), vec![Effect::InstallKeys]);
+    t.keys_done(done("Keys set", true, false));
+    t.relayout((1000, 700), &body, &small);
+    assert!(t.keys_set);
+    assert_eq!(t.layout().offer, None, "the switch is the answer");
+    assert_eq!(t.keys_note(), "Super+Shift+S and Print Screen");
+    assert_eq!(click(&mut t, Item::KeysSwitch), vec![Effect::RemoveKeys]);
+    t.keys_done(done("Could not remove the keys", false, true));
+    t.relayout((1000, 700), &body, &small);
+    assert_eq!(t.keys_note(), "Could not remove the keys");
+    assert_eq!(t.layout().offer, None);
+}
+
+#[test]
+fn the_switch_answers_the_first_run_question_without_adding_a_line() {
+    let mut t = bar_on((1000, 800), true);
+    click(&mut t, Item::Options);
+    t.relayout((1000, 800), &body, &small);
+    click(&mut t, Item::KeysSwitch);
+    t.keys_done(done("Keys set", true, false));
     assert_eq!(*t.offer(), Offer::None);
 }
 
@@ -604,15 +678,6 @@ fn the_mode_follows_the_selection() {
     assert!(!t.set_mode(Mode::Window));
     t.key(Nav::Focus);
     assert_eq!(t.focus(), Some(Item::Window));
-}
-
-#[test]
-fn text_wraps_at_spaces_and_a_long_word_keeps_its_own_line() {
-    let w = |s: &str| 10 * s.chars().count() as i32;
-    assert_eq!(wrap("aa bb cc dd", 50, &w), vec!["aa bb", "cc dd"]);
-    assert_eq!(wrap("aa bb cc dd", 80, &w), vec!["aa bb cc", "dd"]);
-    assert_eq!(wrap("abcdefghij kl", 50, &w), vec!["abcdefghij", "kl"]);
-    assert!(wrap("", 50, &w).is_empty());
 }
 
 #[test]

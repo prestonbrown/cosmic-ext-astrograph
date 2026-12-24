@@ -112,10 +112,11 @@ the panel is modal, and Esc closes it before the next Esc cancels. Without the f
 arrows, Enter and Space keep their selection meaning (Tab still picks the window behind in window mode).
 
 **Remember last selection** matches the screen by name and logical size. A screen that is gone or
-changed size shows no region. **Other folder** ends the selection and opens the folder chooser; press
-the key again afterward. **First run**: until answered, a notification when the service starts (its click opens a selection, since COSMIC draws no
-buttons on it) and a line in the toolbar area when a selection opens offer to set up Super+Shift+S and Print
-Screen. Both share `keys_offer_answered`, so the offer is made once; "Not now" never asks again, and `keys remove` undoes it.
+changed size shows no region. **Other folder** ends the selection and opens the folder chooser. A switch in
+Options sets the keys up or gives them back. **First run**: until answered, a notification when the service starts (its click opens a selection, since COSMIC draws no
+buttons on it) and a line in the toolbar area when a selection opens ask whether to use Super+Shift+S and Print
+Screen. Both share `keys_offer_answered`, so the offer is made once; "Not now" never asks again. After "Set up" the line
+says "Keys set" with Undo and goes by itself; a taken key stays named until OK.
 
 With a timer the frozen picture is dropped, the countdown shows on the live screen, and the
 capture happens at zero. The shortcut again, or `cancel`, stops it. Esc does not: the countdown
@@ -184,7 +185,8 @@ An ordinary window: picture in the middle, tools along the top, style on the rig
 | Copy text | G | Drag an area to copy its text. The toolbar's Copy text button and Ctrl + Shift + C read the whole picture |
 
 Ctrl + Z / Ctrl + Shift + Z undo and redo, Ctrl + C copies the result, Ctrl + S saves,
-Ctrl + Shift + S saves as. Closing with unsaved marks asks once: Save, Discard, Cancel.
+Ctrl + Shift + S saves as, through the system's file chooser. Closing with unsaved marks asks once, naming the file
+Save writes: Discard, Cancel, Save. The keyboard starts on Save. Results show as toasts; only failures stay.
 
 **Redact** offers solid (default) and blocks. Blurred or pixelated text can be worked out from
 its averages, so "blocks" draws a mosaic of random grays and uses nothing from underneath. Saving

@@ -54,7 +54,7 @@ pub fn about() -> About {
         .license(env!("CARGO_PKG_LICENSE"))
         .license_url("https://spdx.org/licenses/GPL-3.0-or-later")
         .links([
-            ("Repository", REPOSITORY),
+            ("Source code", REPOSITORY),
             ("Support", concat!(env!("CARGO_PKG_REPOSITORY"), "/issues")),
         ])
 }

@@ -148,7 +148,7 @@ impl Painter<'_> {
             };
             let is_button = matches!(
                 item,
-                Item::Options | Item::Keys | Item::SetUp | Item::NotNow | Item::Close
+                Item::Options | Item::Keys | Item::SetUp | Item::NotNow | Item::Close | Item::Undo
             );
             let state = if tb.pressed() == Some(*item) {
                 Some(pressed)
@@ -200,6 +200,8 @@ impl Painter<'_> {
                 Item::SetUp => self.put_text(c, "Set up", fr, None, BODY_PX, ink),
                 Item::NotNow => self.put_text(c, "Not now", fr, None, BODY_PX, ink),
                 Item::Close => self.put_text(c, "OK", fr, None, BODY_PX, ink),
+                Item::Undo => self.put_text(c, "Undo", fr, None, BODY_PX, ink),
+                Item::KeysSwitch => self.row(c, fr, tb.keys_note(), tb.keys_set, false, icons, tb),
                 Item::CopyToClipboard => self.row(
                     c,
                     fr,

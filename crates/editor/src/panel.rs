@@ -9,7 +9,7 @@ use cosmic_ext_astrograph::editor::keys::{Cmd, Tool};
 use cosmic_ext_astrograph::editor::marks::{RedactStyle, Shape};
 use cosmic_ext_astrograph::editor::session::Session;
 
-use crate::app::{App, Dialog, Message};
+use crate::app::{App, CLOSE_CANCEL, CLOSE_DISCARD, CLOSE_SAVE, Message, OPEN_ANOTHER};
 use crate::icons;
 
 const SWATCHES: [[u8; 3]; 8] = [
@@ -162,14 +162,9 @@ fn style_controls(s: &Session) -> Element<'_, Message> {
                 .push(pick("Solid", RedactStyle::Solid))
                 .push(pick("Blocks", RedactStyle::Blocks)),
         );
-        if s.style.redact == RedactStyle::Blocks {
-            col = col.push(widget::text::caption(
-                "Blocks are random grays. Nothing underneath is used.",
-            ));
-        }
     }
     if !(rel.color || rel.thickness || rel.text_size || rel.redact) {
-        col = col.push(widget::text::caption("Pick a tool, or select a mark."));
+        col = col.push(widget::text::caption("No style to set"));
     }
     col.into()
 }
@@ -206,6 +201,9 @@ fn toolbar<'a>(app: &'a App, s: &'a Session) -> Element<'a, Message> {
         )
     });
     row = row.push(widget::Space::new().width(Length::Fill));
+    if app.reading_text() && !app.narrow {
+        row = row.push(widget::text::caption("Reading text…"));
+    }
     if app.narrow {
         let button = widget::button::text("Style").on_press(Message::ToggleStyle);
         let base: Element<'_, Message> = button.into();
@@ -270,23 +268,17 @@ fn toolbar<'a>(app: &'a App, s: &'a Session) -> Element<'a, Message> {
 }
 
 fn banner(app: &App) -> Option<Element<'_, Message>> {
-    let b = app.banner.as_ref()?;
-    let text = widget::text::body(b.text.clone()).width(Length::Fill);
+    let text = widget::text::body(app.banner.clone()?).width(Length::Fill);
     let row = widget::row::with_capacity(8)
         .spacing(8)
         .align_y(Alignment::Center)
         .push(text)
         .push(widget::button::text("Dismiss").on_press(Message::DismissBanner));
-    let class = if b.error {
-        theme::Container::Card
-    } else {
-        theme::Container::Secondary
-    };
     Some(
         widget::container(row)
             .padding([6, 12])
             .width(Length::Fill)
-            .class(class)
+            .class(theme::Container::Card)
             .into(),
     )
 }
@@ -302,13 +294,14 @@ pub fn content(app: &App) -> Element<'_, Message> {
             .push(widget::text::body(msg))
             .push(
                 widget::button::suggested("Open another picture…")
+                    .id(OPEN_ANOTHER.clone())
                     .on_press(Message::Run(Cmd::Open)),
             )
             .push(widget::button::standard("Close").on_press(Message::CloseDiscard));
         if let Some(b) = banner(app) {
             col = col.push(b);
         }
-        return widget::container(col).center(Length::Fill).into();
+        return widget::toaster(&app.toasts, widget::container(col).center(Length::Fill));
     };
     let mut col = widget::column::with_capacity(8).push(toolbar(app, s));
     if let Some(b) = banner(app) {
@@ -322,60 +315,30 @@ pub fn content(app: &App) -> Element<'_, Message> {
                 .height(Length::Fill),
         );
     }
-    col.push(body.height(Length::Fill)).into()
+    widget::toaster(&app.toasts, col.push(body.height(Length::Fill)))
 }
 
 pub fn dialog(app: &App) -> Option<Element<'_, Message>> {
-    match app.dialog.as_ref()? {
-        Dialog::Close => Some(
-            widget::dialog()
-                .title("Save your changes?")
-                .body(
-                    "The picture has marks that are not saved yet. Saving puts them into the file.",
-                )
-                .primary_action(widget::button::suggested("Save").on_press(Message::CloseSave))
-                .secondary_action(
-                    widget::button::standard("Cancel").on_press(Message::DialogCancel),
-                )
-                .tertiary_action(
-                    widget::button::destructive("Discard").on_press(Message::CloseDiscard),
-                )
-                .into(),
-        ),
-        Dialog::Replace(path) => {
-            let name = path
-                .file_name()
-                .map(|n| n.to_string_lossy().into_owned())
-                .unwrap_or_default();
-            Some(
-                widget::dialog()
-                    .title("Replace this file?")
-                    .body(format!(
-                        "{name} already exists. Replacing it cannot be undone."
-                    ))
-                    .primary_action(
-                        widget::button::destructive("Replace").on_press(Message::ReplaceConfirm),
-                    )
-                    .secondary_action(
-                        widget::button::standard("Cancel").on_press(Message::DialogCancel),
-                    )
-                    .into(),
+    let question = app.dialog.as_ref()?;
+    Some(
+        widget::dialog()
+            .title("Save your changes?")
+            .body(question.body.clone())
+            .primary_action(
+                widget::button::suggested("Save")
+                    .id(CLOSE_SAVE.clone())
+                    .on_press(Message::CloseSave),
             )
-        }
-        Dialog::SaveAs(path) => Some(
-            widget::dialog()
-                .title("Save as")
-                .body("Where to save the picture. The name decides the format: .png or .jpg.")
-                .control(
-                    widget::text_input("File name", path.clone())
-                        .on_input(Message::SaveAsText)
-                        .on_submit(|_| Message::SaveAsConfirm),
-                )
-                .primary_action(widget::button::suggested("Save").on_press(Message::SaveAsConfirm))
-                .secondary_action(
-                    widget::button::standard("Cancel").on_press(Message::DialogCancel),
-                )
-                .into(),
-        ),
-    }
+            .secondary_action(
+                widget::button::standard("Cancel")
+                    .id(CLOSE_CANCEL.clone())
+                    .on_press(Message::DialogCancel),
+            )
+            .tertiary_action(
+                widget::button::standard("Discard")
+                    .id(CLOSE_DISCARD.clone())
+                    .on_press(Message::CloseDiscard),
+            )
+            .into(),
+    )
 }

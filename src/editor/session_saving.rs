@@ -240,6 +240,17 @@ impl Session {
         to.symlink_metadata().is_ok() && !io::same_file(to, &self.path)
     }
 
+    /// The file a plain Save writes, and whether that is a new file beside the opened one rather than over it: a
+    /// picture of a format that is not written back goes to a new PNG.
+    pub fn save_target(&self) -> Result<(PathBuf, bool), SaveError> {
+        if self.pic.format != Format::Other {
+            return Ok((self.path.clone(), false));
+        }
+        io::unused_png_name(&self.path, |p| p.symlink_metadata().is_ok())
+            .map(|p| (p, true))
+            .ok_or_else(|| SaveError::Other("no free file name beside the original".into()))
+    }
+
     /// Prepares a save over the file this came from, or to `to`, to run with [`SaveJob::run`] and hand back to
     /// [`Session::finish_save`]. A picture of a format that is not written back goes to a new PNG beside it. `to`
     /// must be a new name unless it is the opened file, or `replace_other` says a different file may be replaced.
@@ -265,18 +276,14 @@ impl Session {
                     (p, format, Write::New)
                 }
             }
-            None if self.pic.format == Format::Other => (
-                io::unused_png_name(&self.path, |p| p.symlink_metadata().is_ok()).ok_or_else(
-                    || SaveError::Other("no free file name beside the original".into()),
-                )?,
-                Format::Png,
-                Write::New,
-            ),
-            None => (
-                self.path.clone(),
-                self.pic.format,
-                Write::InPlace { stamp: self.stamp },
-            ),
+            None => match self.save_target()? {
+                (target, true) => (target, Format::Png, Write::New),
+                (target, false) => (
+                    target,
+                    self.pic.format,
+                    Write::InPlace { stamp: self.stamp },
+                ),
+            },
         };
         Ok(SaveJob {
             render: self.render_job(),

@@ -228,6 +228,19 @@ pub fn unused_png_name(path: &Path, taken: impl Fn(&Path) -> bool) -> Option<Pat
         .find(|p| !taken(p))
 }
 
+/// Where "Save as" writes when the chooser answered `picked`, and whether a file there may be replaced. The chooser
+/// has asked about replacing the very name it answered with. A name that says no format gets `.png` added, and then
+/// nothing that exists is replaced, since the chooser was not asked about that name.
+pub fn picked_target(picked: &Path, taken: impl Fn(&Path) -> bool) -> Option<(PathBuf, bool)> {
+    if format_for_name(picked).is_some() {
+        return Some((picked.to_path_buf(), true));
+    }
+    let mut name = picked.file_name()?.to_os_string();
+    // `unused_png_name` drops one extension; this one is there to be dropped.
+    name.push(".new");
+    unused_png_name(&picked.with_file_name(name), taken).map(|p| (p, false))
+}
+
 /// Whether two paths name the same file, following links. Paths that do not exist are equal only if identical.
 pub fn same_file(a: &Path, b: &Path) -> bool {
     match (std::fs::canonicalize(a), std::fs::canonicalize(b)) {
@@ -338,6 +351,24 @@ fn map_write_error(e: &io::Error, must_exist: bool) -> SaveError {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_picked_picture_name_is_kept_and_another_gets_png_without_replacing() {
+        let none = |_: &Path| false;
+        assert_eq!(
+            picked_target(Path::new("/p/a.JPG"), none),
+            Some((PathBuf::from("/p/a.JPG"), true))
+        );
+        assert_eq!(
+            picked_target(Path::new("/p/notes"), none),
+            Some((PathBuf::from("/p/notes.png"), false))
+        );
+        assert_eq!(
+            picked_target(Path::new("/p/report.v2"), |p| p
+                == Path::new("/p/report.v2.png")),
+            Some((PathBuf::from("/p/report.v2 (2).png"), false))
+        );
+    }
     use std::fs;
 
     fn rgb(w: u32, h: u32, format: Format) -> Picture {

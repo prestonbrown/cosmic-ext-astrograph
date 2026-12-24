@@ -55,6 +55,7 @@ pub use error::Error;
 pub use layout::IRect;
 pub use selector::{OverlaySelector, Timing, keys_answer};
 pub use state::Timings;
+pub use toolbar::KeysDone;
 pub use toolbar::Options;
 
 use crate::capture::{self, Capturer, WindowId, WindowInfo};
@@ -121,6 +122,9 @@ impl Remembered {
     }
 }
 
+/// How long the line that says the keys are set stays up.
+const LINE_SHOWN: Duration = Duration::from_secs(8);
+
 /// What to select.
 #[derive(Clone, Debug)]
 pub struct Request {
@@ -134,6 +138,8 @@ pub struct Request {
     pub options: Options,
     /// Show the first-run line that offers to set up the keys.
     pub offer_keys: bool,
+    /// Whether the shortcuts already open this program.
+    pub keys_set: bool,
 }
 
 impl Default for Options {
@@ -159,6 +165,7 @@ impl Default for Request {
             remembered: None,
             options: Options::default(),
             offer_keys: false,
+            keys_set: false,
         }
     }
 }
@@ -168,8 +175,10 @@ impl Default for Request {
 pub enum Action {
     /// An option changed; keep it.
     Options(Options),
-    /// Set up the keys; the answer is the lines to show.
+    /// Set up the keys; the answer is what came of it.
     InstallKeys,
+    /// Give the keys back.
+    RemoveKeys,
     /// The user declined the offer.
     DismissOffer,
 }
@@ -178,8 +187,8 @@ pub enum Action {
 pub trait Host {
     /// Something on show changed.
     fn update(&mut self, _: &Update) {}
-    /// The toolbar wants something done. `InstallKeys` returns the text to show; the rest return nothing.
-    fn act(&mut self, _: Action) -> Option<Vec<String>> {
+    /// The toolbar wants something done. The key actions answer with what came of them; the rest return nothing.
+    fn act(&mut self, _: Action) -> Option<KeysDone> {
         None
     }
 }
@@ -343,6 +352,8 @@ struct Bar {
     screen: usize,
     /// It must be drawn again.
     dirty: bool,
+    /// When the line that says the keys are set goes away.
+    line_until: Option<Instant>,
 }
 
 /// Acts on what the toolbar asked for.
@@ -372,10 +383,22 @@ fn apply_effects(
             }
             Effect::ChooseFolder => *choose_folder = true,
             Effect::InstallKeys => {
-                let lines = host
-                    .act(Action::InstallKeys)
-                    .unwrap_or_else(|| vec!["Could not set up the keys.".to_owned()]);
-                bar.toolbar.offer_result(lines);
+                let done = host.act(Action::InstallKeys).unwrap_or_else(|| KeysDone {
+                    text: "Could not set up the keys".to_owned(),
+                    failed: true,
+                    ..KeysDone::default()
+                });
+                bar.toolbar.keys_done(done);
+                bar.line_until = bar
+                    .toolbar
+                    .line_expires()
+                    .then(|| Instant::now() + LINE_SHOWN);
+            }
+            Effect::RemoveKeys => {
+                if let Some(done) = host.act(Action::RemoveKeys) {
+                    bar.toolbar.keys_done(done);
+                }
+                bar.line_until = None;
             }
             Effect::DismissOffer => {
                 host.act(Action::DismissOffer);
@@ -716,7 +739,9 @@ impl Overlay {
             pos: Point::default(),
             screen: view.pointer_screen,
             dirty: true,
+            line_until: None,
         };
+        bar.toolbar.keys_set = request.keys_set;
         let mut choose_folder = false;
         self.sync_bar(session, &mut bar);
 
@@ -896,6 +921,15 @@ impl Overlay {
                 return Ok(ended(reason, seen.into_all(), failed));
             }
 
+            // With the pointer or the keyboard on it, the line stays and is looked at again a second later.
+            if bar.line_until.is_some_and(|at| Instant::now() >= at) {
+                if bar.toolbar.expire_line() {
+                    bar.dirty = true;
+                    bar.line_until = None;
+                } else {
+                    bar.line_until = Some(Instant::now() + Duration::from_secs(1));
+                }
+            }
             let now_view = selection.view();
             bar.dirty |= bar.toolbar.set_hidden(now_view.dragging);
             bar.dirty |= bar.toolbar.set_mode(now_view.mode);

@@ -2,7 +2,8 @@
 //! cannot open above our selection screen, so the overlay closes the selection first.
 
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::os::unix::ffi::OsStrExt;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 use zbus::blocking::{Connection, Proxy};
 use zbus::zvariant::{OwnedObjectPath, OwnedValue, Value};
@@ -12,19 +13,75 @@ const PATH: &str = "/org/freedesktop/portal/desktop";
 
 /// Asks the user for a folder and gives up after `limit`. `Ok(None)` when they cancel.
 pub fn choose_folder(title: &str, limit: Duration) -> Result<Option<PathBuf>, String> {
-    choose(title, true, limit)
+    choose(title, Ask::Folder, limit)
 }
 
 /// Asks the user for a file, like [`choose_folder`].
 pub fn choose_file(title: &str, limit: Duration) -> Result<Option<PathBuf>, String> {
-    choose(title, false, limit)
+    choose(title, Ask::File, limit)
 }
 
-fn choose(title: &str, directory: bool, limit: Duration) -> Result<Option<PathBuf>, String> {
+/// Asks the user where to save a picture, starting at `name` in `folder`. The chooser itself asks before it
+/// answers with a file that exists. `Ok(None)` when they cancel.
+pub fn save_file(
+    title: &str,
+    name: &str,
+    folder: &Path,
+    limit: Duration,
+) -> Result<Option<PathBuf>, String> {
+    let ask = Ask::Save {
+        name: name.to_owned(),
+        folder: folder.to_path_buf(),
+    };
+    choose(title, ask, limit)
+}
+
+/// What the chooser is asked for.
+enum Ask {
+    Folder,
+    File,
+    Save { name: String, folder: PathBuf },
+}
+
+impl Ask {
+    /// The portal's method, and the options that go with it.
+    fn request(&self) -> (&'static str, HashMap<&'static str, Value<'static>>) {
+        let mut options: HashMap<&str, Value> = HashMap::new();
+        let method = match self {
+            Ask::Folder | Ask::File => {
+                options.insert("directory", Value::from(matches!(self, Ask::Folder)));
+                "OpenFile"
+            }
+            Ask::Save { name, folder } => {
+                options.insert("current_name", Value::from(name.clone()));
+                // The portal takes the folder as bytes that end with a zero.
+                let mut bytes = folder.as_os_str().as_bytes().to_vec();
+                bytes.push(0);
+                options.insert("current_folder", Value::from(bytes));
+                let kind =
+                    |label: &str, mime: &str| (label.to_owned(), vec![(1u32, mime.to_owned())]);
+                let (png, jpeg) = (
+                    kind("PNG image", "image/png"),
+                    kind("JPEG image", "image/jpeg"),
+                );
+                let current = match crate::editor::io::format_for_name(Path::new(name)) {
+                    Some(crate::editor::io::Format::Jpeg) => jpeg.clone(),
+                    _ => png.clone(),
+                };
+                options.insert("filters", Value::from(vec![png, jpeg]));
+                options.insert("current_filter", Value::from(current));
+                "SaveFile"
+            }
+        };
+        (method, options)
+    }
+}
+
+fn choose(title: &str, ask: Ask, limit: Duration) -> Result<Option<PathBuf>, String> {
     let conn = Connection::session().map_err(|e| format!("no session bus: {e}"))?;
     let title = title.to_owned();
     let asking = conn.clone();
-    let answer = with_limit(limit, move || choose_on(&asking, &title, directory));
+    let answer = with_limit(limit, move || choose_on(&asking, &title, &ask));
     match answer {
         Some(result) => result,
         None => {
@@ -54,7 +111,7 @@ pub fn with_limit<T: Send + 'static>(
     result.recv_timeout(limit).ok()
 }
 
-fn choose_on(conn: &Connection, title: &str, directory: bool) -> Result<Option<PathBuf>, String> {
+fn choose_on(conn: &Connection, title: &str, ask: &Ask) -> Result<Option<PathBuf>, String> {
     let sender = conn
         .unique_name()
         .map(|n| n.as_str().trim_start_matches(':').replace('.', "_"))
@@ -79,12 +136,11 @@ fn choose_on(conn: &Connection, title: &str, directory: bool) -> Result<Option<P
         "org.freedesktop.portal.FileChooser",
     )
     .map_err(|e| e.to_string())?;
-    let mut options: HashMap<&str, Value> = HashMap::new();
+    let (method, mut options) = ask.request();
     options.insert("handle_token", Value::from(token));
-    options.insert("directory", Value::from(directory));
     options.insert("modal", Value::from(false));
     let _handle: OwnedObjectPath = chooser
-        .call("OpenFile", &("", title, options))
+        .call(method, &("", title, options))
         .map_err(|e| format!("the chooser is not available: {e}"))?;
     let message = responses
         .next()

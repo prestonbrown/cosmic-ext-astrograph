@@ -40,8 +40,8 @@ sudo apt remove cosmic-ext-astrograph
 
 ## Keys
 
-On first run a notification offers to set up the keys. You can also run
-`cosmic-ext-astrograph keys install`; `keys remove` puts back what was there.
+On first run Astrograph offers to set up the keys, and a switch under **Options** turns them on or off. From a
+terminal, `cosmic-ext-astrograph keys install` and `keys remove` do the same; remove puts back what was there.
 
 | Key | Does |
 |---|---|
