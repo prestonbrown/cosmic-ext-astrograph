@@ -73,6 +73,14 @@
   </provides>
 
   <releases>
+    <release version="0.2.1" date="2026-12-24">
+      <description>
+        <ul>
+          <li>A shutter sound when you take a picture, with a switch under Options</li>
+          <li>Voice typing and input methods such as Fcitx can write in the text you add to a picture</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.2.0" date="2026-12-22">
       <description>
         <ul>

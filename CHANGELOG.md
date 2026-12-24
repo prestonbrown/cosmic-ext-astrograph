@@ -1,6 +1,6 @@
 # Astrograph changelog
 
-## 0.2.1 (not released yet)
+## 0.2.1 (2026-12-24)
 
 - Voice typing and input methods such as Fcitx can write in the text you add to a picture.
 - A shutter sound when you take a picture. Turn it off with **Shutter sound** under Options.
