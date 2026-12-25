@@ -73,6 +73,17 @@
   </provides>
 
   <releases>
+    <release version="0.2.2" date="2026-12-26">
+      <description>
+        <ul>
+          <li>Save as uses the system's file chooser</li>
+          <li>Closing with unsaved marks says which file Save writes, and Enter saves</li>
+          <li>Results such as "Saved" and "No text found" show briefly at the bottom and no longer move the picture</li>
+          <li>Setting up the keys takes one click, with Undo, and a switch under Options turns them on or off</li>
+          <li>Shorter texts, and About says "Source code"</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.2.1" date="2026-12-24">
       <description>
         <ul>

@@ -1,3 +1,15 @@
+cosmic-ext-astrograph (0.2.2) unstable; urgency=medium
+
+  * Save as uses the system's file chooser.
+  * Closing with unsaved marks says which file Save writes, and Enter saves.
+  * Results such as "Saved" and "No text found" show briefly at the bottom
+    and no longer move the picture.
+  * Setting up the keys takes one click, with Undo, and a switch under
+    Options turns them on or off.
+  * Shorter texts, and About says "Source code".
+
+ -- Preston Brown <7024735+prestonbrown@users.noreply.github.com>  Sat, 26 Dec 2026 12:00:00 -0500
+
 cosmic-ext-astrograph (0.2.1) unstable; urgency=medium
 
   * A shutter sound when you take a picture, with a switch under Options.

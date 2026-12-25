@@ -1,12 +1,13 @@
 # Astrograph changelog
 
-## 0.2.2 (not released yet)
+## 0.2.2 (2026-12-26)
 
 - **Save as** uses the system's file chooser.
 - Closing with unsaved marks says which file Save writes. Enter saves.
 - Results such as "Saved" and "No text found" show briefly at the bottom and no longer move the picture.
 - Setting up the keys takes one click, with Undo. A switch under **Options** turns them on or off.
 - Shorter texts.
+- About says "Source code" instead of "Repository".
 
 ## 0.2.1 (2026-12-24)
 

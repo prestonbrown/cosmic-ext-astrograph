@@ -20,11 +20,11 @@ It does not record the screen.
 
 ## Install
 
-Download `cosmic-ext-astrograph_0.2.1_amd64.deb` from the
+Download `cosmic-ext-astrograph_0.2.2_amd64.deb` from the
 [releases page](https://github.com/prestonbrown/cosmic-ext-astrograph/releases) and install it:
 
 ```sh
-sudo apt install ./cosmic-ext-astrograph_0.2.1_amd64.deb
+sudo apt install ./cosmic-ext-astrograph_0.2.2_amd64.deb
 ```
 
 The release page also has `SHA256SUMS`. The service starts with your next COSMIC session. To use it now, run
