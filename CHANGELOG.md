@@ -1,6 +1,6 @@
 # Astrograph changelog
 
-## 0.2.2 (2026-12-26)
+## 0.2.2 (2026-12-25)
 
 - **Save as** uses the system's file chooser.
 - Closing with unsaved marks says which file Save writes. Enter saves.

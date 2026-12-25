@@ -73,7 +73,7 @@
   </provides>
 
   <releases>
-    <release version="0.2.2" date="2026-12-26">
+    <release version="0.2.2" date="2026-12-25">
       <description>
         <ul>
           <li>Save as uses the system's file chooser</li>
