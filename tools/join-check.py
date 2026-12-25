@@ -29,10 +29,8 @@ SERVICE_LOG = os.path.join(V, "state", "cosmic-ext-astrograph", "log")
 W, H = 1920, 1080
 # The first card of a screen: its picture part, in output pixels.
 CARD_PICTURE = (W - 16 - 274 + 110, H - 16 - 152 + 40)
-# The fill of the Discard button of the close prompt, which no other part of the editor has, and how far its Save
-# button is to the right.
-DISCARD_COLOR = (255, 160, 154)
-SAVE_FROM_DISCARD = 450
+# Delete on that card, the lowest of its four buttons.
+CARD_DELETE = (W - 16 - 22, H - 16 - 22)
 # The part of the capture that holds text of the notes window, in picture pixels.
 REDACT = ((760, 330), (1160, 470))
 
@@ -223,16 +221,9 @@ class Editor:
 
     def close_with_save(self):
         send("chord ctrl+q", settle=0.8)
-        # The prompt sits in the middle of the window, wherever that is: the Discard button is found by its color on a
-        # screenshot and the Save button is to its right.
-        path = os.path.join(SHOTS, "close-prompt.png")
-        nest("shot", path)
-        found = probe("find", path, *DISCARD_COLOR, 8, 0, 0, W, H)
-        if found[0] != "at":
-            print("     the Discard button was not found on the screen", flush=True)
-            return False
-        x, y = int(found[1]) + SAVE_FROM_DISCARD, int(found[2])
-        send(f"move {x} {y}", "wait 0.2", "down", "wait 0.05", "up")
+        # Save has the focus in the prompt.
+        nest("shot", os.path.join(SHOTS, "close-prompt.png"))
+        send("key enter")
         return wait_for("the editor to close", lambda: not self.running(), 20)
 
 
@@ -377,7 +368,7 @@ def scenario_gone():
     original = capture()
     ed = open_by_hand(original)
     ed.calibrate()
-    delete = (1684 + 8 + 2 * 70 + 32, 1064 - 8 - 14)
+    delete = CARD_DELETE
     send(f"move {delete[0] - 3} {delete[1] - 3}", f"move {delete[0]} {delete[1]}", "wait 0.4", "down", "wait 0.05", "up")
     check(wait_for("the file to go", lambda: not os.path.exists(original)), "Delete on the card moved the file to the trash")
     ed.redact(*REDACT)
@@ -390,42 +381,8 @@ def scenario_gone():
     stop_service()
 
 
-def scenario_shots():
-    """The pictures for the README: thumbnail with its buttons, a pin, the editor with marks."""
-    print("== shots: pictures for the README", flush=True)
-    start_service()
-    capture()
-    time.sleep(0.8)
-    x, y = CARD_PICTURE
-    send(f"move {x - 3} {y - 3}", f"move {x} {y}", "wait 0.6")
-    shot("readme-thumbnail.png")
-    pin = (1684 + 8 + 70 + 32, 1064 - 8 - 14)
-    send(f"move {pin[0]} {pin[1]}", "wait 0.3", "down", "wait 0.05", "up", "move 300 300", "wait 1.5")
-    shot("readme-pin.png")
-    send("move 960 540", "wait 0.3", "down", "wait 0.04", "up", "wait 0.08", "down", "wait 0.04", "up", "wait 0.5")
-    time.sleep(5)
-    taken = capture()
-    # The notes window is not always where it started: its selected row, which is green, tells where it is.
-    found = probe("find", taken, 58, 125, 92, 8, 0, 0, W, H)
-    ox, oy = int(found[1]) - 148, int(found[2]) - 77
-    known = editors_started()
-    click_card()
-    ed = Editor(known)
-    ed.calibrate()
-    ed.redact((ox + 320, oy + 117), (ox + 750, oy + 169))
-    ed.calibrate()
-    marks = (("key a", (ox - 170, oy + 295), (ox + 15, oy + 133)), ("key r", (ox + 300, oy + 335), (ox + 700, oy + 377)))
-    for tool, a, b in marks:
-        (ax, ay), (bx, by) = ed.to_screen(a, (W, H)), ed.to_screen(b, (W, H))
-        send(tool, f"move {ax:.0f} {ay:.0f}", "down", f"move {(ax + bx) / 2:.0f} {(ay + by) / 2:.0f}", f"move {bx:.0f} {by:.0f}", "up", settle=0.3)
-    send("move 1700 120", "wait 0.5")
-    shot("readme-editor.png")
-    os.kill(ed.pid, 15)
-    stop_service()
-
-
 SCENARIO_FUNCS = {"card": scenario_card, "stopped": scenario_stopped, "killed": scenario_killed,
-                  "two": scenario_two, "gone": scenario_gone, "shots": scenario_shots}
+                  "two": scenario_two, "gone": scenario_gone}
 setup()
 try:
     for name in SCENARIOS:
