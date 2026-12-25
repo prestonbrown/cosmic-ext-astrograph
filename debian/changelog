@@ -8,6 +8,10 @@ cosmic-ext-astrograph (0.2.2) unstable; urgency=medium
     Options turns them on or off.
   * The thumbnail is a little larger, and its buttons stand beside the picture
     instead of over it.
+  * Delete on the thumbnail can be undone for a few seconds.
+  * Pictures of a window on a scaled screen are saved at the screen's real
+    pixels.
+  * A click on a button of the selection bar always shows its result at once.
   * The thumbnail of a window taken with Alt+Print Screen is sharp on a scaled
     screen.
   * Shorter texts, and About says "Source code".
