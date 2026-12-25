@@ -48,7 +48,7 @@ magnifier.
 contents, so anything covering it is left out, and its shadow is not included. Tab picks the next window under
 the pointer.
 
-![Window mode: the window under the pointer is highlighted](images/window.png)
+![Window mode: the window under the pointer stays bright, with its size](images/window.png)
 
 **A screen.** Click **Screen**, or press Enter with no region drawn.
 
@@ -86,7 +86,7 @@ Click **Options** or press O.
 
 After a picture is saved, its thumbnail appears at the bottom right of that screen for 5 seconds.
 
-![The thumbnail with Copy, Copy text, Pin and Delete](images/thumbnail.png)
+![The thumbnail: the picture, and the buttons Copy, Copy text, Pin and Delete beside it](images/thumbnail.png)
 
 - The buttons beside the picture are **Copy**, **Copy text**, **Pin** and **Delete**. Each shows its name under the
   pointer.
@@ -100,7 +100,7 @@ Up to three stack. **Delete** moves the file to the trash.
 **Pin** keeps the picture above other windows. Drag it to move it, scroll to resize it. Double-click it, or
 click it and press Esc, to close it.
 
-![A pinned picture above a window](images/pin.png)
+![A pinned map above a packing list](images/pin.png)
 
 ## Marking up a picture
 
@@ -108,7 +108,7 @@ Click a thumbnail, choose **Open With, Astrograph Markup** on a picture file, or
 `cosmic-ext-astrograph edit FILE`. It opens PNG, JPEG, WebP and GIF. **File, Open** opens another picture in a
 window of its own.
 
-![The markup window with a redaction, a box and an arrow](images/editor.png)
+![The markup window: a map with numbered steps, a text with an arrow, a highlighted line and two redactions](images/editor.png)
 
 - Pick a tool in the toolbar or press its letter, then drag on the picture.
 - Color, thickness and text size are on the right. In a narrow window they are under **Style**.

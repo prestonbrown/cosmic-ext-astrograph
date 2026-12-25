@@ -98,6 +98,7 @@ class Rig:
     def __init__(self, size, config=None, scale=1.0):
         # `w` and `h` are logical, as pointer positions are; the output has `scale` times as many pixels.
         self.w, self.h = size
+        self.scale = scale
         sh("vdesk", "stop", check=False)
         sh("vdesk", "start", f"{round(self.w * scale)}x{round(self.h * scale)}")
         if scale != 1.0:
@@ -220,7 +221,7 @@ class Rig:
 
     def to_screen(self, p, pic):
         sw, sh_ = self.surface
-        s = min((sw - 48) / pic[0], (sh_ - 48) / pic[1], 1.0)  # a 24 px margin around a fitted picture
+        s = min((sw - 48) / pic[0], (sh_ - 48) / pic[1], 1.0 / self.scale)  # a 24 px margin around a fitted picture
         return (self.origin[0] + sw / 2 + (p[0] - pic[0] / 2) * s, self.origin[1] + sh_ / 2 + (p[1] - pic[1] / 2) * s)
 
     def drag(self, a, b, pic, steps=4, mods=()):
@@ -1023,25 +1024,52 @@ def scenario_dialogs():
 
 
 def scenario_readme():
-    """docs/images/editor.png: marks on the picture in README_SOURCE. Only tools/readme-shots.sh runs this."""
+    """docs/images/editor.png: marks on the picture in README_SOURCE, the map window of tools/scene.py at 200 %, with
+    20 logical pixels around it. Only
+    tools/readme-shots.sh runs this."""
     print("== readme", flush=True)
     d = os.path.join(WORK, "readme")
     shutil.rmtree(d, ignore_errors=True)
     os.makedirs(d)
-    path = os.path.join(d, "Screenshot.png")
+    path = os.path.join(d, "Fern Lake.png")
     shutil.copy(os.environ["README_SOURCE"], path)
-    pic = (1100, 720)
-    rig = Rig((1200, 800))
+    with open(path, "rb") as f:
+        pic = struct.unpack(">II", f.read(24)[16:])
+    rig = Rig((1200, 760), scale=2)
     try:
         r = rig
         r.launch(path, profile=os.environ.get("README_PROFILE", "dark"))
-        r.send("key r")
-        r.drag((295, 285), (715, 378), pic)
-        r.send("key a")
-        r.drag((880, 450), (725, 355), pic)
+
+        def slide(share):
+            """Sets the side panel's only slider."""
+            r.send(f"move {round(r.w - 200 + share * 164)} 237", "down", "up", settle=0.3)
+
+        # Points are given in the window's logical pixels; the picture is at 200 % and starts 20 pixels outside it.
+        def at(x, y):
+            return ((x + 20) * 2, (y + 20) * 2)
+
+        # The four stops of the hike, in order.
+        r.send("key n", settle=0.3)
+        slide(0.16)
+        for stop in ((516, 433), (433, 262), (610, 140), (742, 287)):
+            r.click(at(*stop), pic)
+        # The last ferry, highlighted; the phone number and the door code, hidden.
+        r.send("key h", settle=0.3)
+        slide(0.26)
+        r.drag(at(14, 388), at(206, 388), pic)
         r.send("key b")
-        r.drag((318, 238), (750, 253), pic)
-        r.send("key s")
+        r.drag(at(102, 464), at(178, 480), pic)
+        r.drag(at(102, 486), at(178, 502), pic)
+        r.send("key t", settle=0.3)
+        slide(0.18)
+        # White, the seventh color.
+        r.send(f"move {r.w - 147} 170", "down", "up", settle=0.3)
+        r.click(at(500, 345), pic)
+        r.send("chord shift+s", "text wim", "key space", "text here", "key esc", settle=0.3)
+        r.send("key a", settle=0.3)
+        slide(0.17)
+        r.drag(at(609, 366), at(646, 400), pic)
+        r.send("move 20 740", settle=0.3)
         r.shot(os.environ["README_OUT"])
         r.close_editor()
     finally:

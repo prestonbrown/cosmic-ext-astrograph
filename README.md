@@ -3,7 +3,7 @@
 Astrograph takes screenshots on the COSMIC desktop and marks them up. You select a region, a window or a
 screen; it saves a PNG, copies it to the clipboard and shows a thumbnail you can click to draw on.
 
-![A region selected over a frozen screen, with the toolbar below it](docs/images/region.png)
+![A map selected as a region of the frozen screen, with the toolbar below it](docs/images/region.png)
 
 The [manual](docs/MANUAL.md) explains each task.
 
