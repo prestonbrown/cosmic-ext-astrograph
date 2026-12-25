@@ -98,6 +98,36 @@ pub fn paint(
     for v in views {
         let card = fr(v.card);
         canvas.fill_rrect(card, radius, rgba(theme.panel, PANEL_ALPHA));
+        if v.deleted {
+            let edge = if v.hovered {
+                rgba(theme.accent, 255)
+            } else {
+                rgba(theme.text, 46)
+            };
+            canvas.stroke_rrect(card, radius, line, edge);
+            for (button, rect, under_pointer) in &v.buttons {
+                let b = fr(*rect);
+                let round = theme.radius.min(6.0) * s;
+                let ink = if *under_pointer {
+                    canvas.fill_rrect(b, round, rgba(theme.accent, 255));
+                    on_color(theme.accent)
+                } else {
+                    canvas.stroke_rrect(b, round, line, rgba(theme.text, 90));
+                    theme.text
+                };
+                painter.put_text(canvas, button.label(), b, None, SMALL_PX, rgba(ink, 255));
+                let left = fr(Rect::new(v.card.x, v.card.y, rect.x - v.card.x, v.card.h));
+                painter.put_text(
+                    canvas,
+                    "Deleted",
+                    left,
+                    None,
+                    SMALL_PX,
+                    rgba(theme.text, 255),
+                );
+            }
+            continue;
+        }
         if let Some(pic) = pictures.get(&v.id) {
             let (x, y, _, _) = picture_pixels(v.card, pic.logical, scale);
             let (w, h) = (pic.pixels.w, pic.pixels.h);
@@ -127,13 +157,15 @@ pub fn paint(
             };
             let px = (ICON * scale).round() as u32;
             let left = |at: f32, room: f32| (at + (room - px as f32) / 2.0).round() as i32;
-            canvas.blit_premultiplied_rgba(
-                left(b.x, b.w),
-                left(b.y, b.h),
-                icons.get(button.icon(), ink, px),
-                px as usize,
-                px as usize,
-            );
+            if let Some(icon) = button.icon() {
+                canvas.blit_premultiplied_rgba(
+                    left(b.x, b.w),
+                    left(b.y, b.h),
+                    icons.get(icon, ink, px),
+                    px as usize,
+                    px as usize,
+                );
+            }
         }
         if let Some((button, rect, _)) = v.buttons.iter().find(|b| b.2) {
             let width = |t: &str| text.advance(t, SMALL_PX * s) / s;
@@ -193,6 +225,7 @@ mod tests {
             slot: 0,
             card,
             hovered: false,
+            deleted: false,
             buttons: vec![],
         };
         paint(
@@ -222,6 +255,7 @@ mod tests {
             slot: 0,
             card,
             hovered: true,
+            deleted: false,
             buttons: [Button::Copy, Button::Pin, Button::Delete]
                 .iter()
                 .zip(&rects)

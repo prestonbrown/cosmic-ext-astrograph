@@ -179,6 +179,39 @@ fn move_to_trash_with(
     Ok(target)
 }
 
+/// Takes a picture back out of the trash: `trashed`, which [`move_to_trash`] returned, becomes `file` again and its
+/// `.trashinfo` goes. A file that has appeared at `file` meanwhile is left alone and nothing moves.
+pub fn restore_from_trash(trashed: &Path, file: &Path) -> io::Result<()> {
+    restore_with(trashed, file, &|from, to| fs::hard_link(from, to))
+}
+
+/// [`restore_from_trash`] with the link within one file system given.
+fn restore_with(
+    trashed: &Path,
+    file: &Path,
+    link: &dyn Fn(&Path, &Path) -> io::Result<()>,
+) -> io::Result<()> {
+    let taken = || io::Error::from(io::ErrorKind::AlreadyExists);
+    if file.symlink_metadata().is_ok() {
+        return Err(taken());
+    }
+    // A link never replaces a file. Where there are none (another volume, FAT), the picture is copied.
+    match link(trashed, file) {
+        Ok(()) => fs::remove_file(trashed)?,
+        Err(e) if e.kind() == io::ErrorKind::AlreadyExists => return Err(e),
+        Err(_) => copy_then_remove(trashed, file)?,
+    }
+    if let (Some(trash), Some(name)) =
+        (trashed.parent().and_then(Path::parent), trashed.file_name())
+    {
+        let mut info = name.to_owned();
+        info.push(".trashinfo");
+        // The picture is back; a leftover info file without its file is ignored by file managers.
+        let _ = fs::remove_file(trash.join("info").join(info));
+    }
+    Ok(())
+}
+
 /// Copies `file` to `target` through a partial file that is synced and renamed into place, then removes `file`.
 /// `file` is never removed unless the whole copy is on disk; a failed copy leaves nothing at `target`.
 fn copy_then_remove(file: &Path, target: &Path) -> io::Result<()> {
@@ -417,6 +450,45 @@ mod tests {
             "third"
         );
         assert!(data.join("Trash/info/a (3).png.trashinfo").exists());
+    }
+
+    #[test]
+    fn restoring_puts_the_picture_back_and_empties_its_place_in_the_trash() {
+        let dir = tempfile::tempdir().unwrap();
+        let (data, shot) = (dir.path().join("data"), dir.path().join("Screenshot 1.png"));
+        fs::write(&shot, b"picture").unwrap();
+        let trashed = move_to_trash(&shot, &data, &when()).unwrap();
+        restore_from_trash(&trashed, &shot).unwrap();
+        assert_eq!(fs::read(&shot).unwrap(), b"picture");
+        assert_eq!(fs::read_dir(data.join("Trash/files")).unwrap().count(), 0);
+        assert_eq!(fs::read_dir(data.join("Trash/info")).unwrap().count(), 0);
+    }
+
+    #[test]
+    fn restoring_from_a_trash_on_another_volume_copies_the_picture_back() {
+        let dir = tempfile::tempdir().unwrap();
+        let (data, shot) = (dir.path().join("data"), dir.path().join("a.png"));
+        fs::write(&shot, b"picture").unwrap();
+        let trashed = move_to_trash(&shot, &data, &when()).unwrap();
+        restore_with(&trashed, &shot, &|_, _| {
+            Err(io::Error::from_raw_os_error(libc::EXDEV))
+        })
+        .unwrap();
+        assert_eq!(fs::read(&shot).unwrap(), b"picture");
+        assert!(!trashed.exists());
+    }
+
+    #[test]
+    fn restoring_never_replaces_a_file_that_is_there() {
+        let dir = tempfile::tempdir().unwrap();
+        let (data, shot) = (dir.path().join("data"), dir.path().join("a.png"));
+        fs::write(&shot, b"old").unwrap();
+        let trashed = move_to_trash(&shot, &data, &when()).unwrap();
+        fs::write(&shot, b"new").unwrap();
+        assert!(restore_from_trash(&trashed, &shot).is_err());
+        assert_eq!(fs::read(&shot).unwrap(), b"new");
+        assert_eq!(fs::read(&trashed).unwrap(), b"old");
+        assert!(data.join("Trash/info/a.png.trashinfo").exists());
     }
 
     #[test]

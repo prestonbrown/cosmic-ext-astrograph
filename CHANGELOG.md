@@ -1,5 +1,9 @@
 # Astrograph changelog
 
+## 0.2.3 (not released yet)
+
+- **Delete** on the thumbnail can be undone for a few seconds.
+
 ## 0.2.2 (2026-12-26)
 
 - **Save as** uses the system's file chooser.

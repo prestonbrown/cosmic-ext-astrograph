@@ -3,7 +3,8 @@
 //! needs a compositor.
 
 use super::layout::{
-    MAX_CARDS, SLIDE_MS, button_rects, card_rect, slide_in_offset, slide_out_offset,
+    MAX_CARDS, SLIDE_MS, button_rects, card_rect, deleted_rect, slide_in_offset, slide_out_offset,
+    undo_rect,
 };
 use crate::geometry::{Point, Rect};
 use crate::overlay::icons::Icon;
@@ -33,13 +34,23 @@ pub enum Button {
     CopyText,
     Pin,
     Delete,
+    /// On a deleted card only.
+    Undo,
 }
 
 /// A card's buttons, top to bottom.
 pub const BUTTONS: [Button; 4] = [Button::Copy, Button::CopyText, Button::Pin, Button::Delete];
 
-fn buttons_on(card: Rect) -> Vec<Rect> {
-    button_rects(card, BUTTONS.len())
+/// The buttons of what is drawn at `card`, and where they are.
+fn buttons_on(card: Rect, deleted: bool) -> Vec<(Button, Rect)> {
+    if deleted {
+        vec![(Button::Undo, undo_rect(card))]
+    } else {
+        BUTTONS
+            .into_iter()
+            .zip(button_rects(card, BUTTONS.len()))
+            .collect()
+    }
 }
 
 impl Button {
@@ -50,16 +61,20 @@ impl Button {
             Button::CopyText => "Copy text",
             Button::Pin => "Pin",
             Button::Delete => "Delete",
+            Button::Undo => "Undo",
         }
     }
 
-    pub fn icon(self) -> Icon {
-        match self {
+    /// Its icon; Undo is written out instead.
+    pub fn icon(self) -> Option<Icon> {
+        let icon = match self {
             Button::Copy => Icon::Copy,
             Button::CopyText => Icon::CopyText,
             Button::Pin => Icon::Pin,
             Button::Delete => Icon::Delete,
-        }
+            Button::Undo => return None,
+        };
+        Some(icon)
     }
 }
 
@@ -96,6 +111,8 @@ pub enum Effect {
     CopyText(u32),
     Pin(u32),
     Delete(u32),
+    /// Take the picture back out of the trash.
+    Undo(u32),
     /// Start dragging the picture into another app.
     Drag(u32),
     /// The card has left the screen; free what it held.
@@ -112,8 +129,10 @@ struct Item {
     /// When it began to slide out, and where it was then.
     leaving: Option<(Ms, f64)>,
     swipe_dx: f64,
-    /// Being dragged into another app; it stays until the drag ends.
+    /// Being dragged into another app, or worked on; it stays until that ends.
     dragging: bool,
+    /// Its picture is in the trash: it shows as "Deleted" with Undo.
+    deleted: bool,
     /// The pointer has moved since the card appeared. A card that appears under a resting pointer is not hovered.
     armed: bool,
 }
@@ -140,6 +159,8 @@ pub struct View {
     pub slot: usize,
     pub card: Rect,
     pub hovered: bool,
+    /// `card` is the box that says the picture was deleted.
+    pub deleted: bool,
     /// Each button, where it is, and whether the pointer is on it.
     pub buttons: Vec<(Button, Rect, bool)>,
 }
@@ -193,6 +214,7 @@ impl Stack {
             id,
             slot,
             dragging: false,
+            deleted: false,
             armed: false,
             born: now,
             expires: now + SHOW_MS,
@@ -219,7 +241,34 @@ impl Stack {
         self.pointer.is_some() || self.press.is_some()
     }
 
-    /// Marks a card as being dragged away, so it does not expire meanwhile, or clears the mark.
+    /// Turns a card into "Deleted" with Undo, for [`SHOW_MS`].
+    pub fn deleted(&mut self, id: u32, now: Ms) {
+        self.turn(id, now, true);
+    }
+
+    /// Turns a deleted card back into its picture.
+    pub fn restored(&mut self, id: u32, now: Ms) {
+        self.turn(id, now, false);
+    }
+
+    fn turn(&mut self, id: u32, now: Ms, deleted: bool) {
+        let Some(i) = self.index_of(id) else {
+            return;
+        };
+        let item = &mut self.items[i];
+        item.deleted = deleted;
+        item.dragging = false;
+        item.leaving = None;
+        item.swipe_dx = 0.0;
+        item.expires = now + SHOW_MS;
+        // The second click of a double click must not press what has just appeared.
+        self.shifted = Some(now);
+        if self.press.as_ref().is_some_and(|p| p.id == id) {
+            self.press = None;
+        }
+    }
+
+    /// Marks a card as being dragged away or worked on, so it does not expire meanwhile, or clears the mark.
     pub fn set_dragging(&mut self, id: u32, on: bool) {
         if let Some(i) = self.index_of(id) {
             self.items[i].dragging = on;
@@ -244,6 +293,9 @@ impl Stack {
 
     fn card(&self, index: usize, now: Ms) -> Rect {
         let mut r = card_rect(self.items[index].slot);
+        if self.items[index].deleted {
+            r = deleted_rect(r);
+        }
         r.x += self.offset(&self.items[index], now);
         r
     }
@@ -348,16 +400,17 @@ impl Stack {
             .map(|i| {
                 let card = self.card(i, now);
                 let pointer = self.pointer.filter(|_| hovered == Some(i));
-                let buttons = BUTTONS
-                    .iter()
-                    .zip(buttons_on(card))
-                    .map(|(b, r)| (*b, r, pointer.is_some_and(|p| r.contains(p))))
+                let deleted = self.items[i].deleted;
+                let buttons = buttons_on(card, deleted)
+                    .into_iter()
+                    .map(|(b, r)| (b, r, pointer.is_some_and(|p| r.contains(p))))
                     .collect();
                 View {
                     id: self.items[i].id,
                     slot: self.items[i].slot,
                     card,
                     hovered: hovered == Some(i),
+                    deleted,
                     buttons,
                 }
             })
@@ -439,11 +492,14 @@ impl Stack {
         };
         self.items[i].armed = true;
         let card = self.card(i, now);
-        let target = BUTTONS
-            .iter()
-            .zip(buttons_on(card))
+        let target = buttons_on(card, self.items[i].deleted)
+            .into_iter()
             .find(|(_, r)| r.contains(p))
-            .map_or(Target::Body, |(b, _)| Target::Button(*b));
+            .map_or(Target::Body, |(b, _)| Target::Button(b));
+        // The body of a deleted card is no picture: it does not open, drag or swipe.
+        if self.items[i].deleted && target == Target::Body {
+            return false;
+        }
         self.press = Some(Press {
             id: self.items[i].id,
             target,
@@ -491,16 +547,15 @@ impl Stack {
         let effect = match press.target {
             Target::Body if card.contains(p) => Some(Effect::Open(id)),
             Target::Button(b) => {
-                let slot = BUTTONS
-                    .iter()
-                    .position(|x| *x == b)
-                    .expect("a listed button");
-                let rect = buttons_on(card)[slot];
-                rect.contains(p).then_some(match b {
+                let on = buttons_on(card, self.items[i].deleted)
+                    .into_iter()
+                    .any(|(x, r)| x == b && r.contains(p));
+                on.then_some(match b {
                     Button::Copy => Effect::Copy(id),
                     Button::CopyText => Effect::CopyText(id),
                     Button::Pin => Effect::Pin(id),
                     Button::Delete => Effect::Delete(id),
+                    Button::Undo => Effect::Undo(id),
                 })
             }
             Target::Body => None,
@@ -993,5 +1048,64 @@ mod tests {
         let v = s.views(2200 + SLIDE_MS);
         assert_eq!((v.len(), v[0].id), (1, a));
         assert_ne!(v[0].id, b);
+    }
+
+    fn click(s: &mut Stack, now: Ms, p: Point) -> Vec<Effect> {
+        s.press(now, now, p);
+        s.release(now + 20, now + 20, p)
+    }
+
+    #[test]
+    fn a_deleted_card_is_a_small_box_with_undo_that_stays_five_seconds() {
+        let (mut s, id) = one();
+        s.deleted(id, 1000);
+        let v = &s.views(1000)[0];
+        assert!(v.deleted);
+        // 160 x 40 at the right of the 274 x 152 card, level with its middle.
+        let c = card_rect(0);
+        assert_eq!(
+            (v.card.x, v.card.y, v.card.w, v.card.h),
+            (c.x + 114.0, c.y + 56.0, 160.0, 40.0)
+        );
+        assert_eq!(v.buttons.len(), 1);
+        assert_eq!(v.buttons[0].0, Button::Undo);
+        assert!(s.tick(5999).is_empty());
+        assert_eq!(s.views(5999)[0].card.x, c.x + 114.0);
+        s.tick(6000);
+        assert_eq!(s.tick(6000 + SLIDE_MS), vec![Effect::Gone(id)]);
+    }
+
+    #[test]
+    fn undo_is_pressed_on_the_deleted_box_and_the_card_comes_back() {
+        let (mut s, id) = one();
+        s.deleted(id, 1000);
+        // Undo is 64 x 28, 6 in from the box's right end.
+        let undo = at(0, 274.0 - 38.0, 76.0);
+        assert_eq!(click(&mut s, 2000, undo), vec![Effect::Undo(id)]);
+        // The words beside it do nothing, and neither does the empty part of the card's place.
+        assert!(click(&mut s, 2100, at(0, 130.0, 76.0)).is_empty());
+        assert!(click(&mut s, 2200, at(0, 50.0, 20.0)).is_empty());
+        s.restored(id, 3000);
+        let v = &s.views(3000)[0];
+        assert!(!v.deleted);
+        assert_eq!(v.card, card_rect(0));
+        assert!(s.tick(7999).is_empty());
+        assert_eq!(s.views(7999)[0].card, card_rect(0));
+    }
+
+    #[test]
+    fn a_second_click_right_after_delete_does_not_press_undo() {
+        let (mut s, id) = one();
+        s.deleted(id, 1000);
+        assert!(click(&mut s, 1300, at(0, 274.0 - 38.0, 76.0)).is_empty());
+    }
+
+    #[test]
+    fn a_card_that_was_sliding_away_comes_to_rest_as_the_deleted_box() {
+        let (mut s, id) = one();
+        s.tick(5000);
+        s.deleted(id, 5100);
+        assert!(s.tick(6000).is_empty());
+        assert_eq!(s.views(6000)[0].card.x, card_rect(0).x + 114.0);
     }
 }

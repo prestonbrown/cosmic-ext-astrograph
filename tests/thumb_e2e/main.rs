@@ -54,6 +54,18 @@ fn button(slot: u32, index: u32) -> (f64, f64) {
     )
 }
 
+/// The box that stands in a deleted card's place: 160 x 40 at the card's right, level with its middle.
+fn deleted_box(slot: u32) -> Box4 {
+    let b = card(slot);
+    (b.2 - 160, b.1 + 56, b.2, b.1 + 96)
+}
+
+/// The center of its Undo button, 64 x 28 and 6 in from the right.
+fn undo(slot: u32) -> (f64, f64) {
+    let b = deleted_box(slot);
+    (f64::from(b.2 - 38), f64::from(b.1 + 20))
+}
+
 const COPY: u32 = 0;
 const COPY_TEXT: u32 = 1;
 const PIN: u32 = 2;
@@ -453,7 +465,7 @@ fn without_tesseract_copy_text_says_what_to_install_and_the_card_stays() {
 
 #[test]
 #[ignore = "needs a nested cosmic-comp: tools/thumb-check.sh"]
-fn the_delete_button_moves_the_file_to_the_trash_and_dismisses_the_card() {
+fn the_delete_button_moves_the_file_to_the_trash_and_leaves_undo_for_a_few_seconds() {
     let mut rig = Rig::start();
     rig.capture();
     rig.wait_changed("the thumbnail", |c| c.is_some());
@@ -461,13 +473,48 @@ fn the_delete_button_moves_the_file_to_the_trash_and_dismisses_the_card() {
     let name = file.file_name().unwrap().to_string_lossy().into_owned();
     let bytes = fs::read(&file).unwrap();
     rig.click(button(0, DELETE));
-    rig.wait_changed("the card to go", |c| c.is_none());
+    rig.wait_changed("Deleted in the card's place", |c| {
+        c.is_some_and(|c| inside(c, deleted_box(0)))
+    });
+    rig.shot("06-deleted");
     assert!(!file.exists(), "the file is still in the folder");
+    rig.wait_changed("the box to go", |c| c.is_none());
     let trash = rig.s.p("home/data/Trash");
     assert_eq!(fs::read(trash.join("files").join(&name)).unwrap(), bytes);
     let info = fs::read_to_string(trash.join("info").join(format!("{name}.trashinfo"))).unwrap();
     assert!(info.starts_with("[Trash Info]\nPath="), "{info}");
     assert!(info.contains("DeletionDate=20"), "{info}");
+    rig.finish();
+}
+
+#[test]
+#[ignore = "needs a nested cosmic-comp: tools/thumb-check.sh"]
+fn undo_after_delete_brings_back_the_file_and_the_thumbnail() {
+    let mut rig = Rig::start();
+    rig.capture();
+    rig.wait_changed("the thumbnail", |c| c.is_some());
+    let file = rig.file();
+    let bytes = fs::read(&file).unwrap();
+    rig.click(button(0, DELETE));
+    rig.wait_changed("Deleted in the card's place", |c| {
+        c.is_some_and(|c| inside(c, deleted_box(0)))
+    });
+    rig.input.send("wait 0.5");
+    rig.click(undo(0));
+    rig.wait_changed("the card to come back", |c| {
+        c.is_some_and(|c| c.0 <= card(0).0 + 2 && c.1 <= card(0).1 + 2)
+    });
+    rig.shot("07-undone");
+    assert_eq!(fs::read(&file).unwrap(), bytes);
+    let trash = rig.s.p("home/data/Trash");
+    assert_eq!(fs::read_dir(trash.join("files")).unwrap().count(), 0);
+    assert_eq!(fs::read_dir(trash.join("info")).unwrap().count(), 0);
+    // The card that came back is an ordinary one.
+    rig.click(button(0, DELETE));
+    rig.wait_changed("Deleted again", |c| {
+        c.is_some_and(|c| inside(c, deleted_box(0)))
+    });
+    assert!(!file.exists());
     rig.finish();
 }
 
@@ -505,7 +552,9 @@ fn delete_works_while_the_text_of_the_same_card_is_being_read() {
         std::thread::sleep(Duration::from_millis(100));
     }
     rig.click(button(0, DELETE));
-    rig.wait_changed("the card to go", |c| c.is_none());
+    rig.wait_changed("Deleted in the card's place", |c| {
+        c.is_some_and(|c| inside(c, deleted_box(0)))
+    });
     assert!(!file.exists(), "the file was not trashed during the read");
     rig.finish();
 }

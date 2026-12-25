@@ -68,6 +68,7 @@ enum Action {
     Copy,
     CopyText,
     Delete,
+    Undo,
 }
 
 impl Action {
@@ -86,6 +87,10 @@ impl Action {
                 "Could not delete",
                 "The picture could not be moved to the trash. Delete it in your file manager.",
             ),
+            Action::Undo => (
+                "Could not undo",
+                "The picture is still in the trash. Restore it in your file manager.",
+            ),
         }
     }
 }
@@ -95,7 +100,8 @@ struct Done {
     screen: String,
     card: u32,
     action: Action,
-    result: Result<(), String>,
+    /// Where a deleted picture went.
+    result: Result<Option<PathBuf>, String>,
 }
 
 #[derive(Clone, PartialEq)]
@@ -461,6 +467,8 @@ impl Shell {
                 picture_scale,
                 stamp,
                 stale: false,
+                deleting: false,
+                trashed: None,
             },
         );
         log(&format!(
@@ -735,6 +743,7 @@ impl Shell {
                                 std::fs::read(&file).map_err(|e| format!("{:?}", e.kind()))?;
                             clipboard
                                 .set_png(Arc::new(bytes))
+                                .map(|()| None)
                                 .map_err(|e| e.to_string())
                         });
                     }
@@ -746,6 +755,7 @@ impl Shell {
                         self.work(screen, id, Action::CopyText, move |cancel| {
                             let path = std::env::var_os("PATH");
                             actions::copy_text(&file, path.as_deref(), &cancel, &*clipboard)
+                                .map(|()| None)
                                 .map_err(|e| e.to_string())
                         });
                     }
@@ -754,12 +764,38 @@ impl Shell {
                     // A text read of the file is no use once it is in the trash.
                     self.pending.cancel_card(screen, id);
                     if let Some(file) = file_of(self, id) {
+                        // The card waits for the move, however long it takes, and its file may be gone.
+                        if let Some(s) = self.screens.iter_mut().find(|s| s.name == screen) {
+                            s.stack.set_dragging(id, true);
+                            if let Some(c) = s.cards.get_mut(&id) {
+                                c.deleting = true;
+                            }
+                        }
                         let data_home = self.config.data_home.clone();
                         // A trash on another volume copies the picture; not on this thread.
                         self.work(screen, id, Action::Delete, move |_| {
                             let when = chrono::Local::now().naive_local();
                             actions::move_to_trash(&file, &data_home, &when)
-                                .map(|_| ())
+                                .map(Some)
+                                .map_err(|e| format!("{:?}", e.kind()))
+                        });
+                    }
+                }
+                Effect::Undo(id) => {
+                    let card = self
+                        .screens
+                        .iter()
+                        .find(|s| s.name == screen)
+                        .and_then(|s| s.cards.get(&id));
+                    if let Some((file, Some(trashed))) =
+                        card.map(|c| (c.file.clone(), c.trashed.clone()))
+                    {
+                        if let Some(s) = self.screens.iter_mut().find(|s| s.name == screen) {
+                            s.stack.set_dragging(id, true);
+                        }
+                        self.work(screen, id, Action::Undo, move |_| {
+                            actions::restore_from_trash(&trashed, &file)
+                                .map(|()| None)
                                 .map_err(|e| format!("{:?}", e.kind()))
                         });
                     }
@@ -846,7 +882,7 @@ impl Shell {
         screen: &str,
         card: u32,
         action: Action,
-        job: impl FnOnce(Arc<AtomicBool>) -> Result<(), String> + Send + 'static,
+        job: impl FnOnce(Arc<AtomicBool>) -> Result<Option<PathBuf>, String> + Send + 'static,
     ) {
         let Some(cancel) = self.pending.start(screen, card, action) else {
             return;
@@ -878,14 +914,15 @@ impl Shell {
         while let Ok(done) = self.done_rx.try_recv() {
             self.pending.finish(&done.screen, done.card, done.action);
             match done.result {
-                Ok(()) => {
+                Ok(trashed) => {
                     log(match done.action {
                         Action::Copy => "copied",
                         Action::CopyText => "text copied",
                         Action::Delete => "moved to the trash",
+                        Action::Undo => "restored from the trash",
                     });
                     let now = self.now();
-                    self.dismiss(&done.screen, done.card, now);
+                    self.done(&done.screen, done.card, done.action, trashed, now);
                 }
                 Err(kind) if kind == crate::ocr::Error::Canceled.to_string() => {
                     log("copy text canceled");
@@ -897,6 +934,7 @@ impl Shell {
                             Action::Copy => "copy",
                             Action::CopyText => "copy text",
                             Action::Delete => "trash",
+                            Action::Undo => "restore",
                         }
                     ));
                     let (summary, body) = done.action.failure();
@@ -907,8 +945,56 @@ impl Shell {
                         body
                     };
                     self.notify_failure(summary, body);
+                    self.failed(&done.screen, done.card, done.action);
                 }
             }
+        }
+    }
+
+    /// Shows on the card that its action worked: it goes, or turns into "Deleted" and back.
+    fn done(&mut self, screen: &str, id: u32, action: Action, trashed: Option<PathBuf>, now: u64) {
+        let Some(s) = self.screens.iter_mut().find(|s| s.name == screen) else {
+            return;
+        };
+        let Some(card) = s.cards.get_mut(&id) else {
+            return;
+        };
+        match action {
+            // A copy that finishes after Delete leaves Undo on show.
+            Action::Copy | Action::CopyText if card.deleting => {}
+            Action::Copy | Action::CopyText => s.stack.dismiss(id, now),
+            Action::Delete => {
+                card.trashed = trashed;
+                s.stack.deleted(id, now);
+            }
+            Action::Undo => {
+                card.deleting = false;
+                card.trashed = None;
+                // A copy back from another volume is a new file.
+                card.stamp = crate::editor::io::FileStamp::of(&card.file);
+                s.stack.restored(id, now);
+            }
+        }
+    }
+
+    /// Lets a card whose move to or from the trash failed run out again.
+    fn failed(&mut self, screen: &str, id: u32, action: Action) {
+        let now = self.now();
+        let Some(s) = self.screens.iter_mut().find(|s| s.name == screen) else {
+            return;
+        };
+        match action {
+            Action::Delete => {
+                s.stack.set_dragging(id, false);
+                if let Some(c) = s.cards.get_mut(&id) {
+                    c.deleting = false;
+                }
+            }
+            Action::Undo => {
+                s.stack.set_dragging(id, false);
+                s.stack.dismiss(id, now);
+            }
+            Action::Copy | Action::CopyText => {}
         }
     }
 
@@ -977,7 +1063,7 @@ impl Shell {
             let stale: Vec<u32> = s
                 .cards
                 .iter()
-                .filter(|(_, c)| !c.stale && actions::replaced(&c.file, c.stamp))
+                .filter(|(_, c)| !c.stale && !c.deleting && actions::replaced(&c.file, c.stamp))
                 .map(|(id, _)| *id)
                 .collect();
             for id in stale {

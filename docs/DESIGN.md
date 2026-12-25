@@ -162,6 +162,8 @@ saved by then, so a crash or a missed click can't lose it.
 - **Buttons**: Copy, Copy text, Pin and Delete are icons in a column right of the picture, always there, so nothing
   moves or covers the picture. They are brighter on the card under the pointer, and the one under the pointer shows
   its name on its left.
+- **Delete**: the file goes to the trash and a small "Deleted" with Undo takes the card's place for 5 seconds, level
+  with the card's middle so that a second click on Delete cannot press it.
 - **Drag it** into another app: drops the file.
 - **Click it**: opens the editor.
 - **Swipe or flick right**: dismisses it.

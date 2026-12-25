@@ -22,6 +22,10 @@ pub const PAD: f64 = 6.0;
 pub const BUTTON: f64 = 32.0;
 /// The label beside the button under the pointer: its height, and the space at each end of its text.
 const TIP_H: f64 = 26.0;
+/// The box that says a picture was deleted, and its Undo button's width.
+const DELETED_W: f64 = 160.0;
+const DELETED_H: f64 = 40.0;
+const UNDO_W: f64 = 64.0;
 pub const TIP_PAD: f64 = 10.0;
 
 /// The resting place of card `slot` (0 is the lowest).
@@ -88,6 +92,27 @@ pub fn picture_rect(card: Rect, w: f64, h: f64) -> Rect {
     )
 }
 
+/// What stands in a deleted card's place: "Deleted" and an Undo button. It is level with the middle of the card,
+/// so Undo is nowhere near where Delete was pressed.
+pub fn deleted_rect(card: Rect) -> Rect {
+    Rect::new(
+        card.right() - DELETED_W,
+        card.y + (card.h - DELETED_H) / 2.0,
+        DELETED_W,
+        DELETED_H,
+    )
+}
+
+/// The Undo button at the right end of `deleted`.
+pub fn undo_rect(deleted: Rect) -> Rect {
+    Rect::new(
+        deleted.right() - PAD - UNDO_W,
+        deleted.y + PAD,
+        UNDO_W,
+        deleted.h - 2.0 * PAD,
+    )
+}
+
 /// How long a card takes to slide in or out.
 pub const SLIDE_MS: u64 = 220;
 
@@ -107,12 +132,19 @@ pub fn slide_out_offset(from: f64, elapsed_ms: u64) -> f64 {
     from + (end - from).max(0.0) * t * t
 }
 
-/// The pointer-sensitive part of the surface when cards rest in `slots`: their resting rectangles.
-pub fn input_rects(slots: &[usize]) -> Vec<Rect> {
+/// The pointer-sensitive part of the surface when cards rest in `slots`, each with whether it is deleted: the
+/// resting rectangles of what is drawn there.
+pub fn input_rects(slots: &[(usize, bool)]) -> Vec<Rect> {
     slots
         .iter()
-        .filter(|&&s| s < MAX_CARDS)
-        .map(|&s| card_rect(s))
+        .filter(|&&(s, _)| s < MAX_CARDS)
+        .map(|&(s, deleted)| {
+            if deleted {
+                deleted_rect(card_rect(s))
+            } else {
+                card_rect(s)
+            }
+        })
         .collect()
 }
 
@@ -216,8 +248,11 @@ mod tests {
     #[test]
     fn input_covers_the_cards_on_show_and_no_more_than_the_stack_holds() {
         assert_eq!(input_rects(&[]).len(), 0);
-        assert_eq!(input_rects(&[0, 1]), vec![card_rect(0), card_rect(1)]);
-        assert_eq!(input_rects(&[2]), vec![card_rect(2)]);
-        assert_eq!(input_rects(&[0, 9]), vec![card_rect(0)]);
+        assert_eq!(
+            input_rects(&[(0, false), (1, false)]),
+            vec![card_rect(0), card_rect(1)]
+        );
+        assert_eq!(input_rects(&[(2, false)]), vec![card_rect(2)]);
+        assert_eq!(input_rects(&[(0, false), (9, false)]), vec![card_rect(0)]);
     }
 }

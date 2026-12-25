@@ -96,7 +96,8 @@ After a picture is saved, its thumbnail appears at the bottom right of that scre
 - Drag it into another app to drop the file there.
 - Swipe it to the right to dismiss it.
 
-Up to three stack. **Delete** moves the file to the trash.
+Up to three stack. **Delete** moves the file to the trash. **Undo**, shown in the thumbnail's place for a few seconds,
+brings it back.
 
 **Pin** keeps the picture above other windows. Drag it to move it, scroll to resize it. Double-click it, or
 click it and press Esc, to close it.

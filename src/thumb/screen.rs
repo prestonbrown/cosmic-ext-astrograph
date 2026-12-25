@@ -30,6 +30,10 @@ pub struct Card {
     pub stamp: Option<crate::editor::io::FileStamp>,
     /// The card was sent away because its file changed.
     pub stale: bool,
+    /// The file is being moved to the trash or is there, so it is not where the card says.
+    pub deleting: bool,
+    /// Where in the trash it is, for Undo.
+    pub trashed: Option<PathBuf>,
 }
 
 /// What exists only while the stack is on show.
@@ -40,7 +44,7 @@ struct Surface {
     viewport: WpViewport,
     ring: Ring,
     /// The places of the cards the input region covers.
-    region_slots: Option<Vec<usize>>,
+    region_slots: Option<Vec<(usize, bool)>>,
 }
 
 pub struct Screen {
@@ -210,7 +214,7 @@ impl Screen {
             icons,
             self.scale,
         );
-        let slots: Vec<usize> = views.iter().map(|v| v.slot).collect();
+        let slots: Vec<(usize, bool)> = views.iter().map(|v| (v.slot, v.deleted)).collect();
         if s.region_slots.as_ref() != Some(&slots) {
             if let Some(compositor) = &state.compositor {
                 let region = compositor.create_region(qh, ());
