@@ -186,7 +186,8 @@ fn the_active_window_is_saved_with_transparent_corners() {
     );
     let seen = r.events.lock().unwrap().clone();
     assert!(
-        seen.contains(&format!("add {SHOT} DP-1 1 6x4")),
+        // The screen's scale of 2, although the window's picture is at 1: the card is drawn at the screen's.
+        seen.contains(&format!("add {SHOT} DP-1 2 6x4")),
         "events: {seen:?}"
     );
 }

@@ -72,8 +72,11 @@ pub struct ActiveWindow {
     pub picture: Picture,
     /// Position and size of the screen it is on, in logical coordinates.
     pub screen: Rect,
-    /// Picture pixels per logical pixel, from the picture's width and the window's.
+    /// Picture pixels per logical pixel, from the picture's width and the window's. cosmic-comp draws a window's
+    /// own picture at 1, whatever the screen's scale.
     pub scale: f64,
+    /// Real pixels per logical pixel on that screen.
+    pub screen_scale: f64,
 }
 
 /// One screen's outcome from `screens`.
@@ -219,17 +222,18 @@ impl Capturer {
         let Some(info) = self.windows()?.into_iter().find(|w| w.active) else {
             return Ok(None);
         };
-        let screen = self
+        let (screen, screen_scale) = self
             .state
             .outputs
             .iter()
             .find(|o| o.name.as_deref() == Some(info.screen.as_str()))
-            .and_then(|o| o.logical)
+            .and_then(|o| Some((o.logical?, o.scale())))
             .ok_or(Error::ScreenNotReady)?;
         let picture = self.window(&info.id, pointer)?;
         let scale = scale_of(picture.upright_size().0, info.rect.w);
         Ok(Some(ActiveWindow {
             scale,
+            screen_scale: screen_scale.unwrap_or(scale),
             info,
             picture,
             screen,
@@ -494,6 +498,12 @@ fn scale_of(pixels: u32, logical_width: f64) -> f64 {
         return 1.0;
     }
     (pixels as f64 / logical_width * 120.0).round() / 120.0
+}
+
+/// Real pixels per logical pixel of a screen with the pixel size `mode`. The long side of the one is the long side of
+/// the other, however the screen is turned.
+fn screen_scale(mode: (i32, i32), logical: Rect) -> f64 {
+    scale_of(mode.0.max(mode.1).max(0) as u32, logical.w.max(logical.h))
 }
 
 /// Whether a window is on screen: not minimized, and on at least one workspace that is showing.

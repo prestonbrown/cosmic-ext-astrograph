@@ -69,11 +69,17 @@ pub(super) struct Output {
     pub name: Option<String>,
     /// Logical position and size, from xdg-output.
     pub logical: Option<Rect>,
+    /// The size in real pixels, not turned with the screen.
+    pub mode: Option<(i32, i32)>,
 }
 
 impl Output {
     pub fn ready(&self) -> bool {
         self.name.is_some() && self.logical.is_some()
+    }
+
+    pub fn scale(&self) -> Option<f64> {
+        Some(super::screen_scale(self.mode?, self.logical?))
     }
 }
 
@@ -402,6 +408,7 @@ impl Dispatch<WlRegistry, ()> for State {
                             xdg,
                             name: None,
                             logical: None,
+                            mode: None,
                         });
                         state.generation += 1;
                     }
@@ -493,10 +500,20 @@ impl Dispatch<WlOutput, u32> for State {
         _: &Connection,
         _: &QueueHandle<Self>,
     ) {
-        if let wl_output::Event::Name { name } = event
-            && let Some(i) = state.output_index(*global)
-        {
-            state.outputs[i].name = Some(name);
+        let Some(i) = state.output_index(*global) else {
+            return;
+        };
+        match event {
+            wl_output::Event::Name { name } => state.outputs[i].name = Some(name),
+            wl_output::Event::Mode {
+                flags: WEnum::Value(flags),
+                width,
+                height,
+                ..
+            } if flags.contains(wl_output::Mode::Current) => {
+                state.outputs[i].mode = Some((width, height));
+            }
+            _ => {}
         }
     }
 }

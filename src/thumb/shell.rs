@@ -416,7 +416,11 @@ impl Shell {
         };
         let stamp = crate::editor::io::FileStamp::of(&shot.file);
         let scale = shot.scale.max(1.0);
-        let logical = (image.w as f64 / scale, image.h as f64 / scale);
+        let picture_scale = shot.picture_scale.max(1.0);
+        let logical = (
+            image.w as f64 / picture_scale,
+            image.h as f64 / picture_scale,
+        );
         let place = picture_rect(
             crate::geometry::Rect::new(0.0, 0.0, CARD_W, CARD_H),
             logical.0,
@@ -454,6 +458,7 @@ impl Shell {
             Card {
                 file: shot.file,
                 picture: Picture { logical, pixels },
+                picture_scale,
                 stamp,
                 stale: false,
             },
@@ -765,7 +770,7 @@ impl Shell {
                             .screens
                             .iter()
                             .find(|s| s.name == screen)
-                            .map(|s| (s.scale, s.name.clone()))
+                            .and_then(|s| Some((s.cards.get(&id)?.picture_scale, s.name.clone())))
                             .unwrap_or((1.0, screen.to_owned()));
                         if self.pin(&file, &name, scale) {
                             self.dismiss(screen, id, now);

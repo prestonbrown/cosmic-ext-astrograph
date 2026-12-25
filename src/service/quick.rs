@@ -145,7 +145,8 @@ impl Worker {
         self.taken(&settings);
         let on = OnScreen {
             name: window.info.screen.clone(),
-            scale: window.scale,
+            scale: window.screen_scale,
+            picture_scale: window.scale,
             logical: (
                 window.screen.w.round() as i32,
                 window.screen.h.round() as i32,

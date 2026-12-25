@@ -357,6 +357,17 @@ fn eight_bit_formats_rank_before_ten_bit_and_alpha_follows_the_request() {
 }
 
 #[test]
+fn a_screen_has_the_same_scale_when_it_is_turned() {
+    let mode = (2560, 1600);
+    assert_eq!(screen_scale(mode, Rect::new(0.0, 0.0, 1280.0, 800.0)), 2.0);
+    assert_eq!(screen_scale(mode, Rect::new(0.0, 0.0, 800.0, 1280.0)), 2.0);
+    assert_eq!(
+        screen_scale(mode, Rect::new(0.0, 0.0, 2048.0, 1280.0)),
+        1.25
+    );
+}
+
+#[test]
 fn scale_is_the_pixel_to_logical_ratio_to_the_nearest_120th() {
     assert_eq!(scale_of(1920, 1920.0), 1.0);
     assert_eq!(scale_of(5120, 4096.0), 1.25);

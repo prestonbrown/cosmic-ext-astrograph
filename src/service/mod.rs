@@ -370,6 +370,8 @@ pub fn pick_screen(
 pub(crate) struct OnScreen {
     pub name: String,
     pub scale: f64,
+    /// The picture's pixels per logical pixel; a window's picture can have fewer than its screen.
+    pub picture_scale: f64,
     /// Logical size, whole pixels.
     pub logical: (i32, i32),
 }
@@ -379,6 +381,7 @@ impl From<&capture::Screen> for OnScreen {
         OnScreen {
             name: screen.name.clone(),
             scale: screen.scale,
+            picture_scale: screen.scale,
             logical: (
                 screen.logical.w.round() as i32,
                 screen.logical.h.round() as i32,
@@ -715,6 +718,7 @@ impl Worker {
                 file: path.clone(),
                 screen: screen.name,
                 scale: screen.scale,
+                picture_scale: screen.picture_scale,
                 logical: screen.logical,
             });
         }

@@ -24,6 +24,8 @@ use wayland_protocols_wlr::layer_shell::v1::client::{
 pub struct Card {
     pub file: PathBuf,
     pub picture: Picture,
+    /// The file's pixels per logical pixel.
+    pub picture_scale: f64,
     /// The file as it was when the picture was made; a different file there later makes the picture stale.
     pub stamp: Option<crate::editor::io::FileStamp>,
     /// The card was sent away because its file changed.

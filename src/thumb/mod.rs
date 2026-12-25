@@ -32,6 +32,8 @@ pub struct NewShot {
     /// That screen's real pixels per logical pixel and its logical size.
     pub scale: f64,
     pub logical: (i32, i32),
+    /// The picture's pixels per logical pixel.
+    pub picture_scale: f64,
 }
 
 /// What the service asks of the thumbnails.
@@ -203,6 +205,7 @@ mod tests {
             file: "/x/a.png".into(),
             screen: "S".into(),
             scale: 1.0,
+            picture_scale: 1.0,
             logical: (10, 10),
         };
         match h.send(Cmd::Add(shot.clone())) {

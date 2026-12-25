@@ -184,6 +184,7 @@ impl ScreenSource for FakeScreens {
             picture: window_picture(),
             screen: Rect::new(0.0, 0.0, 6.0, 4.0),
             scale: 1.0,
+            screen_scale: 2.0,
         }))
     }
     fn active_screens(&mut self) -> capture::ActiveScreens {
