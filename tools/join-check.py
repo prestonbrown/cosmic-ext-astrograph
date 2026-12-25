@@ -117,7 +117,6 @@ def setup():
                 f"ASTROGRAPH_EDITOR_TRACE=1 exec '{EDITOR}' \"$2\" 2>> '{V}/editor-'$$'.log'\n")
     os.chmod(WRAPPER, 0o755)
     open(STARTS, "w").close()
-    # A smaller notes window for the README pictures sits whole on the screen, in the middle.
     nest("bg", "notes", "python3", "-I", os.path.join(ROOT, "tools", "demo-window.py"))
     time.sleep(3)
 
