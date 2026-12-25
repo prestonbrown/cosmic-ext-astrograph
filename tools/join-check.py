@@ -118,8 +118,7 @@ def setup():
     os.chmod(WRAPPER, 0o755)
     open(STARTS, "w").close()
     # A smaller notes window for the README pictures sits whole on the screen, in the middle.
-    size = ["env", "DEMO_WIDTH=820", "DEMO_HEIGHT=540"] if SCENARIOS == ["shots"] else []
-    nest("bg", "notes", *size, "python3", "-I", os.path.join(ROOT, "tools", "demo-window.py"))
+    nest("bg", "notes", "python3", "-I", os.path.join(ROOT, "tools", "demo-window.py"))
     time.sleep(3)
 
 
