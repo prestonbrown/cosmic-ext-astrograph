@@ -1,8 +1,9 @@
 #!/bin/bash
 # readme-shots.sh OUTDIR: every screenshot in docs/images, made again with one command: selection with the toolbar,
 # window mode, options, the list of keys, thumbnail, pin, editor. The made-up desktop comes from tools/scene.py, on a
-# 1280x800 screen at 200 %, cut to its subject and not scaled. PROFILE picks the made-up theme (default dark, see theme-profile.sh). Everything runs in a
-# nested compositor or virtual desktop with scratch folders. Never touches the live desktop or reads the user's config.
+# 1280x800 screen at 200 %, cut to its subject and not scaled. PROFILE picks the made-up theme (default dark, see
+# theme-profile.sh). Everything runs in a nested compositor or virtual desktop with scratch
+# folders. Never touches the live desktop or reads the user's config.
 set -u
 cd "$(dirname "$0")/.." || exit 1
 ROOT=$PWD
@@ -85,9 +86,11 @@ picture window
 client cancel; sleep 1
 # Options open.
 client region; sleep 1.5
-read -r ox oy <<< "$(rect Options)"
-send "move $ox $oy" "wait 0.3" "down" "up"; sleep 0.8
+send "move 800 470" "wait 0.3" "key o"; sleep 0.8
 picture options
+# The panel covers part of the map, right above the toolbar.
+same=$(magick "$OUT/region.png" "$OUT/options.png" -crop 300x300+1000+700 +repage -metric AE -compare -format '%[distortion]' info:)
+awk "BEGIN { exit !(${same:-0} > 0.1) }" || fail "the Options panel is not in the picture ($same)"
 # The list of keys, opened from the keyboard.
 send "key f1"; sleep 0.8
 picture keys
