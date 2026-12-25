@@ -1210,14 +1210,11 @@ mod tests {
     }
 
     fn bin(programs: &[(&str, &str)]) -> Bin {
-        use std::os::unix::fs::PermissionsExt;
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("bin");
         fs::create_dir(&path).unwrap();
         for (name, body) in programs {
-            let file = path.join(name);
-            fs::write(&file, format!("#!/bin/sh\n{body}\n")).unwrap();
-            fs::set_permissions(&file, fs::Permissions::from_mode(0o755)).unwrap();
+            crate::test_script::write(&path.join(name), body);
         }
         Bin { _dir: dir, path }
     }

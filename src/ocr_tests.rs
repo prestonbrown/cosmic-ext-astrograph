@@ -3,7 +3,6 @@ use crate::editor::io::Format;
 use crate::editor::marks::{Doc, Pt, RedactStyle, Shape, Style};
 use crate::editor::render;
 use crate::overlay::text::Text;
-use std::os::unix::fs::PermissionsExt;
 use std::sync::atomic::AtomicBool;
 
 fn white(w: u32, h: u32) -> Picture {
@@ -49,8 +48,7 @@ fn never() -> AtomicBool {
 
 fn fake(dir: &Path, name: &str, script: &str) -> PathBuf {
     let p = dir.join(name);
-    std::fs::write(&p, format!("#!/bin/sh\n{script}\n")).unwrap();
-    std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
+    crate::test_script::write(&p, script);
     p
 }
 

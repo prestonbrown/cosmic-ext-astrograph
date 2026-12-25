@@ -24,3 +24,6 @@ pub mod settings;
 pub mod sound;
 pub mod testing;
 pub mod thumb;
+
+#[cfg(test)]
+mod test_script;

@@ -157,11 +157,10 @@ mod tests {
             let file = self.p("bin").join(name);
             let log = self.p("log");
             let text = format!(
-                "#!/bin/sh\nfor last; do :; done\necho \"{name} $last\" >> '{}'\n{then}\n",
+                "for last; do :; done\necho \"{name} $last\" >> '{}'\n{then}",
                 log.display()
             );
-            fs::write(&file, text).unwrap();
-            fs::set_permissions(&file, fs::Permissions::from_mode(0o755)).unwrap();
+            crate::test_script::write(&file, &text);
         }
         fn play(&self) -> Result<(), String> {
             play(
