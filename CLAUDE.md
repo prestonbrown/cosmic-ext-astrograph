@@ -12,6 +12,7 @@ cargo build --release
 cargo test --workspace
 cargo fmt --check
 cargo clippy --workspace --all-targets   # no new warnings
+tools/menu-check.py   # the editor's menu bar in vdesk; NESTED=1 runs it in cosmic-comp
 ```
 
 `tools/nest.sh` runs a nested cosmic-comp inside vdesk for tests that need COSMIC's own protocols. Its nested output

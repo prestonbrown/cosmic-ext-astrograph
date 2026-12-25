@@ -130,7 +130,7 @@ pub fn menu_bar<'a>(app: &App) -> Element<'a, Message> {
         .into_element(
             app.core(),
             &app.menu_keys,
-            widget::Id::new("astrograph-menu"),
+            app.menus.id(),
             Message::Surface,
             vec![
                 ("File".to_owned(), file),

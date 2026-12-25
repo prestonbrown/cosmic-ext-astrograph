@@ -86,6 +86,7 @@
           <li>The thumbnail of a window taken with Alt+Print Screen is sharp on a scaled screen</li>
           <li>A click on Options or another button of the selection bar always shows its result at once</li>
           <li>Shorter texts, and About says "Source code"</li>
+          <li>Menus open on every click, also right after another menu was used or closed, and Escape closes an open menu</li>
         </ul>
       </description>
     </release>

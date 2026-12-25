@@ -15,6 +15,7 @@
 - A click on Options or another button of the selection bar always shows its result at once, also on a busy computer.
 - Shorter texts.
 - About says "Source code" instead of "Repository".
+- Menus open on every click, also right after another menu was used or closed. Escape closes an open menu.
 
 ## 0.2.1 (2026-12-24)
 

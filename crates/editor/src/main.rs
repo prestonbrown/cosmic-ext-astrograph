@@ -5,6 +5,7 @@ mod exit;
 mod help;
 mod holders;
 mod icons;
+mod menus;
 mod panel;
 mod surface;
 mod text;

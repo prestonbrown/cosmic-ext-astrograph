@@ -31,6 +31,7 @@ use cosmic_ext_astrograph::portal;
 use crate::exit::{ExitGate, leave};
 use crate::help::{self, Drawer, Entry};
 use crate::holders::hand_over_within_limit;
+use crate::menus::Menus;
 use crate::panel;
 use crate::surface::{Input, Surface, redraw_summary};
 
@@ -185,6 +186,7 @@ pub struct App {
     drawer: Option<Drawer>,
     about: About,
     pub menu_keys: std::collections::HashMap<widget::menu::KeyBind, Entry>,
+    pub menus: Menus,
     /// A file chooser is open.
     choosing: bool,
     gate: ExitGate,
@@ -783,6 +785,9 @@ impl App {
             };
         }
         let escape = matches!(key, IcedKey::Named(Named::Escape));
+        if escape && self.menus.close() {
+            return Task::none();
+        }
         if self.dialog.is_some() {
             if escape {
                 self.dialog = None;
@@ -852,6 +857,7 @@ impl Application for App {
     }
 
     fn on_close_requested(&self, id: window::Id) -> Option<Message> {
+        self.menus.closed(id);
         Some(Message::WindowClosing(id))
     }
 
@@ -876,6 +882,7 @@ impl Application for App {
             }
             (_, Err(e)) => (None, Some(format!("No font could be loaded: {e}."))),
         };
+        let (menus, menu_actions) = Menus::new("astrograph-menu");
         let app = App {
             core,
             window_scale: 1.0,
@@ -900,6 +907,7 @@ impl Application for App {
             drawer: None,
             about: help::about(),
             menu_keys: help::menu_keys(),
+            menus,
             choosing: false,
             gate: ExitGate::default(),
             trace: std::env::var_os("ASTROGRAPH_EDITOR_TRACE").is_some(),
@@ -909,7 +917,7 @@ impl Application for App {
         } else {
             Task::none()
         };
-        (app, task)
+        (app, Task::batch([menu_actions, task]))
     }
 
     fn system_theme_update(
@@ -1071,9 +1079,8 @@ impl Application for App {
                 }
             }
             Message::Surface(a) => {
-                return cosmic::task::message(cosmic::Action::Cosmic(
-                    cosmic::app::Action::Surface(a),
-                ));
+                self.menus.send(a);
+                return Task::none();
             }
             Message::Run(cmd) => task = self.run_command(cmd),
             Message::Show(what) => self.show(what),

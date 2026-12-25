@@ -808,15 +808,8 @@ def scenario_help():
         r.send("move 130 60", settle=0.3)
         _, _, ch, rows = read_png(r.shot(f"help-{shade}-menu.png"))
         bare = px(rows, ch, *spot)
-        # On a loaded machine the menu bar can miss a click; every repeat is printed.
-        for tries in range(1, 4):
-            r.send("move 130 22", "down", "up")
-            if until(r, f"help-{shade}-menu.png", lambda c: c != bare, spot):
-                break
-            print(f"note the View menu did not open on click {tries}, load {open('/proc/loadavg').read().split()[0]}", flush=True)
-            r.send("move 130 60", settle=0.3)
-        else:
-            check(False, "the View menu opens")
+        r.send("move 130 22", "down", "up")
+        check(until(r, f"help-{shade}-menu.png", lambda c: c != bare, spot), "the View menu opens")
         r.send("move 150 202", "down", "up")
 
     for dark in (True, False):
