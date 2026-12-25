@@ -199,6 +199,22 @@ impl Picture {
         Picture::from_fd(fd, width, height, stride, format, transform)
     }
 
+    /// A picture with rows packed without padding, whose bytes `fill` writes.
+    pub(super) fn filled(
+        width: u32,
+        height: u32,
+        format: PixelFormat,
+        transform: Transform,
+        fill: impl FnOnce(&mut [u8]),
+    ) -> Result<Picture, Error> {
+        let len = width as usize * height as usize * 4;
+        let fd = memfd(len)?;
+        let mut map = Mapping::new(&fd, len, true)?;
+        fill(map.as_mut_slice());
+        drop(map);
+        Picture::from_fd(fd, width, height, width * 4, format, transform)
+    }
+
     fn check(&self) -> Result<(), Error> {
         let bad = |what: &str| {
             Err(Error::BadPicture(format!(

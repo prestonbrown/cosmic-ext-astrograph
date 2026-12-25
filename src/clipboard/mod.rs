@@ -9,8 +9,8 @@
 mod transfer;
 
 use std::os::fd::AsRawFd;
-use std::sync::Arc;
 use std::sync::mpsc;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use wayland_client::protocol::{wl_registry, wl_seat};
@@ -56,6 +56,9 @@ const READY_TIME: Duration = Duration::from_secs(3);
 
 /// Where the service puts pictures.
 pub trait ClipboardSink: Send + Sync {
+    /// Says a copy is coming, so what does not depend on its content can be done meanwhile. Safe to call for a copy
+    /// that never comes.
+    fn prepare(&self) {}
     /// Makes `png` the clipboard's content. Returns once the compositor has it, or says why not.
     fn set_png(&self, png: Arc<Vec<u8>>) -> Result<(), String>;
     /// Makes `text` (UTF-8) the clipboard's content, as plain text.
@@ -91,9 +94,22 @@ impl Protocol {
 pub struct Clipboard {
     /// Use only this protocol. Normally unset: `ext` when the compositor has it, else `wlr`.
     pub only: Option<Protocol>,
+    /// A thread that is connected, or connecting, and waits for something to offer.
+    waiting: Mutex<Option<mpsc::Sender<Copy>>>,
 }
 
+/// Something to offer and where to say whether the compositor took it.
+type Copy = (Content, mpsc::Sender<Result<(), String>>);
+
+/// How long a prepared connection waits for a copy before it is given up.
+const PREPARED_TIME: Duration = Duration::from_secs(10);
+
 impl ClipboardSink for Clipboard {
+    fn prepare(&self) {
+        // Without a thread the copy itself tries again and reports what is wrong.
+        *self.waiting.lock().unwrap() = self.start().ok();
+    }
+
     fn set_png(&self, png: Arc<Vec<u8>>) -> Result<(), String> {
         self.set(Content::png(png))
     }
@@ -104,20 +120,51 @@ impl ClipboardSink for Clipboard {
 }
 
 impl Clipboard {
-    fn set(&self, content: Content) -> Result<(), String> {
+    pub fn new(only: Option<Protocol>) -> Clipboard {
+        Clipboard {
+            only,
+            ..Clipboard::default()
+        }
+    }
+
+    /// Starts a thread that connects and offers the first content it is sent.
+    fn start(&self) -> Result<mpsc::Sender<Copy>, String> {
         let (tx, rx) = mpsc::channel();
         let only = self.only;
         std::thread::Builder::new()
             .name("clipboard".into())
             .stack_size(512 * 1024)
-            .spawn(move || serve(content, only, tx))
+            .spawn(move || serve(only, rx))
             .map_err(|e| format!("cannot start the clipboard thread: {e}"))?;
-        match rx.recv_timeout(READY_TIME) {
-            Ok(result) => result,
-            Err(_) => Err("the compositor did not accept the clipboard in time".into()),
+        Ok(tx)
+    }
+
+    fn set(&self, content: Content) -> Result<(), String> {
+        let prepared = self.waiting.lock().unwrap().take();
+        if let Some(waiting) = prepared {
+            match offer_through(&waiting, content.clone()) {
+                // It waited too long or lost its compositor: a new connection is made.
+                Err(e) if e != LATE => {}
+                result => return result,
+            }
         }
+        offer_through(&self.start()?, content)
     }
 }
+
+fn offer_through(thread: &mpsc::Sender<Copy>, content: Content) -> Result<(), String> {
+    let (tx, rx) = mpsc::channel();
+    let gone = || "the clipboard thread ended".to_owned();
+    thread.send((content, tx)).map_err(|_| gone())?;
+    rx.recv_timeout(READY_TIME).unwrap_or_else(|e| {
+        Err(match e {
+            mpsc::RecvTimeoutError::Timeout => LATE.to_owned(),
+            mpsc::RecvTimeoutError::Disconnected => gone(),
+        })
+    })
+}
+
+const LATE: &str = "the compositor did not accept the clipboard in time";
 
 enum Manager {
     Ext(ext::Manager),
@@ -502,19 +549,44 @@ type Setup = (
     Protocol,
 );
 
-fn setup(content: Content, only: Option<Protocol>) -> Result<Setup, String> {
+/// Connects, waits for something to offer and offers it. What came of it goes to whoever sent the content.
+fn setup(only: Option<Protocol>, copies: &mpsc::Receiver<Copy>) -> Option<Setup> {
+    let connected = connect();
+    let (content, ready) = copies.recv_timeout(PREPARED_TIME).ok()?;
+    let offered = connected.and_then(|connected| offer(connected, content, only));
+    let (result, setup) = match offered {
+        Ok(setup) => (Ok(()), Some(setup)),
+        Err(e) => (Err(e), None),
+    };
+    if let Some((.., used)) = &setup {
+        crate::log!("clipboard offered through {}", used.name());
+    }
+    let _ = ready.send(result);
+    setup
+}
+
+type Connected = (Connection, wayland_client::EventQueue<State>, State);
+
+fn connect() -> Result<Connected, String> {
     let conn = Connection::connect_to_env().map_err(|e| format!("no compositor: {e}"))?;
     let mut queue = conn.new_event_queue();
     let qh = queue.handle();
     conn.display().get_registry(&qh, ());
-    let mut state = State {
-        transfers: Some(Transfers::new(content.bytes.clone())),
-        content: Some(content.clone()),
-        ..State::default()
-    };
+    let mut state = State::default();
     queue
         .roundtrip(&mut state)
         .map_err(|e| format!("compositor connection: {e}"))?;
+    Ok((conn, queue, state))
+}
+
+fn offer(
+    (conn, mut queue, mut state): Connected,
+    content: Content,
+    only: Option<Protocol>,
+) -> Result<Setup, String> {
+    let qh = queue.handle();
+    state.transfers = Some(Transfers::new(content.bytes.clone()));
+    state.content = Some(content.clone());
     let seat = state.seat.clone().ok_or("the compositor has no seat")?;
     let ext = state.ext.clone().filter(|_| only != Some(Protocol::Wlr));
     let wlr = state.wlr.clone().filter(|_| only != Some(Protocol::Ext));
@@ -551,17 +623,11 @@ fn keep_serving(cancelled: bool, no_transfers: bool) -> bool {
     !cancelled || !no_transfers
 }
 
-fn serve(content: Content, only: Option<Protocol>, ready: mpsc::Sender<Result<(), String>>) {
-    let (conn, mut queue, mut state, _held, used) = match setup(content, only) {
-        Ok(parts) => parts,
-        Err(e) => {
-            let _ = ready.send(Err(e));
-            return;
-        }
+fn serve(only: Option<Protocol>, copies: mpsc::Receiver<Copy>) {
+    let Some((conn, mut queue, mut state, _held, _)) = setup(only, &copies) else {
+        return;
     };
-    crate::log!("clipboard offered through {}", used.name());
-    let _ = ready.send(Ok(()));
-    drop(ready);
+    drop(copies);
     while keep_serving(state.cancelled, transfers_empty(&state)) {
         if queue.dispatch_pending(&mut state).is_err() || queue.flush().is_err() {
             return;
@@ -610,6 +676,19 @@ mod tests {
         assert!(keep_serving(false, false), "offered and pasting");
         assert!(keep_serving(true, false), "replaced, a paste still running");
         assert!(!keep_serving(true, true), "replaced and done");
+    }
+
+    #[test]
+    fn a_connection_that_gave_up_waiting_is_told_apart_from_a_slow_compositor() {
+        // The first is tried again on a new connection; after the second the copy may still arrive.
+        let (thread, copies) = mpsc::channel();
+        drop(copies);
+        let gone = offer_through(&thread, Content::png(Arc::new(vec![1])));
+        assert_eq!(gone, Err("the clipboard thread ended".to_owned()));
+        let (thread, copies) = mpsc::channel::<Copy>();
+        std::thread::spawn(move || drop(copies.recv()));
+        let gone = offer_through(&thread, Content::png(Arc::new(vec![1])));
+        assert_eq!(gone, Err("the clipboard thread ended".to_owned()));
     }
 
     #[test]

@@ -15,6 +15,7 @@ mod convert;
 mod error;
 mod mru;
 mod picture;
+mod sharp;
 mod state;
 
 pub use convert::{Image, to_rgb, to_rgba, upright_pixel};
@@ -26,6 +27,7 @@ use state::{Finished, State, Target};
 use std::os::fd::AsRawFd;
 use std::time::{Duration, Instant};
 use wayland_client::backend::WaylandError;
+use wayland_client::protocol::wl_output::WlOutput;
 use wayland_client::{Connection, EventQueue};
 
 /// How long a capture, or a round trip to the compositor, may take.
@@ -72,8 +74,7 @@ pub struct ActiveWindow {
     pub picture: Picture,
     /// Position and size of the screen it is on, in logical coordinates.
     pub screen: Rect,
-    /// Picture pixels per logical pixel, from the picture's width and the window's. cosmic-comp draws a window's
-    /// own picture at 1, whatever the screen's scale.
+    /// Picture pixels per logical pixel, from the picture's width and the window's.
     pub scale: f64,
     /// Real pixels per logical pixel on that screen.
     pub screen_scale: f64,
@@ -302,37 +303,98 @@ impl Capturer {
         Ok(())
     }
 
-    /// One window's own contents, even when other windows cover it. A window with rounded corners keeps its
-    /// alpha (see the module comment).
+    /// One window's own contents, even when other windows cover it, at the real pixels of the screen that shows
+    /// most of it. What is covered or off the screen is enlarged from the compositor's own picture of the window,
+    /// which has one pixel per logical pixel (see `sharp`). A window with rounded corners keeps its alpha (see
+    /// the module comment).
     pub fn window(&mut self, id: &WindowId, pointer: bool) -> Result<Picture, Error> {
         let begun = Instant::now();
         self.refresh()?;
         self.state.require_windows()?;
-        let handle = self
-            .state
-            .toplevels
-            .iter()
-            .find(|t| t.identifier.as_deref() == Some(id.0.as_str()))
-            .map(|t| t.ext.clone())
-            .ok_or(Error::NoSuchWindow)?;
-        let qh = self.queue.handle();
-        let job = self
-            .state
-            .start_job(&Target::Toplevel(handle), pointer, true, &qh)?;
-        let waited = self.wait_jobs(&[job]);
-        let outcome = self.state.finish_job(job).and_then(to_picture);
-        self.flush();
-        waited?;
+        let mut shots = self.window_shots(id, pointer)?;
+        // A window that is just changing its size is not where the last report says; the next one is due.
+        if shots.on.is_some() && !shots.in_place() {
+            self.refresh()?;
+            shots = self.window_shots(id, pointer)?;
+        }
+        let captured = begun.elapsed();
+        let (outcome, share) = match shots.on {
+            None => (Ok(shots.own_shown.unwrap_or(shots.own)), None),
+            Some(_) => match shots.sharpen() {
+                Ok((picture, share)) => (Ok(picture), Some(share)),
+                Err(e) => (Err(e), None),
+            },
+        };
         log(&format!(
-            "window: {} in {} ms",
+            "window: {} in {} ms{}",
             if outcome.is_ok() {
                 "captured"
             } else {
                 "failed"
             },
-            begun.elapsed().as_millis()
+            captured.as_millis(),
+            share.map_or(String::new(), |s| format!(
+                ", {:.0}% at real pixels in {} ms more",
+                s * 100.0,
+                (begun.elapsed() - captured).as_millis()
+            ))
         ));
         outcome
+    }
+
+    /// Captures a window and, when they are scaled, the screens it is on. All together, so the pictures show the
+    /// same moment.
+    fn window_shots(&mut self, id: &WindowId, pointer: bool) -> Result<WindowShots, Error> {
+        let toplevel = self
+            .state
+            .toplevels
+            .iter()
+            .find(|t| t.identifier.as_deref() == Some(id.0.as_str()))
+            .ok_or(Error::NoSuchWindow)?;
+        let handle = toplevel.ext.clone();
+        let on = place(&toplevel.geometry, &self.state);
+
+        // With the pointer wanted, the pictures without it are the ones compared, because it is drawn at another
+        // size in a window's own picture.
+        let modes: &[bool] = match (pointer, on.is_some()) {
+            (true, true) => &[false, true],
+            (true, false) => &[true],
+            (false, _) => &[false],
+        };
+        let targets: Vec<Target> = std::iter::once(Target::Toplevel(handle))
+            .chain(
+                on.iter()
+                    .flat_map(|on| &on.screens)
+                    .map(|(wl, _)| Target::Output(wl.clone())),
+            )
+            .collect();
+        let qh = self.queue.handle();
+        let mut jobs = Vec::new();
+        for pointer in modes {
+            for target in &targets {
+                let window = matches!(target, Target::Toplevel(_));
+                jobs.push(self.state.start_job(target, *pointer, window, &qh));
+            }
+        }
+        let ids: Vec<u64> = jobs
+            .iter()
+            .filter_map(|j| j.as_ref().ok().copied())
+            .collect();
+        let waited = self.wait_jobs(&ids);
+        let mut plain: Vec<Result<Picture, Error>> = jobs
+            .into_iter()
+            .map(|job| self.state.finish_job(job?).and_then(to_picture))
+            .collect();
+        self.flush();
+        waited?;
+        let mut shown = plain.split_off(targets.len());
+        Ok(WindowShots {
+            on,
+            own: plain.remove(0)?,
+            own_shown: (!shown.is_empty()).then(|| shown.remove(0)).transpose()?,
+            screens: plain,
+            screens_shown: shown,
+        })
     }
 
     /// Handles what the compositor sent while nothing was asked, so a long-lived `Capturer` does not pile it up.
@@ -523,6 +585,101 @@ fn best_screen<'a>(
         Some(((output, *rect), overlap(rect, logical.w, logical.h)))
     });
     largest(candidates)
+}
+
+/// Where a window is on screens that are not at scale 1. `S` names a screen.
+#[derive(Debug, PartialEq)]
+struct OnScaled<S> {
+    /// Its rectangle on the screen that shows most of it, and that screen's scale.
+    rect: Rect,
+    scale: f64,
+    /// Every screen of that scale it is on, with its rectangle there. A window can reach over two.
+    screens: Vec<(S, Rect)>,
+}
+
+/// The pictures a window's real pixels are put together from.
+struct WindowShots {
+    on: Option<OnScaled<WlOutput>>,
+    /// The window's own picture; without the pointer when there is one with it.
+    own: Picture,
+    own_shown: Option<Picture>,
+    /// The screens in the order of `OnScaled::screens`, likewise.
+    screens: Vec<Result<Picture, Error>>,
+    screens_shown: Vec<Result<Picture, Error>>,
+}
+
+impl WindowShots {
+    /// Whether the window's own picture has the size the compositor reported for the window.
+    fn in_place(&self) -> bool {
+        let (w, h) = self.own.upright_size();
+        self.on
+            .as_ref()
+            .is_some_and(|on| (f64::from(w), f64::from(h)) == (on.rect.w, on.rect.h))
+    }
+
+    /// The window at the real pixels of its screen, and the share of it a screen showed. A screen that could not
+    /// be captured counts as not showing it.
+    fn sharpen(&self) -> Result<(Picture, f64), Error> {
+        let (rect, scale) = self
+            .on
+            .as_ref()
+            .map_or((Rect::default(), 1.0), |on| (on.rect, on.scale));
+        let (w, h) = self.own.upright_size();
+        let placed = sharp::Placed::new(
+            &Rect::new(rect.x, rect.y, f64::from(w), f64::from(h)),
+            scale,
+        );
+        let mut views = Vec::new();
+        for (i, (_, rect)) in self.on.iter().flat_map(|on| &on.screens).enumerate() {
+            let plain = self.screens.get(i).and_then(|p| p.as_ref().ok());
+            let shown = match self.screens_shown.get(i) {
+                Some(shown) => shown.as_ref().ok(),
+                None => plain,
+            };
+            if let (true, Some(plain), Some(shown)) = (self.in_place(), plain, shown) {
+                let at = sharp::Placed::new(rect, scale);
+                views.push(sharp::View {
+                    plain,
+                    shown,
+                    at: (at.x, at.y),
+                });
+            }
+        }
+        sharp::sharpen(
+            &self.own,
+            self.own_shown.as_ref().unwrap_or(&self.own),
+            (placed.w, placed.h),
+            &views,
+        )
+    }
+}
+
+fn place(geometry: &[(u32, Rect)], state: &State) -> Option<OnScaled<WlOutput>> {
+    on_scaled(geometry.iter().filter_map(|(global, rect)| {
+        let output = state.outputs.iter().find(|o| o.global == *global)?;
+        let shows = overlap(rect, output.logical?.w, output.logical?.h);
+        Some((output.wl.clone(), *rect, shows, output.scale()?))
+    }))
+}
+
+/// From every screen a window is on: the screen, the window's rectangle there, how much of the window it shows and
+/// its scale. `None` when the window's own picture already has the real pixels of the screen that shows most of it.
+fn on_scaled<S: Clone>(
+    screens: impl Iterator<Item = (S, Rect, f64, f64)> + Clone,
+) -> Option<OnScaled<S>> {
+    let (rect, scale) = largest(
+        screens
+            .clone()
+            .map(|(_, rect, shows, s)| ((rect, s), shows)),
+    )?;
+    (scale != 1.0).then(|| OnScaled {
+        rect,
+        scale,
+        screens: screens
+            .filter(|(.., s)| *s == scale)
+            .map(|(screen, rect, ..)| (screen, rect))
+            .collect(),
+    })
 }
 
 /// The item with the greatest weight; the first of equals.

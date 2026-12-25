@@ -63,11 +63,11 @@ pub fn run() -> i32 {
         timing,
         OverlaySelector::folder_chooser(),
     ));
-    let clipboard = Arc::new(Clipboard {
-        only: std::env::var("ASTROGRAPH_DATA_CONTROL")
+    let clipboard = Arc::new(Clipboard::new(
+        std::env::var("ASTROGRAPH_DATA_CONTROL")
             .ok()
             .and_then(|w| Protocol::parse(&w)),
-    });
+    ));
     let thumbs = Arc::new(Thumbs::new({
         let (clipboard, dirs, notifier) = (clipboard.clone(), dirs.clone(), notifier.clone());
         move || thumb::Config {

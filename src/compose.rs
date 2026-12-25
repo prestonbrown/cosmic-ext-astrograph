@@ -188,7 +188,7 @@ pub fn compose(parts: &[Part]) -> Option<Image> {
 }
 
 /// Runs `work(first_row, rows)` on bands of whole rows of `data`, side by side.
-fn par_rows(data: &mut [u8], row_bytes: usize, work: impl Fn(usize, &mut [u8]) + Sync) {
+pub(crate) fn par_rows(data: &mut [u8], row_bytes: usize, work: impl Fn(usize, &mut [u8]) + Sync) {
     let rows = data.len() / row_bytes.max(1);
     let threads = std::thread::available_parallelism()
         .map_or(1, |n| n.get())
@@ -294,6 +294,46 @@ pub fn resize(src: &[u8], size: (usize, usize), channels: usize, to: (usize, usi
         }
     });
     data
+}
+
+/// Single pixels of a 4-channel picture at another size, for when few are needed. The same filter as [`resize`].
+pub(crate) struct Resizer<'a> {
+    src: &'a [u8],
+    row_bytes: usize,
+    xs: Taps,
+    ys: Taps,
+}
+
+impl<'a> Resizer<'a> {
+    pub fn new(src: &'a [u8], size: (usize, usize), to: (usize, usize)) -> Resizer<'a> {
+        Resizer {
+            src,
+            row_bytes: size.0 * 4,
+            xs: taps(size.0, to.0),
+            ys: taps(size.1, to.1),
+        }
+    }
+
+    pub fn pixel(&self, x: usize, y: usize) -> [u8; 4] {
+        let (x, y) = (x * self.xs.per, y * self.ys.per);
+        let mut acc = [0f32; 4];
+        for (j, down) in self.ys.inputs[y..y + self.ys.per]
+            .iter()
+            .zip(&self.ys.weights[y..y + self.ys.per])
+        {
+            let row = &self.src[*j as usize * self.row_bytes..][..self.row_bytes];
+            for (i, across) in self.xs.inputs[x..x + self.xs.per]
+                .iter()
+                .zip(&self.xs.weights[x..x + self.xs.per])
+            {
+                let px = &row[*i as usize * 4..][..4];
+                for (a, v) in acc.iter_mut().zip(px) {
+                    *a += f32::from(*v) * down * across;
+                }
+            }
+        }
+        acc.map(|a| a.round().clamp(0.0, 255.0) as u8)
+    }
 }
 
 #[cfg(test)]

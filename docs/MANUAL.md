@@ -61,6 +61,7 @@ Screen takes the focused window.
 picture is taken at zero. Press the shortcut again to stop it.
 
 Files are named like `Screenshot 2026-12-18 at 20.42.10.png`. Pictures are saved at the screen's real pixels.
+On a scaled screen, the parts of a window that another window covers or that are off the screen are a little softer.
 
 ## Options
 

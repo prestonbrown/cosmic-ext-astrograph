@@ -1,6 +1,8 @@
 //! Upright 8-bit pixels from a picture: the transform undone, the format decoded.
 
 use super::{Error, Picture, PixelFormat, Transform};
+use crate::compose::par_rows;
+use crate::geometry::PixelRect;
 
 /// Upright pixels, `channels` bytes each (3 for RGB, 4 for RGBA), rows packed without padding.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -64,42 +66,67 @@ pub fn upright_pixel(picture: &Picture, bytes: &[u8], x: u32, y: u32) -> Option<
     Some(decoder(picture.format())(word))
 }
 
+/// The upright pixels in `rect`, which must be inside the image, as `[r, g, b, a]` with the colors as stored
+/// (premultiplied if the format has alpha).
+pub(super) fn premultiplied(picture: &Picture, rect: PixelRect) -> Result<Vec<[u8; 4]>, Error> {
+    read(picture, rect, |px| px)
+}
+
 fn convert(picture: &Picture, channels: u8) -> Result<Image, Error> {
+    let (width, height) = picture.upright_size();
+    let rect = PixelRect::new(0, 0, width, height);
+    let data = if channels == 3 {
+        read(picture, rect, |[r, g, b, _]| [r, g, b])?.into_flattened()
+    } else if picture.format().has_alpha() {
+        read(picture, rect, |[r, g, b, a]| {
+            [straight(r, a), straight(g, a), straight(b, a), a]
+        })?
+        .into_flattened()
+    } else {
+        read(picture, rect, |px| px)?.into_flattened()
+    };
+    Ok(Image {
+        width,
+        height,
+        channels,
+        data,
+    })
+}
+
+/// The upright pixels in `rect`, each decoded to `[r, g, b, a]` as stored and turned into `N` bytes by `each`. Bands
+/// of rows are worked on side by side.
+fn read<const N: usize>(
+    picture: &Picture,
+    rect: PixelRect,
+    each: impl Fn([u8; 4]) -> [u8; N] + Sync,
+) -> Result<Vec<[u8; N]>, Error> {
     let (w, h) = picture.upright_size();
+    if !rect.fits_in(w, h) {
+        return Err(Error::BadPicture("a part outside the picture".into()));
+    }
     let map = picture.map()?;
     let bytes = map.as_slice();
     let stride = picture.stride() as i64;
     let walk = walk(picture.transform(), w as i64, h as i64);
     let decode = decoder(picture.format());
-    let unpremultiply = channels == 4 && picture.format().has_alpha();
-
-    let mut data = Vec::with_capacity(w as usize * h as usize * channels as usize);
-    for y in 0..h as i64 {
-        let row = (
-            walk.origin.0 + y * walk.step_y.0,
-            walk.origin.1 + y * walk.step_y.1,
-        );
-        for x in 0..w as i64 {
-            let px = row.0 + x * walk.step_x.0;
-            let py = row.1 + x * walk.step_x.1;
-            let at = (py * stride + px * 4) as usize;
-            let word = u32::from_le_bytes([bytes[at], bytes[at + 1], bytes[at + 2], bytes[at + 3]]);
-            let [r, g, b, a] = decode(word);
-            if channels == 3 {
-                data.extend_from_slice(&[r, g, b]);
-            } else if unpremultiply {
-                data.extend_from_slice(&[straight(r, a), straight(g, a), straight(b, a), a]);
-            } else {
-                data.extend_from_slice(&[r, g, b, a]);
+    let step = walk.step_x.1 * stride + walk.step_x.0 * 4;
+    let row_bytes = rect.w as usize * N;
+    let mut data = vec![[0u8; N]; rect.w as usize * rect.h as usize];
+    par_rows(data.as_flattened_mut(), row_bytes, |first, band| {
+        for (n, row) in band.chunks_exact_mut(row_bytes).enumerate() {
+            let (x, y) = (i64::from(rect.x), i64::from(rect.y) + (first + n) as i64);
+            let px = walk.origin.0 + x * walk.step_x.0 + y * walk.step_y.0;
+            let py = walk.origin.1 + x * walk.step_x.1 + y * walk.step_y.1;
+            let mut at = py * stride + px * 4;
+            for out in row.as_chunks_mut::<N>().0 {
+                let i = at as usize;
+                let word = u32::from_le_bytes([bytes[i], bytes[i + 1], bytes[i + 2], bytes[i + 3]]);
+                *out = each(decode(word));
+                at += step;
             }
         }
-    }
-    Ok(Image {
-        width: w,
-        height: h,
-        channels,
-        data,
-    })
+    });
+    Ok(data)
 }
 
 /// A premultiplied channel as straight alpha, rounded.

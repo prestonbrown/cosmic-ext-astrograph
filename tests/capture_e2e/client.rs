@@ -59,6 +59,19 @@ pub struct Options {
     pub seed: u32,
     pub fullscreen: bool,
     pub alpha: bool,
+    /// Each color of the pattern covers a square of this many pixels.
+    pub block: u32,
+}
+
+impl Default for Options {
+    fn default() -> Options {
+        Options {
+            seed: 1,
+            fullscreen: false,
+            alpha: false,
+            block: 1,
+        }
+    }
 }
 
 /// What the window drew last.
@@ -296,7 +309,8 @@ impl St {
                     let premultiplied = |c: u8| ((c as u32 * a as u32 + 127) / 255) as u8;
                     [premultiplied(b), premultiplied(g), premultiplied(r), a]
                 } else {
-                    let [r, g, b] = pattern(self.options.seed, x, y);
+                    let block = self.options.block;
+                    let [r, g, b] = pattern(self.options.seed, x / block, y / block);
                     [b, g, r, 0]
                 };
                 bytes[i..i + 4].copy_from_slice(&px);

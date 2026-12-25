@@ -7,7 +7,7 @@ mod client;
 
 use client::{Options, TestWindow, alpha_pixel, pattern};
 use cosmic_ext_astrograph::capture::{
-    Capturer, Error, Screen, Transform, WindowId, WindowInfo, to_rgb, to_rgba,
+    Capturer, Error, Image, Screen, Transform, WindowId, WindowInfo, to_rgb, to_rgba,
 };
 use std::process::Command;
 use std::time::{Duration, Instant};
@@ -53,13 +53,23 @@ fn rgb_mismatches(
     picture: &cosmic_ext_astrograph::capture::Picture,
     expected: impl Fn(u32, u32) -> [u8; 3],
 ) -> (usize, Option<(u32, u32)>) {
-    let image = to_rgb(picture).expect("to_rgb");
+    differing(&to_rgb(picture).expect("to_rgb"), |x, y, px| {
+        px != expected(x, y)
+    })
+}
+
+/// Number of pixels of an RGB image that `differs` picks out, and the first such position.
+fn differing(
+    image: &Image,
+    differs: impl Fn(u32, u32, [u8; 3]) -> bool,
+) -> (usize, Option<(u32, u32)>) {
     let mut count = 0;
     let mut first = None;
     for y in 0..image.height {
         for x in 0..image.width {
             let i = (y * image.width + x) as usize * 3;
-            if image.data[i..i + 3] != expected(x, y) {
+            let px = [image.data[i], image.data[i + 1], image.data[i + 2]];
+            if differs(x, y, px) {
                 count += 1;
                 first.get_or_insert((x, y));
             }
@@ -95,7 +105,7 @@ fn a_full_screen_pattern_comes_back_exactly_at_scales_1_1_5_and_2() {
         let window = TestWindow::open(Options {
             seed: 7,
             fullscreen: true,
-            alpha: false,
+            ..Options::default()
         });
         let drawn = window.wait_drawn(Some(OUTPUT_PIXELS));
         assert_eq!(drawn.scale120, (scale * 120.0) as u32);
@@ -123,14 +133,13 @@ fn a_window_covered_by_another_still_returns_its_own_contents() {
     let mut capturer = capturer();
     let behind = TestWindow::open(Options {
         seed: 11,
-        fullscreen: false,
-        alpha: false,
+        ..Options::default()
     });
     let behind_drawn = behind.wait_drawn(None);
     let cover = TestWindow::open(Options {
         seed: 12,
         fullscreen: true,
-        alpha: false,
+        ..Options::default()
     });
     cover.wait_drawn(Some(OUTPUT_PIXELS));
 
@@ -161,6 +170,80 @@ fn a_window_covered_by_another_still_returns_its_own_contents() {
     assert_eq!(rgb_mismatches(&picture, |x, y| pattern(12, x, y)).0, 0);
 }
 
+#[test]
+#[ignore = "needs a nested cosmic-comp: tools/capture-check.sh"]
+fn a_window_has_the_real_pixels_of_its_screen_at_every_scale() {
+    let mut capturer = capturer();
+    let name = only_screen(&mut capturer, false).name;
+    for (scale, size) in [
+        (1.0, (400, 300)),
+        (1.25, (500, 375)),
+        (1.5, (600, 450)),
+        (2.0, (800, 600)),
+    ] {
+        set_scale(&mut capturer, &name, scale);
+        let window = TestWindow::open(Options {
+            seed: 17,
+            block: 4,
+            ..Options::default()
+        });
+        window.wait_drawn(Some(size));
+        let info = wait_for_windows(&mut capturer, 1).remove(0);
+        let picture = capturer.window(&info.id, false).expect("capture");
+        assert_eq!(picture.upright_size(), size, "scale {scale}");
+        // The compositor draws the mark of the focused window over the edge, and corners are round.
+        let edge = |x: u32, y: u32| x.min(y).min(size.0 - 1 - x).min(size.1 - 1 - y) < 16;
+        let image = to_rgb(&picture).unwrap();
+        let (bad, first) = differing(&image, |x, y, px| {
+            !edge(x, y) && px != pattern(17, x / 4, y / 4)
+        });
+        assert_eq!(bad, 0, "scale {scale}: first at {first:?}");
+        drop(window);
+        wait_for_windows(&mut capturer, 0);
+    }
+    set_scale(&mut capturer, &name, 1.0);
+}
+
+#[test]
+#[ignore = "needs a nested cosmic-comp: tools/capture-check.sh"]
+fn a_partly_covered_window_on_a_scaled_screen_shows_nothing_of_the_other() {
+    let mut capturer = capturer();
+    let name = only_screen(&mut capturer, false).name;
+    set_scale(&mut capturer, &name, 2.0);
+    let open = |seed| {
+        let window = TestWindow::open(Options {
+            seed,
+            block: 24,
+            ..Options::default()
+        });
+        window.wait_drawn(Some((800, 600)));
+        window
+    };
+    let _behind = open(41);
+    let behind = wait_for_windows(&mut capturer, 1).remove(0);
+    let _cover = open(42);
+    let cover = wait_for_windows(&mut capturer, 2)
+        .into_iter()
+        .find(|w| w.id != behind.id)
+        .expect("the second window is listed");
+    let (dx, dy) = (cover.rect.x - behind.rect.x, cover.rect.y - behind.rect.y);
+    assert!(
+        dx > 0.0 && dx < 200.0 && dy > 0.0 && dy < 200.0,
+        "the second window covers the larger part of the first: {dx}, {dy}"
+    );
+    let picture = capturer.window(&behind.id, false).expect("capture");
+    assert_eq!(picture.upright_size(), (800, 600));
+    // The middle of each square has its color, whether it was enlarged or is a real pixel in a light shadow.
+    let image = to_rgb(&picture).unwrap();
+    let (bad, first) = differing(&image, |x, y, px| {
+        let middle = x % 24 == 12 && y % 24 == 12;
+        let want = pattern(41, x / 24, y / 24);
+        middle && (0..3).any(|c| px[c].abs_diff(want[c]) > 8)
+    });
+    assert_eq!(bad, 0, "first at {first:?}");
+    set_scale(&mut capturer, &name, 1.0);
+}
+
 fn find_window_of_size(windows: &[WindowInfo], size: (i32, i32)) -> Option<&WindowInfo> {
     windows
         .iter()
@@ -179,21 +262,18 @@ fn windows_come_with_rectangles_and_most_recently_used_first() {
 
     let first = TestWindow::open(Options {
         seed: 21,
-        fullscreen: false,
-        alpha: false,
+        ..Options::default()
     });
     first.wait_drawn(None);
     wait_for_windows(&mut capturer, 1);
     let second = TestWindow::open(Options {
         seed: 22,
-        fullscreen: false,
-        alpha: false,
+        ..Options::default()
     });
     second.wait_drawn(None);
     let third = TestWindow::open(Options {
         seed: 23,
-        fullscreen: false,
-        alpha: false,
+        ..Options::default()
     });
     third.wait_drawn(None);
     let windows = wait_for_windows(&mut capturer, 3);
@@ -287,8 +367,7 @@ fn a_window_that_changes_size_is_listed_with_its_new_rectangle_and_captured_at_t
     let mut capturer = capturer();
     let window = TestWindow::open(Options {
         seed: 81,
-        fullscreen: false,
-        alpha: false,
+        ..Options::default()
     });
     window.wait_drawn(None);
     let id = wait_for_windows(&mut capturer, 1)[0].id.clone();
@@ -319,8 +398,8 @@ fn a_window_with_transparent_corners_keeps_its_alpha() {
     let mut capturer = capturer();
     let window = TestWindow::open(Options {
         seed: 31,
-        fullscreen: false,
         alpha: true,
+        ..Options::default()
     });
     let drawn = window.wait_drawn(None);
     let windows = wait_for_windows(&mut capturer, 1);
@@ -361,8 +440,7 @@ fn a_closed_window_is_gone() {
     );
     let window = TestWindow::open(Options {
         seed: 41,
-        fullscreen: false,
-        alpha: false,
+        ..Options::default()
     });
     window.wait_drawn(None);
     let id = wait_for_windows(&mut capturer, 1)[0].id.clone();
@@ -400,7 +478,7 @@ fn thirty_captures_grow_neither_the_compositor_nor_us() {
     let window = TestWindow::open(Options {
         seed: 51,
         fullscreen: true,
-        alpha: false,
+        ..Options::default()
     });
     window.wait_drawn(Some(OUTPUT_PIXELS));
     let windows = wait_for_windows(&mut capturer, 1);
@@ -443,7 +521,7 @@ fn the_pointer_option_is_accepted_for_screens_and_windows() {
     let window = TestWindow::open(Options {
         seed: 61,
         fullscreen: true,
-        alpha: false,
+        ..Options::default()
     });
     window.wait_drawn(Some(OUTPUT_PIXELS));
     let id = wait_for_windows(&mut capturer, 1)[0].id.clone();
@@ -465,7 +543,7 @@ fn timing_of_screens_and_conversion() {
     let window = TestWindow::open(Options {
         seed: 71,
         fullscreen: true,
-        alpha: false,
+        ..Options::default()
     });
     window.wait_drawn(Some(size));
     expect_screen_shows(&mut capturer, |x, y| pattern(71, x, y));

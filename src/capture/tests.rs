@@ -478,3 +478,33 @@ fn a_new_window_is_waited_for_until_it_is_described_and_has_the_focus() {
     assert!(needs_wait(false, true, ms(1999)));
     assert!(!needs_wait(false, true, ms(2000)));
 }
+
+#[test]
+fn a_window_takes_its_scale_and_its_pixels_from_the_screens_like_the_one_showing_most_of_it() {
+    let (big, small) = (
+        Rect::new(100.0, 0.0, 800.0, 600.0),
+        Rect::new(-700.0, 0.0, 800.0, 600.0),
+    );
+    let on = |screens: &[(&'static str, Rect, f64, f64)]| on_scaled(screens.iter().copied());
+    // Mostly on a screen at 2, with a strip on one at 1: only the first has its real pixels.
+    assert_eq!(
+        on(&[("a", small, 1.0, 1.0), ("b", big, 9.0, 2.0)]),
+        Some(OnScaled {
+            rect: big,
+            scale: 2.0,
+            screens: vec![("b", big)],
+        })
+    );
+    // Two screens of one scale.
+    assert_eq!(
+        on(&[("a", small, 1.0, 1.5), ("b", big, 9.0, 1.5)]),
+        Some(OnScaled {
+            rect: big,
+            scale: 1.5,
+            screens: vec![("a", small), ("b", big)],
+        })
+    );
+    // Mostly on a screen at 1: the window's own picture is right as it is.
+    assert_eq!(on(&[("a", big, 9.0, 1.0), ("b", small, 1.0, 2.0)]), None);
+    assert_eq!(on(&[]), None);
+}

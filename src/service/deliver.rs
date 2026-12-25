@@ -2,6 +2,7 @@
 
 use std::io;
 use std::path::PathBuf;
+use std::sync::Arc;
 
 use chrono::NaiveDateTime;
 
@@ -30,46 +31,54 @@ pub fn plan(settings: &Settings, dirs: &Dirs, copy_only: bool) -> Plan {
     Plan { folder, copy }
 }
 
-/// The result of encoding and saving.
+/// The result of encoding, saving and copying.
 #[derive(Debug)]
 pub struct Delivered {
     pub file: Option<PathBuf>,
-    pub png: Vec<u8>,
-    /// Whether to put `png` on the clipboard. True whenever saving failed.
-    pub copy: bool,
+    pub png: Arc<Vec<u8>>,
+    /// What came of the copy, `None` if none was wanted. A copy is always made when saving failed.
+    pub copied: Option<Result<(), String>>,
     pub save_error: Option<io::Error>,
 }
 
-/// Encodes the part of `pixels` inside `rect` and saves it as the plan says. When saving fails the picture is
-/// still returned, marked for the clipboard. Only a failure to encode loses it.
+/// Encodes the part of `pixels` inside `rect`, saves it and hands it to `copy` as the plan says. Saving and copying
+/// go on side by side, because both mostly wait: for the disk and for the compositor. Only a failure to encode loses
+/// the picture.
 pub fn deliver(
     pixels: Pixels,
     rect: PixelRect,
     plan: &Plan,
     time: &NaiveDateTime,
+    copy: &(dyn Fn(Arc<Vec<u8>>) -> Result<(), String> + Sync),
 ) -> io::Result<Delivered> {
+    let png = Arc::new(save::encode_png(pixels, rect)?);
     let Some(folder) = &plan.folder else {
         return Ok(Delivered {
             file: None,
-            png: save::encode_png(pixels, rect)?,
-            copy: true,
+            copied: Some(copy(png.clone())),
+            png,
             save_error: None,
         });
     };
-    let png = save::encode_png(pixels, rect)?;
-    Ok(match save::save_encoded(&png, folder, time) {
-        Ok(path) => Delivered {
-            file: Some(path),
-            png,
-            copy: plan.copy,
-            save_error: None,
-        },
-        Err(e) => Delivered {
-            file: None,
-            png,
-            copy: true,
-            save_error: Some(e),
-        },
+    let (saved, copied) = std::thread::scope(|s| {
+        let copying = plan.copy.then(|| s.spawn(|| copy(png.clone())));
+        let saved = save::save_encoded(&png, folder, time);
+        let copied = copying.map(|c| c.join().unwrap_or_else(|_| Err("the copy failed".into())));
+        (saved, copied)
+    });
+    let (file, save_error) = match saved {
+        Ok(path) => (Some(path), None),
+        Err(e) => (None, Some(e)),
+    };
+    let copied = match copied {
+        None if save_error.is_some() => Some(copy(png.clone())),
+        other => other,
+    };
+    Ok(Delivered {
+        file,
+        png,
+        copied,
+        save_error,
     })
 }
 
@@ -249,6 +258,37 @@ mod tests {
         (info.color_type, buf)
     }
 
+    fn taken(_: Arc<Vec<u8>>) -> Result<(), String> {
+        Ok(())
+    }
+
+    #[test]
+    fn copying_does_not_wait_for_the_file_and_is_left_out_when_turned_off() {
+        let tmp = tempfile::tempdir().unwrap();
+        let shot = tmp.path().join("Screenshot 2026-12-18 at 20.42.10.png");
+        // The copy ends only once the file is there, so it must have been under way with the save.
+        let after_the_file = |_: Arc<Vec<u8>>| {
+            let begun = std::time::Instant::now();
+            while !shot.exists() {
+                if begun.elapsed().as_secs() >= 5 {
+                    return Err("no file came".to_owned());
+                }
+                std::thread::sleep(std::time::Duration::from_millis(2));
+            }
+            Ok(())
+        };
+        let mut p = Plan {
+            folder: Some(tmp.path().to_owned()),
+            copy: true,
+        };
+        let all = PixelRect::new(0, 0, 2, 2);
+        let d = deliver(rgba(), all, &p, &time(), &after_the_file).unwrap();
+        assert_eq!(d.copied, Some(Ok(())));
+        p.copy = false;
+        let d = deliver(rgba(), all, &p, &time(), &taken).unwrap();
+        assert_eq!(d.copied, None);
+    }
+
     #[test]
     fn an_rgba_picture_keeps_its_alpha_in_the_file() {
         let tmp = tempfile::tempdir().unwrap();
@@ -256,7 +296,7 @@ mod tests {
             folder: Some(tmp.path().join("shots")),
             copy: true,
         };
-        let d = deliver(rgba(), PixelRect::new(0, 0, 2, 2), &p, &time()).unwrap();
+        let d = deliver(rgba(), PixelRect::new(0, 0, 2, 2), &p, &time(), &taken).unwrap();
         let file = d.file.unwrap();
         assert_eq!(
             file,
@@ -266,7 +306,7 @@ mod tests {
         let (color, pixels) = decode(&fs::read(&file).unwrap());
         assert_eq!(color, png::ColorType::Rgba);
         assert_eq!(pixels, RGBA.to_vec());
-        assert_eq!(fs::read(&file).unwrap(), d.png);
+        assert_eq!(fs::read(&file).unwrap(), *d.png);
     }
 
     #[test]
@@ -279,6 +319,7 @@ mod tests {
                 copy: true,
             },
             &time(),
+            &taken,
         )
         .unwrap();
         let (color, pixels) = decode(&d.png);
@@ -295,9 +336,9 @@ mod tests {
             folder: Some(file.join("sub")),
             copy: false,
         };
-        let d = deliver(rgba(), PixelRect::new(0, 0, 2, 2), &p, &time()).unwrap();
+        let d = deliver(rgba(), PixelRect::new(0, 0, 2, 2), &p, &time(), &taken).unwrap();
         assert!(d.save_error.is_some());
-        assert!(d.copy, "copy is forced when saving fails");
+        assert_eq!(d.copied, Some(Ok(())), "a copy is made when saving fails");
         assert_eq!(d.file, None);
         assert_eq!(decode(&d.png).1, RGBA.to_vec());
     }
@@ -313,11 +354,11 @@ mod tests {
             folder: Some(dir.clone()),
             copy: false,
         };
-        let d = deliver(rgba(), PixelRect::new(0, 0, 1, 1), &p, &time()).unwrap();
+        let d = deliver(rgba(), PixelRect::new(0, 0, 1, 1), &p, &time(), &taken).unwrap();
         fs::set_permissions(&dir, fs::Permissions::from_mode(0o755)).unwrap();
         // Root can write anywhere, so the error is only expected for ordinary users.
         if d.save_error.is_some() {
-            assert!(d.copy);
+            assert_eq!(d.copied, Some(Ok(())));
             assert!(d.file.is_none());
         }
     }
@@ -329,7 +370,7 @@ mod tests {
             folder: Some(tmp.path().to_owned()),
             copy: true,
         };
-        assert!(deliver(rgba(), PixelRect::new(1, 1, 2, 2), &p, &time()).is_err());
+        assert!(deliver(rgba(), PixelRect::new(1, 1, 2, 2), &p, &time(), &taken).is_err());
         assert_eq!(fs::read_dir(tmp.path()).unwrap().count(), 0);
     }
 

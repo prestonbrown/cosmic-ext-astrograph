@@ -124,7 +124,8 @@ takes no keyboard focus on purpose, because taking it would close the menu or po
 setting up for the picture.
 
 **Window mode** highlights the window under the pointer. It captures the window's own contents,
-so anything covering it is left out. The shadow isn't included.
+so anything covering it is left out. The shadow isn't included. On a scaled screen the picture has the screen's real
+pixels; see "How it captures".
 
 **Shutter sound** plays as soon as the picture exists, before it is encoded and saved; a cancel or a failed capture is
 silent. It is the `screen-capture` sound of the installed freedesktop sound theme, played by `pw-play`, else `paplay`,
@@ -238,13 +239,20 @@ What cosmic-comp offers, read from its source at `c907151` (2026-12-18):
 | Need | Interface | Found |
 |---|---|---|
 | A screen | `ext-image-copy-capture` + output source | Shared memory and GPU buffers, 8- and 10-bit; all layers included |
-| A window | Same, toplevel source | The window's contents even when covered or minimized; Faro uses this today |
+| A window | Same, toplevel source | The window's contents even when covered or minimized, but always at one pixel per logical pixel; Faro uses this today |
 | Pointer | Session option, or a separate pointer session | Both available |
 | Window positions | `zcosmic-toplevel-info` `geometry` event | Position per screen, but **no stacking order** |
 | Sandboxed apps | – | Capture is refused to Flatpak apps |
 
 - **Stills** use shared memory: one copy, no GPU setup cost. Each still opens a new capture session, because an
   existing one answers only when the screen changes.
+- **A window on a scaled screen** is captured together with its screen. The compositor refuses any other size for the
+  window's own picture, so the real pixels exist only in the picture of the screen. The two are compared, one logical
+  pixel at a time. Where the screen shows the same as the window, its real pixels are taken. The rest (covered, off the
+  screen, see-through, under the mark of the focused window) is enlarged from the window's own picture with a
+  Catmull-Rom filter. The scale is that of the screen showing most of the window.
+- **The file is written while the picture goes to the clipboard**, and for `window --active` the clipboard connection
+  is made during the capture. Both mostly wait.
 - **Recordings** use GPU buffers that stay on the GPU, where they are converted to the encoder's format. Frames never
   pass through the CPU.
 - **Two capture sessions take turns**, each with its own single buffer. One session got only every second frame when

@@ -43,6 +43,7 @@ impl Rig {
                 seed: SEED,
                 fullscreen: true,
                 alpha: false,
+                block: 1,
             },
         )
     }
@@ -227,6 +228,7 @@ fn a_click_in_window_mode_saves_the_window_with_its_alpha() {
             seed: SEED,
             fullscreen: true,
             alpha: true,
+            block: 1,
         },
     );
     rig.open("window");
@@ -297,6 +299,7 @@ fn a_window_opened_just_before_screen_is_always_the_active_one() {
             seed: SEED,
             fullscreen: true,
             alpha: false,
+            block: 1,
         });
         window.wait_drawn(None);
         let out = s.cli(&["screen"]);
@@ -342,6 +345,7 @@ fn a_window_that_opens_while_selecting_can_be_clicked() {
         seed: SEED,
         fullscreen: true,
         alpha: false,
+        block: 1,
     });
     window.wait_drawn(None);
     // The open selection finds the window by itself.
@@ -384,6 +388,7 @@ fn a_service_started_by_the_key_press_offers_the_open_windows_every_time() {
         seed: SEED,
         fullscreen: true,
         alpha: false,
+        block: 1,
     });
     window.wait_drawn(None);
     std::thread::sleep(Duration::from_millis(500));
@@ -496,6 +501,7 @@ fn the_window_button_switches_to_window_mode_and_a_click_takes_the_window() {
             seed: SEED,
             fullscreen: true,
             alpha: true,
+            block: 1,
         },
     );
     rig.open("region");
@@ -708,6 +714,7 @@ fn a_timed_window_capture_of_a_closed_window_says_so() {
             seed: 9,
             fullscreen: false,
             alpha: false,
+            block: 1,
         }),
     ));
     let n = rx

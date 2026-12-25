@@ -8,6 +8,8 @@
 - Setting up the keys takes one click, with Undo. A switch under **Options** turns them on or off.
 - The thumbnail is a little larger, and its buttons stand beside the picture instead of over it. Each shows its name
   under the pointer.
+- Pictures of a window on a scaled screen are saved at the screen's real pixels, as pictures of a screen or region are.
+  Parts that are covered or off the screen are a little softer.
 - The thumbnail of a window taken with Alt+Print Screen is sharp on a scaled screen.
 - A click on Options or another button of the selection bar always shows its result at once, also on a busy computer.
 - Shorter texts.

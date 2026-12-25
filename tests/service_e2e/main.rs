@@ -56,6 +56,7 @@ fn fullscreen_window(seed: u32) -> TestWindow {
         seed,
         fullscreen: true,
         alpha: false,
+        block: 1,
     });
     w.wait_drawn(None);
     w
@@ -123,6 +124,7 @@ fn window_active_saves_the_focused_windows_own_pixels() {
         seed: 12,
         fullscreen: false,
         alpha: false,
+        block: 1,
     });
     let drawn = window.wait_drawn(None);
     let deadline = Instant::now() + Duration::from_secs(15);
@@ -160,6 +162,7 @@ fn window_active_keeps_the_transparent_corners() {
         seed: 13,
         fullscreen: false,
         alpha: true,
+        block: 1,
     });
     window.wait_drawn(None);
     let deadline = Instant::now() + Duration::from_secs(15);
@@ -447,6 +450,22 @@ fn a_clipboard_taken_by_another_client_ends_our_offer_and_frees_the_picture() {
     let _ = other.kill();
     let _ = other.wait();
     terminate(&mut svc);
+}
+
+#[test]
+#[ignore = "needs a nested cosmic-comp: tools/service-check.sh"]
+fn a_copy_that_was_announced_arrives_and_so_does_one_that_was_not() {
+    use cosmic_ext_astrograph::clipboard::{Clipboard, ClipboardSink};
+    use std::sync::Arc;
+    let s = Scratch::new();
+    let clipboard = Clipboard::default();
+    clipboard.prepare();
+    assert_eq!(s.paste(), None, "announcing a copy offers nothing");
+    clipboard.prepare();
+    clipboard.set_png(Arc::new(b"announced".to_vec())).unwrap();
+    assert_eq!(s.paste().as_deref(), Some(&b"announced"[..]));
+    clipboard.set_png(Arc::new(b"sudden".to_vec())).unwrap();
+    assert_eq!(s.paste().as_deref(), Some(&b"sudden"[..]));
 }
 
 #[test]

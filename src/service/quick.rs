@@ -130,6 +130,9 @@ impl Worker {
     fn active_window(&mut self, copy: bool) -> Reply {
         let begun = Instant::now();
         let settings = self.settings();
+        if super::deliver::plan(&settings, &self.deps.dirs, copy).copy {
+            self.deps.clipboard.prepare();
+        }
         let found = match self.deps.screens.active_window(settings.show_pointer) {
             Ok(f) => f,
             Err(e) => return self.capture_failed(&e),

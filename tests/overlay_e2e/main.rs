@@ -156,6 +156,7 @@ fn fullscreen_pattern(seed: u32) -> TestWindow {
         seed,
         fullscreen: true,
         alpha: false,
+        block: 1,
     });
     window.wait_drawn(Some(OUTPUT));
     std::thread::sleep(Duration::from_millis(300));
@@ -439,12 +440,14 @@ fn window_mode_picks_the_newest_window_and_tab_the_one_behind() {
         seed: 11,
         fullscreen: false,
         alpha: false,
+        block: 1,
     });
     behind.wait_drawn(None);
     let cover = TestWindow::open(Options {
         seed: 12,
         fullscreen: true,
         alpha: false,
+        block: 1,
     });
     cover.wait_drawn(Some(OUTPUT));
     let deadline = Instant::now() + Duration::from_secs(5);

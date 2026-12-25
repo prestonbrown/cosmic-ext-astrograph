@@ -699,9 +699,11 @@ impl Worker {
         let Delivered {
             file,
             png,
-            copy,
+            copied,
             save_error,
-        } = match deliver::deliver(pixels, rect, &plan, &time) {
+        } = match deliver::deliver(pixels, rect, &plan, &time, &|png| {
+            self.deps.clipboard.set_png(png)
+        }) {
             Ok(d) => d,
             Err(e) => {
                 crate::log!("encoding failed: {:?}", e.kind());
@@ -733,16 +735,11 @@ impl Worker {
             problems.push(format!("Could not save the screenshot: {}", describe_io(e)));
             advice = Some(io_advice(e));
         }
-        let mut copied = false;
-        if copy {
-            match self.deps.clipboard.set_png(Arc::new(png)) {
-                Ok(()) => copied = true,
-                Err(e) => {
-                    crate::log!("clipboard failed: {e}");
-                    problems.push("Could not copy the screenshot to the clipboard".to_owned());
-                }
-            }
+        if let Some(Err(e)) = &copied {
+            crate::log!("clipboard failed: {e}");
+            problems.push("Could not copy the screenshot to the clipboard".to_owned());
         }
+        let copied = copied == Some(Ok(()));
         if !problems.is_empty() {
             let kept = match (&file, copied) {
                 (Some(_), _) => " It is saved in the folder.",
