@@ -35,6 +35,7 @@ debug = 1
 [dev-dependencies]
 tempfile = "3"
 wayland-protocols = { version = "0.32", features = ["client", "server", "staging", "unstable"] }
+wayland-protocols-wlr = { version = "0.3", features = ["client", "server"] }
 wayland-server = "0.31"
 
 # The software renderer's damage grouping, see vendor/iced_graphics/PATCH.md.

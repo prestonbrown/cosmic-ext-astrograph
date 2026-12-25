@@ -37,6 +37,7 @@ pub mod canvas;
 mod countdown;
 pub(crate) mod cursor;
 mod error;
+mod events;
 pub mod icons;
 mod keys;
 mod layout;
@@ -939,7 +940,9 @@ impl Overlay {
             }
             let covered = bar.toolbar.covers(bar.pos);
             let inside_now = inside && !covered;
-            if changed || now_view != view || bar.dirty {
+            // The compositor giving a buffer back ends the wait below, so what found none free is drawn then.
+            let behind = session.screens.iter().any(|s| s.behind);
+            if changed || now_view != view || bar.dirty || behind {
                 let motion_at = self.state.timing.take();
                 self.draw(session, &now_view, inside_now, motion_at);
                 let differs = now_view != view || inside_now != shown_inside;
@@ -992,7 +995,8 @@ impl Overlay {
             .relayout(screen.logical, &|s| w.body(s), &|s| w.small(s));
     }
 
-    /// Draws the toolbar on the screen it is on and hides it on the others, then commits what changed.
+    /// Draws the toolbar on the screen it is on and hides it on the others, then commits what changed. It stays
+    /// dirty when no buffer was free for it.
     fn sync_bar(&mut self, session: &mut Session, bar: &mut Bar) {
         bar.dirty = false;
         self.relayout_bar(session, bar);
@@ -1012,6 +1016,7 @@ impl Overlay {
                 screen.commit(&qh, None);
                 any = true;
             }
+            bar.dirty |= screen.bar_behind;
         }
         if any {
             let _ = self.conn.flush();
@@ -1198,7 +1203,7 @@ impl Overlay {
             if self
                 .queue
                 .dispatch_pending(&mut self.state)
-                .map_err(conn_err)?
+                .map_err(events::conn_err)?
                 == 0
                 && before == self.state.outputs.len()
             {
@@ -1210,49 +1215,12 @@ impl Overlay {
 
     /// One pass: send our requests, wait up to `timeout` for events or an abort, run the handlers.
     fn turn(&mut self, timeout: Duration) -> Result<(), Error> {
-        self.queue
-            .dispatch_pending(&mut self.state)
-            .map_err(conn_err)?;
-        match self.queue.flush() {
-            Ok(()) => {}
-            Err(WaylandError::Io(e)) if e.kind() == std::io::ErrorKind::WouldBlock => {}
-            Err(e) => return Err(Error::Connection(e.to_string())),
-        }
-        let Some(guard) = self.queue.prepare_read() else {
-            return Ok(());
-        };
-        let mut fds = [
-            libc::pollfd {
-                fd: guard.connection_fd().as_raw_fd(),
-                events: libc::POLLIN,
-                revents: 0,
-            },
-            libc::pollfd {
-                fd: self.abort.0.wake.as_raw_fd(),
-                events: libc::POLLIN,
-                revents: 0,
-            },
-        ];
-        let millis = timeout.as_micros().div_ceil(1000).min(i32::MAX as u128) as i32;
-        let ready = unsafe { libc::poll(fds.as_mut_ptr(), 2, millis) };
-        if ready > 0 && fds[0].revents != 0 {
-            match guard.read() {
-                Ok(_) => {}
-                Err(WaylandError::Io(e)) if e.kind() == std::io::ErrorKind::WouldBlock => {}
-                Err(e) => return Err(Error::Connection(e.to_string())),
-            }
-        } else {
-            drop(guard);
-        }
-        if fds[1].revents != 0 {
-            // Wake-ups carry no data; the flag is what counts. Reading keeps poll from returning at once.
-            let mut buf = [0u8; 8];
-            unsafe { libc::read(self.abort.0.wake.as_raw_fd(), buf.as_mut_ptr().cast(), 8) };
-        }
-        self.queue
-            .dispatch_pending(&mut self.state)
-            .map_err(conn_err)?;
-        Ok(())
+        events::pass(
+            &mut self.queue,
+            &mut self.state,
+            self.abort.0.wake.as_raw_fd(),
+            timeout,
+        )
     }
 }
 
@@ -1270,10 +1238,6 @@ fn wait_fd(fd: std::os::fd::RawFd, timeout: Duration) {
     };
     let millis = timeout.as_micros().div_ceil(1000).min(i32::MAX as u128) as i32;
     unsafe { libc::poll(&mut poll, 1, millis) };
-}
-
-fn conn_err(e: wayland_client::DispatchError) -> Error {
-    Error::Connection(e.to_string())
 }
 
 fn ended(

@@ -1,6 +1,7 @@
 //! Capture against a scripted compositor: typed errors, cleanup, and screens that come and go. Needs no real
 //! compositor and runs in the normal test suite.
 
+#[allow(dead_code)]
 mod server;
 
 use cosmic_ext_astrograph::capture::{Capturer, Error, PixelFormat, Transform};
@@ -36,7 +37,10 @@ fn connect(outputs: Vec<OutputSpec>, offer: server::Offer) -> (Fake, Capturer) {
     (fake, capturer)
 }
 
-const FULL: server::Offer = server::Offer { capture: true };
+const FULL: server::Offer = server::Offer {
+    capture: true,
+    desktop: false,
+};
 
 fn wait_until(what: &str, mut done: impl FnMut() -> bool) {
     let deadline = Instant::now() + Duration::from_secs(3);
@@ -252,7 +256,10 @@ fn screens_added_removed_and_changed_while_idle_are_followed() {
 fn a_compositor_without_capture_protocols_is_a_typed_error() {
     let (_fake, mut capturer) = connect(
         vec![spec("A", (10, 10), (0, 0, 10, 10), picture(1))],
-        server::Offer { capture: false },
+        server::Offer {
+            capture: false,
+            desktop: false,
+        },
     );
     assert_eq!(
         capturer.screens(false).unwrap_err(),

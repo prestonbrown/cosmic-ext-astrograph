@@ -1,6 +1,10 @@
 //! A scripted compositor with just the screen-capture protocols, on a socket pair. It answers each capture the
 //! way its output's `Behavior` says, so tests can see what the capturer does with refusals, failures and silence.
 
+#[path = "desktop.rs"]
+pub mod desktop;
+
+use desktop::{Desktop, Pointer};
 use std::fs::File;
 use std::os::fd::{AsRawFd, OwnedFd};
 use std::os::unix::fs::FileExt;
@@ -66,6 +70,12 @@ pub enum Command {
     Remove(String),
     SetLogical(String, (i32, i32, i32, i32)),
     SetBehavior(String, Behavior),
+    /// Move or click the pointer on the layer surface.
+    Pointer(Pointer),
+    /// Keep replaced buffers instead of giving them back; `false` gives them back.
+    HoldBuffers(bool),
+    /// Send back what the largest subsurface shows in a rectangle (x, y, width, height), or all of it.
+    Pixels(Option<(i32, i32, i32, i32)>, Sender<Vec<u8>>),
     /// Drop the connection.
     Die,
 }
@@ -74,6 +84,8 @@ pub enum Command {
 #[derive(Clone, Copy)]
 pub struct Offer {
     pub capture: bool,
+    /// Surfaces, layer shell and a pointer.
+    pub desktop: bool,
 }
 
 /// How many of each capture object the server holds right now. A capturer that cleans up leaves all at 0.
@@ -146,11 +158,20 @@ struct PoolData {
     file: File,
 }
 
-struct BufferData {
+pub struct BufferData {
     pool: Arc<PoolData>,
     offset: u64,
     stride: u64,
     height: u64,
+}
+
+impl BufferData {
+    fn read(&self, at: u64, into: &mut [u8]) {
+        self.pool
+            .file
+            .read_exact_at(into, self.offset + at)
+            .expect("read the buffer");
+    }
 }
 
 struct FrameData {
@@ -168,6 +189,7 @@ struct OutputState {
 struct Server {
     outputs: Vec<OutputState>,
     live: Arc<Live>,
+    desktop: Desktop,
 }
 
 impl Server {
@@ -198,7 +220,11 @@ fn serve(
     let mut server = Server {
         outputs: Vec::new(),
         live,
+        desktop: Desktop::default(),
     };
+    if offer.desktop {
+        desktop::offer(&dh);
+    }
     dh.create_global::<Server, WlShm, ()>(1, ());
     dh.create_global::<Server, ZxdgOutputManagerV1, ()>(3, ());
     if offer.capture {
@@ -233,6 +259,11 @@ fn serve(
                     if let Some(o) = server.outputs.iter_mut().find(|o| o.spec.name == name) {
                         o.spec.behavior = behavior;
                     }
+                }
+                Command::Pointer(what) => server.desktop.point(what),
+                Command::HoldBuffers(hold) => server.desktop.hold(hold),
+                Command::Pixels(rect, reply) => {
+                    let _ = reply.send(server.desktop.pixels(rect));
                 }
                 Command::Die => return,
             }

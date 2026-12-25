@@ -254,6 +254,11 @@ pub struct Screen {
     bar_ring: Option<(Ring, usize)>,
     /// Slots the compositor had not released when a new magnifier or label was due.
     pub skipped_updates: u32,
+    /// The magnifier or the label shows something old, because no slot was free for the new picture. Drawn again
+    /// when the compositor gives a buffer back.
+    pub behind: bool,
+    /// The same for the toolbar.
+    pub bar_behind: bool,
 }
 
 /// The largest label the ring has room for.
@@ -344,6 +349,8 @@ impl Screen {
             bar,
             bar_ring: None,
             skipped_updates: 0,
+            behind: false,
+            bar_behind: false,
         })
     }
 
@@ -362,6 +369,7 @@ impl Screen {
         theme: &Theme,
         plan: &Plan,
     ) -> bool {
+        self.behind = false;
         let mut sent = false;
         let rings: [(&mut [Sub; 4], &Rects, &WlBuffer); 3] = [
             (&mut self.dim, &plan.frame.dim, &colors.dim),
@@ -413,6 +421,7 @@ impl Screen {
         let side = self.loupe_geometry.side;
         let Some(slot) = ring.acquire(qh, side, side) else {
             self.skipped_updates += 1;
+            self.behind = true;
             return false;
         };
         let (picture, bytes) = (&self.capture.picture, self.map.as_slice());
@@ -466,6 +475,7 @@ impl Screen {
         let size: LabelSize = text.label_size(content, self.scale);
         let Some(slot) = self.label_ring.acquire(qh, size.real.0, size.real.1) else {
             self.skipped_updates += 1;
+            self.behind = true;
             return false;
         };
         text.draw(
@@ -484,7 +494,7 @@ impl Screen {
     }
 
     /// Draws the toolbar, or hides it when `toolbar` is `None` or hidden. True when something was sent and the
-    /// caller must commit.
+    /// caller must commit. Sets `bar_behind` when the compositor holds every buffer, so the caller tries again.
     pub fn draw_toolbar(
         &mut self,
         qh: &QueueHandle<State>,
@@ -493,6 +503,7 @@ impl Screen {
         painter: &Painter,
         icons: &mut Icons,
     ) -> bool {
+        self.bar_behind = false;
         let Some(tb) = toolbar.filter(|t| !t.hidden()) else {
             if self.bar.shown.is_some() {
                 self.bar.surface.attach(None, 0, 0);
@@ -523,6 +534,7 @@ impl Screen {
         let (ring, _) = self.bar_ring.as_mut().expect("just made");
         let Some(slot) = ring.acquire(qh, real.0, real.1) else {
             self.skipped_updates += 1;
+            self.bar_behind = true;
             return false;
         };
         painter.paint(

@@ -82,6 +82,7 @@
           <li>Setting up the keys takes one click, with Undo, and a switch under Options turns them on or off</li>
           <li>The thumbnail is a little larger, and its buttons stand beside the picture instead of over it</li>
           <li>The thumbnail of a window taken with Alt+Print Screen is sharp on a scaled screen</li>
+          <li>A click on Options or another button of the selection bar always shows its result at once</li>
           <li>Shorter texts, and About says "Source code"</li>
         </ul>
       </description>
