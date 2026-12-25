@@ -33,28 +33,25 @@ const H: u32 = 1080;
 /// A rectangle as left, top, right, bottom, the right and bottom edges excluded.
 type Box4 = (u32, u32, u32, u32);
 
-/// Card `slot` (0 lowest) on the 1920 x 1080 screen: the surface is 252 x 466 in the corner and the cards sit
-/// 16 px in from its right edge, 220 x 140, 150 px apart.
+/// Card `slot` (0 lowest) on the 1920 x 1080 screen: 274 x 152, 16 px from the corner, 162 px apart.
 fn card(slot: u32) -> Box4 {
-    let (left, top) = (W - 252 + 16, H - 466 + 310 - 150 * slot);
-    (left, top, left + 220, top + 140)
+    let (left, top) = (W - 16 - 274, H - 16 - 152 - 162 * slot);
+    (left, top, left + 274, top + 152)
 }
 
-/// The picture part of a card, above the buttons.
+/// A point on a card's picture, left of the buttons.
 fn card_picture_point(slot: u32) -> (f64, f64) {
     let b = card(slot);
-    (f64::from(b.0 + b.2) / 2.0, f64::from(b.1 + 30))
+    (f64::from(b.0 + 110), f64::from(b.1 + 40))
 }
 
-/// A button's center: they share the card's bottom, 6 apart, 8 in from its edges.
+/// A button's center: they are 32 x 32, 36 apart, in a column 6 in from the card's top, right and bottom.
 fn button(slot: u32, index: u32) -> (f64, f64) {
     let b = card(slot);
-    // Four buttons share 186 px by the width of their labels plus three: Copy, Copy text, Pin, Delete.
-    const WEIGHTS: [f64; 4] = [7.0, 12.0, 6.0, 9.0];
-    let unit = 186.0 / WEIGHTS.iter().sum::<f64>();
-    let before: f64 = WEIGHTS[..index as usize].iter().sum::<f64>() * unit + 6.0 * f64::from(index);
-    let mid = before + WEIGHTS[index as usize] * unit / 2.0;
-    (f64::from(b.0) + 8.0 + mid, f64::from(b.3 - 8 - 14))
+    (
+        f64::from(b.2 - 6 - 16),
+        f64::from(b.1 + 6 + 16 + 36 * index),
+    )
 }
 
 const COPY: u32 = 0;
@@ -330,24 +327,34 @@ fn with_the_setting_off_no_thumbnail_appears_but_the_file_is_saved() {
 
 #[test]
 #[ignore = "needs a nested cosmic-comp: tools/thumb-check.sh"]
-fn hovering_keeps_the_card_and_shows_the_buttons_and_leaving_lets_it_go() {
+fn hovering_keeps_the_card_moves_nothing_and_names_the_button_and_leaving_lets_it_go() {
     let mut rig = Rig::start();
     rig.capture();
     rig.wait_changed("the thumbnail", |c| c.is_some());
     std::thread::sleep(Duration::from_millis(500));
     let plain = rig.snap();
     rig.hover(card_picture_point(0));
-    let with_buttons = rig.snap();
+    let hovered = rig.snap();
     rig.shot("02-hover");
-    let b = button(0, PIN);
-    let on_button = |s: &Shot| s.px(b.0 as u32 - 13, b.1 as u32 - 8);
-    assert_ne!(
-        on_button(&plain),
-        on_button(&with_buttons),
-        "hovering shows the buttons"
-    );
+    let c = card(0);
+    // Inside the outline, right of its rounded corners.
+    let differs = |a: &Shot, b: &Shot, from: u32, to: u32| {
+        (c.1 + 4..c.3 - 4)
+            .flat_map(|y| (c.0 + from..c.0 + to).map(move |x| (x, y)))
+            .filter(|(x, y)| a.px(*x, *y) != b.px(*x, *y))
+            .count()
+    };
+    assert_eq!(differs(&plain, &hovered, 12, 230), 0, "the picture changed");
     rig.hover(button(0, PIN));
+    let named = rig.snap();
     rig.shot("03-over-a-button");
+    let b = button(0, PIN);
+    let edge = |s: &Shot| s.px(b.0 as u32 - 14, b.1 as u32);
+    assert_ne!(edge(&hovered), edge(&named), "the button is marked");
+    assert!(
+        differs(&hovered, &named, 150, 230) > 100,
+        "the button's name shows beside it"
+    );
     // Past the five seconds it would have gone.
     std::thread::sleep(Duration::from_millis(6500));
     assert!(rig.changed().is_some(), "a hovered card stays");

@@ -80,6 +80,7 @@
           <li>Closing with unsaved marks says which file Save writes, and Enter saves</li>
           <li>Results such as "Saved" and "No text found" show briefly at the bottom and no longer move the picture</li>
           <li>Setting up the keys takes one click, with Undo, and a switch under Options turns them on or off</li>
+          <li>The thumbnail is a little larger, and its buttons stand beside the picture instead of over it</li>
           <li>Shorter texts, and About says "Source code"</li>
         </ul>
       </description>

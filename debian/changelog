@@ -6,6 +6,8 @@ cosmic-ext-astrograph (0.2.2) unstable; urgency=medium
     and no longer move the picture.
   * Setting up the keys takes one click, with Undo, and a switch under
     Options turns them on or off.
+  * The thumbnail is a little larger, and its buttons stand beside the picture
+    instead of over it.
   * Shorter texts, and About says "Source code".
 
  -- Preston Brown <7024735+prestonbrown@users.noreply.github.com>  Sat, 26 Dec 2026 12:00:00 -0500

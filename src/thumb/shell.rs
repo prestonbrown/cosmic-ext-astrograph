@@ -20,7 +20,7 @@ use super::actions;
 use super::drag::{self, Outcome, Payload};
 use super::image::{decode_png, resize};
 use super::layout::{CARD_H, CARD_W, picture_rect};
-use super::paint::Picture;
+use super::paint::{Picture, picture_radius};
 use super::screen::{Card, Screen};
 use super::state::Effect;
 use super::{Cmd, NewShot, Shared};
@@ -29,6 +29,7 @@ use crate::geometry::Point;
 use crate::notify::Notifier;
 use crate::overlay::buffers::Ring;
 use crate::overlay::cursor::{Fallback, Kind};
+use crate::overlay::icons::Icons;
 use crate::overlay::state::{Input, State};
 use crate::overlay::text::Text;
 use crate::overlay::theme::Theme;
@@ -122,6 +123,7 @@ struct Shell {
     state: State,
     theme: Theme,
     text: Text,
+    icons: Icons,
     fallback: Option<Fallback>,
     data_device: Option<WlDataDevice>,
     t0: Instant,
@@ -221,6 +223,7 @@ impl Shell {
             state,
             theme,
             text,
+            icons: Icons::default(),
             fallback,
             data_device,
             t0: Instant::now(),
@@ -419,12 +422,14 @@ impl Shell {
             logical.0,
             logical.1,
         );
-        let pixels = resize(
+        let mut pixels = resize(
             &image,
             (place.w * scale).round().max(1.0) as usize,
             (place.h * scale).round().max(1.0) as usize,
         );
         drop(image);
+        let radius = picture_radius(&self.theme, pixels.w, pixels.h, scale);
+        pixels.round_corners(radius);
         let at = match self.screens.iter().position(|s| s.name == shot.screen) {
             Some(i) => i,
             None => {
@@ -1064,7 +1069,14 @@ impl Shell {
         self.retry = false;
         if !self.hidden {
             for s in &mut self.screens {
-                if !s.draw(&self.state, &self.qh, now, &self.theme, &self.text) {
+                if !s.draw(
+                    &self.state,
+                    &self.qh,
+                    now,
+                    &self.theme,
+                    &self.text,
+                    &mut self.icons,
+                ) {
                     self.retry = true;
                 }
             }

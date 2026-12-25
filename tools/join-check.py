@@ -28,7 +28,7 @@ SHOTS_DIR = os.path.join(V, "home", "Pictures", "Screenshots")
 SERVICE_LOG = os.path.join(V, "state", "cosmic-ext-astrograph", "log")
 W, H = 1920, 1080
 # The first card of a screen: its picture part, in output pixels.
-CARD_PICTURE = (W - 252 + 16 + 110, H - 466 + 310 + 30)
+CARD_PICTURE = (W - 16 - 274 + 110, H - 16 - 152 + 40)
 # The fill of the Discard button of the close prompt, which no other part of the editor has, and how far its Save
 # button is to the right.
 DISCARD_COLOR = (255, 160, 154)

@@ -37,7 +37,7 @@ pub mod canvas;
 mod countdown;
 pub(crate) mod cursor;
 mod error;
-mod icons;
+pub mod icons;
 mod keys;
 mod layout;
 mod loupe;

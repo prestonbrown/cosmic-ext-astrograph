@@ -6,6 +6,8 @@
 - Closing with unsaved marks says which file Save writes. Enter saves.
 - Results such as "Saved" and "No text found" show briefly at the bottom and no longer move the picture.
 - Setting up the keys takes one click, with Undo. A switch under **Options** turns them on or off.
+- The thumbnail is a little larger, and its buttons stand beside the picture instead of over it. Each shows its name
+  under the pointer.
 - Shorter texts.
 - About says "Source code" instead of "Repository".
 

@@ -88,7 +88,9 @@ After a picture is saved, its thumbnail appears at the bottom right of that scre
 
 ![The thumbnail with Copy, Copy text, Pin and Delete](images/thumbnail.png)
 
-- Put the pointer on it to keep it and show **Copy**, **Copy text**, **Pin** and **Delete**.
+- The buttons beside the picture are **Copy**, **Copy text**, **Pin** and **Delete**. Each shows its name under the
+  pointer.
+- Put the pointer on the thumbnail to keep it.
 - Click the picture to mark it up.
 - Drag it into another app to drop the file there.
 - Swipe it to the right to dismiss it.

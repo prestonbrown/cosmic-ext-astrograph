@@ -1,6 +1,9 @@
-//! Reading a saved PNG into premultiplied ARGB pixels and resizing them, for the thumbnail and the pin.
+//! Reading a saved PNG into premultiplied ARGB pixels, resizing them and rounding their corners, for the thumbnail
+//! and the pin.
 
 use std::io::Cursor;
+
+use crate::overlay::canvas::{FRect, rrect_cover};
 
 /// A picture as the compositor wants it: premultiplied ARGB8888, bytes blue, green, red, alpha.
 #[derive(Clone, Debug, PartialEq)]
@@ -8,6 +11,21 @@ pub struct Image {
     pub w: usize,
     pub h: usize,
     pub bgra: Vec<u8>,
+}
+
+impl Image {
+    /// Makes the corners transparent outside a curve of `radius` pixels.
+    pub fn round_corners(&mut self, radius: f32) {
+        let whole = FRect::new(0.0, 0.0, self.w as f32, self.h as f32);
+        for (i, px) in self.bgra.chunks_exact_mut(4).enumerate() {
+            let (x, y) = ((i % self.w) as f32 + 0.5, (i / self.w) as f32 + 0.5);
+            let cover = rrect_cover(x, y, whole, radius);
+            if cover < 1.0 {
+                px.iter_mut()
+                    .for_each(|c| *c = (f32::from(*c) * cover).round() as u8);
+            }
+        }
+    }
 }
 
 /// Reads an 8 or 16 bit PNG of any color type.
@@ -204,6 +222,23 @@ mod tests {
             bgra: vec![0, 0, 0, 255, 255, 255, 255, 255],
         };
         assert_eq!(resize(&col, 1, 1).bgra, vec![128, 128, 128, 255]);
+    }
+
+    #[test]
+    fn rounding_clears_the_corners_and_leaves_the_edges_and_the_middle() {
+        let mut img = Image {
+            w: 20,
+            h: 12,
+            bgra: [10, 20, 30, 255].repeat(20 * 12),
+        };
+        img.round_corners(5.0);
+        let at = |x: usize, y: usize| img.bgra[(y * 20 + x) * 4..][..4].to_vec();
+        for (x, y) in [(0, 0), (19, 0), (0, 11), (19, 11)] {
+            assert_eq!(at(x, y), [0, 0, 0, 0], "{x},{y}");
+        }
+        for (x, y) in [(10, 0), (0, 6), (19, 6), (10, 11), (10, 6)] {
+            assert_eq!(at(x, y), [10, 20, 30, 255], "{x},{y}");
+        }
     }
 
     #[test]

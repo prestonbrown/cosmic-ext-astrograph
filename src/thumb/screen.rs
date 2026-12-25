@@ -8,6 +8,7 @@ use super::paint::{Picture, paint};
 use super::state::{Stack, View};
 use crate::overlay::buffers::Ring;
 use crate::overlay::canvas::Canvas;
+use crate::overlay::icons::Icons;
 use crate::overlay::state::State;
 use crate::overlay::text::Text;
 use crate::overlay::theme::Theme;
@@ -180,6 +181,7 @@ impl Screen {
         now: u64,
         theme: &Theme,
         text: &Text,
+        icons: &mut Icons,
     ) -> bool {
         let (w, h) = self.size_px();
         let views = self.stack.views(now);
@@ -203,6 +205,7 @@ impl Screen {
             &pictures,
             theme,
             text,
+            icons,
             self.scale,
         );
         let slots: Vec<usize> = views.iter().map(|v| v.slot).collect();

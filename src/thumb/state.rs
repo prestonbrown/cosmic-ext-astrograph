@@ -6,6 +6,7 @@ use super::layout::{
     MAX_CARDS, SLIDE_MS, button_rects, card_rect, slide_in_offset, slide_out_offset,
 };
 use crate::geometry::{Point, Rect};
+use crate::overlay::icons::Icon;
 
 /// Milliseconds on a clock the caller chooses; only differences matter.
 pub type Ms = u64;
@@ -34,22 +35,30 @@ pub enum Button {
     Delete,
 }
 
-/// The buttons a hovered card shows, left to right.
+/// A card's buttons, top to bottom.
 pub const BUTTONS: [Button; 4] = [Button::Copy, Button::CopyText, Button::Pin, Button::Delete];
 
-/// The buttons' rectangles on `card`, each as wide as its label needs.
 fn buttons_on(card: Rect) -> Vec<Rect> {
-    let weights = BUTTONS.map(|b| b.label().chars().count() as u32 + 3);
-    button_rects(card, &weights)
+    button_rects(card, BUTTONS.len())
 }
 
 impl Button {
+    /// Its name, shown beside it under the pointer.
     pub fn label(self) -> &'static str {
         match self {
             Button::Copy => "Copy",
             Button::CopyText => "Copy text",
             Button::Pin => "Pin",
             Button::Delete => "Delete",
+        }
+    }
+
+    pub fn icon(self) -> Icon {
+        match self {
+            Button::Copy => Icon::Copy,
+            Button::CopyText => Icon::CopyText,
+            Button::Pin => Icon::Pin,
+            Button::Delete => Icon::Delete,
         }
     }
 }
@@ -131,7 +140,7 @@ pub struct View {
     pub slot: usize,
     pub card: Rect,
     pub hovered: bool,
-    /// Each button, where it is, and whether the pointer is on it. Empty unless hovered.
+    /// Each button, where it is, and whether the pointer is on it.
     pub buttons: Vec<(Button, Rect, bool)>,
 }
 
@@ -338,15 +347,12 @@ impl Stack {
         (0..self.items.len())
             .map(|i| {
                 let card = self.card(i, now);
-                let buttons = if hovered == Some(i) {
-                    BUTTONS
-                        .iter()
-                        .zip(buttons_on(card))
-                        .map(|(b, r)| (*b, r, self.pointer.is_some_and(|p| r.contains(p))))
-                        .collect()
-                } else {
-                    Vec::new()
-                };
+                let pointer = self.pointer.filter(|_| hovered == Some(i));
+                let buttons = BUTTONS
+                    .iter()
+                    .zip(buttons_on(card))
+                    .map(|(b, r)| (*b, r, pointer.is_some_and(|p| r.contains(p))))
+                    .collect();
                 View {
                     id: self.items[i].id,
                     slot: self.items[i].slot,
@@ -524,7 +530,7 @@ mod tests {
         let (s, id) = one();
         let v = s.views(0);
         assert_eq!(v[0].id, id);
-        assert_eq!(v[0].card.x, card_rect(0).x + 236.0);
+        assert_eq!(v[0].card.x, card_rect(0).x + 290.0);
         assert_eq!(s.views(SLIDE_MS)[0].card, card_rect(0));
     }
 
@@ -598,16 +604,25 @@ mod tests {
     }
 
     #[test]
-    fn buttons_show_only_on_the_hovered_card_and_mark_the_one_under_the_pointer() {
+    fn every_card_has_its_buttons_in_the_same_place_and_only_the_one_under_the_pointer_is_marked() {
         let mut s = Stack::new();
         s.add(0);
         s.add(0);
         s.tick(1000);
-        assert!(s.views(1000).iter().all(|v| v.buttons.is_empty()));
+        let resting: Vec<Vec<Rect>> = s
+            .views(1000)
+            .iter()
+            .map(|v| v.buttons.iter().map(|b| b.1).collect())
+            .collect();
+        // A pointer that has not moved marks nothing, even on a button.
+        s.pointer_enter(center(resting[1][0]));
+        assert!(s.views(1000)[1].buttons.iter().all(|b| !b.2));
         s.pointer_move(1000, 1000, at(1, 50.0, 10.0));
         let v = s.views(1000);
-        assert!(v[0].buttons.is_empty() && !v[0].hovered);
-        assert!(v[1].hovered);
+        assert!(!v[0].hovered && v[1].hovered);
+        for (now, before) in v.iter().zip(&resting) {
+            assert!(now.buttons.iter().map(|b| &b.1).eq(before), "moved");
+        }
         let labels: Vec<_> = v[1].buttons.iter().map(|b| b.0.label()).collect();
         assert_eq!(labels, ["Copy", "Copy text", "Pin", "Delete"]);
         assert!(v[1].buttons.iter().all(|b| !b.2));

@@ -7,21 +7,22 @@ use crate::geometry::Rect;
 
 /// Most cards on a screen at once.
 pub const MAX_CARDS: usize = 3;
-/// A card's size. The picture is fitted inside it.
-pub const CARD_W: f64 = 220.0;
-pub const CARD_H: f64 = 140.0;
+/// A card's size: the picture on the left, the column of buttons on the right.
+pub const CARD_W: f64 = 274.0;
+pub const CARD_H: f64 = 152.0;
 /// Space between cards, and between the stack and the screen edges.
 pub const GAP: f64 = 10.0;
 pub const EDGE: f64 = 16.0;
 /// The surface that holds the whole stack.
 pub const SURFACE_W: i32 = (CARD_W + 2.0 * EDGE) as i32;
 pub const SURFACE_H: i32 = (MAX_CARDS as f64 * (CARD_H + GAP) + EDGE) as i32;
-/// Space around a card's picture.
-pub const PICTURE_PAD: f64 = 6.0;
-/// The action buttons that show on a hovered card.
-pub const BUTTON_H: f64 = 28.0;
-const BUTTON_PAD: f64 = 8.0;
-const BUTTON_GAP: f64 = 6.0;
+/// Space between a card's edge, its picture and its buttons.
+pub const PAD: f64 = 6.0;
+/// A button's width and height.
+pub const BUTTON: f64 = 32.0;
+/// The label beside the button under the pointer: its height, and the space at each end of its text.
+const TIP_H: f64 = 26.0;
+pub const TIP_PAD: f64 = 10.0;
 
 /// The resting place of card `slot` (0 is the lowest).
 pub fn card_rect(slot: usize) -> Rect {
@@ -34,35 +35,49 @@ pub fn card_rect(slot: usize) -> Rect {
     )
 }
 
-/// One button per weight in a row along the bottom of `card`; each is as wide as its share of the weights.
-pub fn button_rects(card: Rect, weights: &[u32]) -> Vec<Rect> {
-    let total = f64::from(weights.iter().sum::<u32>());
-    if weights.is_empty() || total == 0.0 {
-        return Vec::new();
-    }
-    let room = card.w - 2.0 * BUTTON_PAD - (weights.len() - 1) as f64 * BUTTON_GAP;
-    let y = card.bottom() - BUTTON_PAD - BUTTON_H;
-    let mut x = card.x + BUTTON_PAD;
-    weights
-        .iter()
-        .map(|&weight| {
-            let w = room * f64::from(weight) / total;
-            let r = Rect::new(x, y, w, BUTTON_H);
-            x += w + BUTTON_GAP;
-            r
+/// `n` buttons in a column down the right side of `card`, spread over its height.
+pub fn button_rects(card: Rect, n: usize) -> Vec<Rect> {
+    let room = card.h - 2.0 * PAD - BUTTON;
+    let step = if n > 1 { room / (n - 1) as f64 } else { 0.0 };
+    (0..n)
+        .map(|i| {
+            Rect::new(
+                card.right() - PAD - BUTTON,
+                card.y + PAD + i as f64 * step,
+                BUTTON,
+                BUTTON,
+            )
         })
         .collect()
 }
 
-/// The largest rectangle with a `w` x `h` picture's shape inside `card` less its padding, centered. The picture
-/// is shrunk to fit and enlarged at most 2 times, so a tiny capture does not turn into a blur.
+/// The part of `card` left of the buttons, where the picture and a button's label go.
+fn picture_room(card: Rect) -> Rect {
+    Rect::new(
+        card.x + PAD,
+        card.y + PAD,
+        card.w - 3.0 * PAD - BUTTON,
+        card.h - 2.0 * PAD,
+    )
+}
+
+/// The box of the label for `button`, left of it and level with it, for text `text_w` wide. A long text gets the
+/// width of the picture's part of the card and no more.
+pub fn tip_rect(card: Rect, button: Rect, text_w: f64) -> Rect {
+    let room = picture_room(card);
+    let w = (text_w + 2.0 * TIP_PAD).ceil().min(room.w);
+    Rect::new(
+        room.right() - w,
+        button.y + (button.h - TIP_H) / 2.0,
+        w,
+        TIP_H,
+    )
+}
+
+/// Where a picture `w` x `h` goes on `card`: as large as fits left of the buttons, centered there, and enlarged at
+/// most twice.
 pub fn picture_rect(card: Rect, w: f64, h: f64) -> Rect {
-    let room = Rect::new(
-        card.x + PICTURE_PAD,
-        card.y + PICTURE_PAD,
-        card.w - 2.0 * PICTURE_PAD,
-        card.h - 2.0 * PICTURE_PAD,
-    );
+    let room = picture_room(card);
     let k = (room.w / w).min(room.h / h).min(2.0);
     let (pw, ph) = ((w * k).round().max(1.0), (h * k).round().max(1.0));
     Rect::new(
@@ -107,12 +122,12 @@ mod tests {
 
     #[test]
     fn the_first_card_sits_in_the_corner_and_the_next_one_above_it() {
-        // 220 + 2 * 16 wide; 3 * (140 + 10) + 16 high.
-        assert_eq!((SURFACE_W, SURFACE_H), (252, 466));
+        // 274 + 2 * 16 wide; 3 * (152 + 10) + 16 high.
+        assert_eq!((SURFACE_W, SURFACE_H), (306, 502));
         let a = card_rect(0);
-        assert_eq!((a.x, a.y, a.w, a.h), (16.0, 310.0, 220.0, 140.0));
+        assert_eq!((a.x, a.y, a.w, a.h), (16.0, 334.0, 274.0, 152.0));
         let b = card_rect(1);
-        assert_eq!((b.x, b.y), (16.0, 160.0));
+        assert_eq!((b.x, b.y), (16.0, 172.0));
         let c = card_rect(2);
         assert_eq!((c.x, c.y), (16.0, 10.0));
         // Nothing leaves the surface.
@@ -120,40 +135,48 @@ mod tests {
     }
 
     #[test]
-    fn buttons_share_the_card_width_by_weight_inside_its_padding() {
-        let card = Rect::new(0.0, 0.0, 220.0, 140.0);
-        let b = button_rects(card, &[1, 1, 1]);
-        // (220 - 16 - 12) / 3 = 64
-        assert_eq!(b.len(), 3);
-        assert_eq!((b[0].x, b[0].w), (8.0, 64.0));
-        assert_eq!(b[1].x, 78.0);
-        assert_eq!(b[2].x, 148.0);
-        assert_eq!(b[2].right(), 212.0);
-        assert_eq!((b[0].y, b[0].h), (104.0, 28.0));
-        assert!(button_rects(card, &[]).is_empty());
-        // (220 - 16 - 12) = 192 shared 1 : 2 : 3 is 32, 64, 96.
-        let w = button_rects(card, &[1, 2, 3]);
+    fn buttons_stand_in_a_column_on_the_right_from_the_top_padding_to_the_bottom_one() {
+        let card = Rect::new(100.0, 50.0, 274.0, 152.0);
+        // x: 100 + 274 - 6 - 32 = 336. y: 56, then every (152 - 12 - 32) / 3 = 36, the last ending at 196.
+        let b = button_rects(card, 4);
         assert_eq!(
-            w.iter().map(|r| (r.x, r.w)).collect::<Vec<_>>(),
-            [(8.0, 32.0), (46.0, 64.0), (116.0, 96.0)]
+            b.iter().map(|r| (r.x, r.y, r.w, r.h)).collect::<Vec<_>>(),
+            [
+                (336.0, 56.0, 32.0, 32.0),
+                (336.0, 92.0, 32.0, 32.0),
+                (336.0, 128.0, 32.0, 32.0),
+                (336.0, 164.0, 32.0, 32.0)
+            ]
         );
-        assert_eq!(w[2].right(), 212.0);
+        assert!(button_rects(card, 0).is_empty());
+        assert_eq!(button_rects(card, 1)[0].y, 56.0);
     }
 
     #[test]
-    fn a_wide_picture_fills_the_card_width_and_is_centered_vertically() {
-        let card = Rect::new(0.0, 0.0, 220.0, 140.0);
-        // room 208 x 128; 3440x1440 fits by width: 208 x 87.07
+    fn a_label_stands_left_of_its_button_and_never_leaves_the_card() {
+        let card = Rect::new(0.0, 0.0, 274.0, 152.0);
+        let last = button_rects(card, 4)[3];
+        // The room for the picture is 6 to 230 across. The button is 114 to 146 down, the label 26 high.
+        let short = tip_rect(card, last, 40.0);
+        assert_eq!((short.x, short.y, short.w), (170.0, 117.0, 60.0));
+        let long = tip_rect(card, last, 500.0);
+        assert_eq!((long.x, long.w, long.right()), (6.0, 224.0, 230.0));
+    }
+
+    #[test]
+    fn a_wide_picture_fills_the_width_beside_the_buttons_and_is_centered_vertically() {
+        let card = Rect::new(0.0, 0.0, 274.0, 152.0);
+        // room 224 x 140; 3440x1440 fits by width: 224 x 93.77
         let p = picture_rect(card, 3440.0, 1440.0);
-        assert_eq!((p.x, p.w, p.h), (6.0, 208.0, 87.0));
-        assert_eq!(p.y, 27.0); // 6 + (128 - 87) / 2 = 26.5, rounded
+        assert_eq!((p.x, p.w, p.h), (6.0, 224.0, 94.0));
+        assert_eq!(p.y, 29.0); // 6 + (140 - 94) / 2
     }
 
     #[test]
     fn a_tall_picture_fits_by_height_and_a_tiny_one_is_enlarged_at_most_twice() {
-        let card = Rect::new(0.0, 0.0, 220.0, 140.0);
+        let card = Rect::new(0.0, 0.0, 274.0, 152.0);
         let t = picture_rect(card, 100.0, 400.0);
-        assert_eq!((t.h, t.w), (128.0, 32.0));
+        assert_eq!((t.h, t.w), (140.0, 35.0));
         let tiny = picture_rect(card, 20.0, 10.0);
         assert_eq!((tiny.w, tiny.h), (40.0, 20.0));
     }

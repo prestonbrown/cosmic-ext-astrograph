@@ -157,7 +157,10 @@ Appears at the bottom right of the screen that was captured, for 5 seconds. The 
 saved by then, so a crash or a missed click can't lose it.
 
 - **Ignore it**: it slides away.
-- **Hover**: it stays, and shows Copy, Copy text, Pin and Delete.
+- **Hover**: it stays.
+- **Buttons**: Copy, Copy text, Pin and Delete are icons in a column right of the picture, always there, so nothing
+  moves or covers the picture. They are brighter on the card under the pointer, and the one under the pointer shows
+  its name on its left.
 - **Drag it** into another app: drops the file.
 - **Click it**: opens the editor.
 - **Swipe or flick right**: dismisses it.
